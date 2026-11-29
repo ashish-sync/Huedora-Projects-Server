@@ -1143,20 +1143,20 @@ async function softDeleteAgreement(req, res) {
   const agreement = await Agreement.findOne({ _id: req.params.id, isDeleted: false });
   if (!agreement) throw new AppError('Agreement not found', 404);
 
-  const before = {
-    agreementNumber: agreement.agreementNumber,
-    title: agreement.title,
-    status: agreement.status,
-  };
-
-  agreement.isDeleted = true;
-  agreement.deletedAt = new Date().toISOString();
-  agreement.deletedBy = req.user._id;
-  agreement.updatedBy = req.user._id;
-  if (agreement.status === 'ACTIVE') {
-    agreement.status = 'TERMINATED';
-  }
-  await agreement.save();
+  const before = agreement.toObject ? agreement.toObject() : { ...agreement };
+  const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+  await commitUserSoftDeletion({
+    req,
+    collection: 'agreements',
+    doc: agreement,
+    before,
+    module: 'agreements',
+    entityType: 'Agreement',
+    action: 'AGREEMENT.DELETE',
+    mutate: (doc) => {
+      if (doc.status === 'ACTIVE') doc.status = 'TERMINATED';
+    },
+  });
 
   const links = await AgreementAsset.find({ agreementId: agreement._id, isActive: true });
   for (const link of links) {
@@ -1181,21 +1181,6 @@ async function softDeleteAgreement(req, res) {
   );
 
   await logActivity(agreement._id, req, 'DELETED', 'Agreement deleted by Super Admin');
-  await writeAudit({
-    actorId: req.user._id,
-    actorEmail: req.user.email,
-    action: 'AGREEMENT.DELETE',
-    entityType: 'Agreement',
-    entityId: agreement._id,
-    before,
-    after: {
-      agreementNumber: agreement.agreementNumber,
-      title: agreement.title,
-      status: agreement.status,
-      isDeleted: true,
-    },
-    requestId: req.requestId,
-  });
 
   res.json({ data: { ok: true, id: agreement._id } });
 }

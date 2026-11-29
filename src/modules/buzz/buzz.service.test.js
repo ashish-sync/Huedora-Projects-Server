@@ -228,7 +228,9 @@ test('buzz author can edit and delete; Super Admin can take down', async () => {
       (err) => err?.code === 'BUZZ_EDIT_FORBIDDEN' || err?.code === 'BUZZ_FORBIDDEN' || err?.status === 403,
     );
 
-    const removed = await deletePost(post.id, aliceId, { systemRole: 'User' });
+    const removed = await deletePost(post.id, aliceId, { systemRole: 'User' }, {
+      deletionReason: 'Author removing post',
+    });
     assert.equal(removed.deleted, true);
 
     const poll = await createPost(aliceId, {
@@ -243,10 +245,14 @@ test('buzz author can edit and delete; Super Admin can take down', async () => {
       (err) => err?.code === 'BUZZ_POLL_EDIT_FORBIDDEN' || err?.status === 403,
     );
     await assert.rejects(
-      () => deletePost(poll.id, bobId, { systemRole: 'Admin' }),
+      () => deletePost(poll.id, bobId, { systemRole: 'Admin' }, {
+        deletionReason: 'Admin attempt should fail',
+      }),
       (err) => err?.code === 'BUZZ_FORBIDDEN' || err?.status === 403,
     );
-    const takenDown = await deletePost(poll.id, bobId, { systemRole: 'Super Admin' });
+    const takenDown = await deletePost(poll.id, bobId, { systemRole: 'Super Admin' }, {
+      deletionReason: 'Super Admin takedown',
+    });
     assert.equal(takenDown.deleted, true);
 
     const feed = await listFeed(aliceId, { page: 1, limit: 20 });

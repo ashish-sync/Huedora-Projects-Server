@@ -14,6 +14,10 @@
 import { PERMISSIONS } from '../../config/constants.js';
 import { User } from '../users/user.model.js';
 import { userIsSuperAdmin } from '../users/systemRole.js';
+import {
+  isTeamLeaderUser,
+  resolveTeamMemberIds,
+} from '../users/userTeamScope.js';
 
 export const TYPE_MANAGE_PERMISSION = Object.freeze({
   REPAIR: PERMISSIONS.ASSET_REQUESTS_SERVICE_MANAGE,
@@ -114,13 +118,26 @@ export function canProcessRequest(user, permissions, row) {
 
 /**
  * View: Super Admin | creator | creator's RM | type processor.
+ * Team Leaders stay team-scoped even when systemRole is Admin.
  * Recruiter cannot see Finance; Accounts cannot see Hiring.
  */
 export function canViewRequest(user, permissions, row) {
-  if (isRequestAdmin(user, permissions)) return true;
+  if (!isTeamLeaderUser(user) && isRequestAdmin(user, permissions)) return true;
   if (isRequestOwner(user, row)) return true;
   if (isDirectManagerOfRequestor(user, row)) return true;
+  // Team Leaders do not inherit org-wide Admin process rights via `*`.
+  if (isTeamLeaderUser(user)) return false;
   return canProcessRequestType(user, permissions, row?.requestType);
+}
+
+/** Async view check that includes Team Leader subtree (nested reports). */
+export async function canViewRequestAsync(user, permissions, row) {
+  if (canViewRequest(user, permissions, row)) return true;
+  if (!isTeamLeaderUser(user)) return false;
+  const requestorId = row?.requestorId?._id || row?.requestorId;
+  if (!requestorId) return false;
+  const memberIds = await resolveTeamMemberIds(actorUserId(user), { includeSelf: false });
+  return memberIds.includes(String(requestorId));
 }
 
 export function canCancelRequest(user, permissions, row) {
@@ -164,16 +181,22 @@ export async function resolveDirectReportIds(managerId) {
 
 /**
  * List/export scope: own requests ∪ direct reports' requests ∪ managed types.
- * null = unscoped (admin).
+ * Team Leaders use the full reporting subtree (not only direct reports).
+ * null = unscoped (admin) — except Team Leaders stay scoped even with Admin systemRole.
  */
 export async function listFilterForActor(user, permissions, { reportIds } = {}) {
-  if (isRequestAdmin(user, permissions)) return null;
+  const teamLeader = isTeamLeaderUser(user);
+  if (!teamLeader && isRequestAdmin(user, permissions)) return null;
   const userId = actorUserId(user);
   if (!userId) return { requestorId: null };
 
-  const managed = managedRequestTypes(user, permissions) || [];
+  const managed = teamLeader ? [] : (managedRequestTypes(user, permissions) || []);
   const reports =
-    reportIds !== undefined ? reportIds : await resolveDirectReportIds(userId);
+    reportIds !== undefined
+      ? reportIds
+      : teamLeader
+        ? await resolveTeamMemberIds(userId, { includeSelf: false })
+        : await resolveDirectReportIds(userId);
 
   const or = [{ requestorId: userId }];
   if (reports?.length) {

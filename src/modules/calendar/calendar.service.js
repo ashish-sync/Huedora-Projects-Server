@@ -358,17 +358,34 @@ export async function updateEvent(userId, eventId, payload = {}, actor = null) {
   return serializeEvent(event, { people, currentUserId: selfId });
 }
 
-export async function deleteEvent(userId, eventId) {
+export async function deleteEvent(userId, eventId, { req = null, deletionReason: providedReason = null } = {}) {
   const event = await getOwnedOrShared(eventId, userId);
   if (asId(event.ownerId) !== asId(userId)) {
     throw new AppError('Only the owner can delete this event', 403, 'FORBIDDEN');
   }
-  event.isDeleted = true;
-  event.deletedAt = new Date().toISOString();
-  event.deletedBy = asId(userId);
-  event.status = 'cancelled';
-  event.updatedBy = asId(userId);
-  await event.save();
+  const before = event.toObject ? event.toObject() : { ...event };
+  const { commitUserSoftDeletion, requireDeletionReason } = await import(
+    '../deletion/deletionRemark.js'
+  );
+  const deletionReason =
+    providedReason || (req ? requireDeletionReason(req) : null);
+  if (!deletionReason) {
+    throw new AppError('Deletion remark is required', 400, 'DELETION_REASON_REQUIRED');
+  }
+  await commitUserSoftDeletion({
+    req: req || { user: { _id: userId }, body: { deletionReason } },
+    collection: 'calendar_events',
+    doc: event,
+    before,
+    module: 'calendar',
+    entityType: 'CalendarEvent',
+    action: 'CALENDAR.EVENT.DELETE',
+    deletionReason,
+    mutate: (doc) => {
+      doc.status = 'cancelled';
+      doc.updatedBy = asId(userId);
+    },
+  });
   return { id: asId(event._id), deleted: true };
 }
 

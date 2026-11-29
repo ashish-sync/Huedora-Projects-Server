@@ -2,6 +2,10 @@ import { AppError } from '../../utils/helpers.js';
 import { normalizeEntityId } from '../../utils/entityIds.js';
 import { normalizeDesignationKey } from '../users/designationAccess.js';
 import { resolveSystemRole } from '../users/systemRole.js';
+import {
+  requiresTeamDataScope,
+  resolveTeamMemberEmails,
+} from '../users/userTeamScope.js';
 import { CampOpsClientMaster } from './campOps.model.js';
 import {
   campMatchesProgramAssignment,
@@ -60,24 +64,8 @@ export function parseAssignedUserEmails(raw) {
     .filter(Boolean))];
 }
 
-/**
- * Returns null when client-scoped RBAC is not configured or user is unrestricted.
- * Returns [] when the user has no matching assignments.
- * Returns assignment rows `{ clientId, programName, campName }` when listed on masters.
- *
- * Policy when any master has assignments configured:
- * - System role User (and Healthcare Camp Coordinators) listed on masters
- *   → only those client + division + method combos.
- * - System role User / coordinators not listed → empty scope (see nothing).
- * - Admin / Super Admin (and other unrestricted roles) → view all camps.
- */
-export async function resolveCampClientScope(user = {}) {
-  const email = normalizeEmail(user.email);
-  if (!email) return null;
-
-  if (!requiresCampProgramScope(user)) return null;
-
-  const masters = await CampOpsClientMaster.find({ isDeleted: false });
+function collectAssignmentsForEmails(masters, allowedEmails) {
+  const emailSet = new Set((allowedEmails || []).map(normalizeEmail).filter(Boolean));
   let anyAssignmentsConfigured = false;
   const assignments = [];
   const seen = new Set();
@@ -86,7 +74,8 @@ export async function resolveCampClientScope(user = {}) {
     const emails = parseAssignedUserEmails(master.assignedUserEmails);
     if (!emails.length) continue;
     anyAssignmentsConfigured = true;
-    if (!emails.includes(email) || !master.clientId) continue;
+    if (!master.clientId) continue;
+    if (!emails.some((entry) => emailSet.has(entry))) continue;
     const programName = String(master.programName || master.drugTherapyName || '').trim();
     const campName = String(master.campName || '').trim();
     if (!programName || !campName) continue;
@@ -104,6 +93,39 @@ export async function resolveCampClientScope(user = {}) {
     });
   }
 
+  return { anyAssignmentsConfigured, assignments };
+}
+
+/**
+ * Returns null when client-scoped RBAC is not configured or user is unrestricted.
+ * Returns [] when the user has no matching assignments.
+ * Returns assignment rows `{ clientId, programName, campName }` when listed on masters.
+ *
+ * Policy when any master has assignments configured:
+ * - Team Leaders → only programmes assigned to themselves or users who report to them.
+ * - System role User (and Healthcare Camp Coordinators) listed on masters
+ *   → only those client + division + method combos.
+ * - System role User / coordinators not listed → empty scope (see nothing).
+ * - Admin / Super Admin (and other unrestricted roles) → view all camps.
+ */
+export async function resolveCampClientScope(user = {}) {
+  const email = normalizeEmail(user.email);
+  if (!email) return null;
+
+  const masters = await CampOpsClientMaster.find({ isDeleted: false });
+
+  // Team Leader: always scoped to programmes assigned to their reporting team.
+  if (requiresTeamDataScope(user)) {
+    const teamEmails = await resolveTeamMemberEmails(user._id || user.id, { includeSelf: true });
+    const allowed = teamEmails.length ? teamEmails : [email];
+    const { anyAssignmentsConfigured, assignments } = collectAssignmentsForEmails(masters, allowed);
+    if (!anyAssignmentsConfigured) return null;
+    return assignments;
+  }
+
+  if (!requiresCampProgramScope(user)) return null;
+
+  const { anyAssignmentsConfigured, assignments } = collectAssignmentsForEmails(masters, [email]);
   if (!anyAssignmentsConfigured) return null;
   return assignments;
 }

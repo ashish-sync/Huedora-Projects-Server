@@ -133,11 +133,16 @@ router.patch(
 router.delete(
   '/posts/:id',
   asyncHandler(async (req, res) => {
-    const data = await deletePost(req.params.id, req.user._id, {
-      systemRole: req.user?.systemRole,
-      role: req.user?.role,
-      permissions: req.permissions,
-    });
+    const data = await deletePost(
+      req.params.id,
+      req.user._id,
+      {
+        systemRole: req.user?.systemRole,
+        role: req.user?.role,
+        permissions: req.permissions,
+      },
+      { req },
+    );
     res.json({ data });
   }),
 );

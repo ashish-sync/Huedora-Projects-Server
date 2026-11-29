@@ -526,18 +526,16 @@ function registerMasterCrud({
       if (systemProtected && row.isSystem) {
         throw new AppError('System records cannot be deleted', 400, 'LOCKED');
       }
-      row.isDeleted = true;
-      row.isActive = false;
-      await row.save();
-      await writeAudit({
-        actorId: req.user._id,
-        actorEmail: req.user.email,
-        action: `${entityType}.DELETE`,
+      const before = row.toObject ? row.toObject() : { ...row };
+      const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+      await commitUserSoftDeletion({
+        req,
+        collection: Model.modelName,
+        doc: row,
+        before,
+        module: 'logistics',
         entityType,
-        entityId: row._id,
-        requestId: req.requestId,
-        source: 'UI',
-        reason: String(req.body?.reason || req.query?.reason || '').trim() || `Deleted ${entityType}`,
+        action: `${entityType}.DELETE`,
       });
       res.json({ data: { ok: true } });
     })
@@ -1218,13 +1216,30 @@ router.post(
     }
     const rows = await LogisticsProduct.find({ _id: { $in: ids }, isDeleted: false });
     let updated = 0;
+    let bulkDeletionReason = null;
+    if (action === 'delete') {
+      const { requireDeletionReason } = await import('../deletion/deletionRemark.js');
+      bulkDeletionReason = requireDeletionReason(req);
+    }
     for (const row of rows) {
+      if (action === 'delete') {
+        const before = row.toObject ? row.toObject() : { ...row };
+        const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+        await commitUserSoftDeletion({
+          req,
+          collection: 'logistics_products',
+          doc: row,
+          before,
+          module: 'logistics',
+          entityType: 'LogisticsProduct',
+          action: 'LogisticsProduct.BULK_DELETE',
+          deletionReason: bulkDeletionReason,
+        });
+        updated += 1;
+        continue;
+      }
       if (action === 'activate') row.isActive = true;
       else if (action === 'deactivate') row.isActive = false;
-      else if (action === 'delete') {
-        row.isDeleted = true;
-        row.isActive = false;
-      }
       row.updatedBy = req.user._id;
       await row.save();
       updated += 1;
@@ -3564,17 +3579,21 @@ router.delete(
   asyncHandler(async (req, res) => {
     const row = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Transaction not found', 404);
+    const { requireDeletionReason, commitUserSoftDeletion } = await import(
+      '../deletion/deletionRemark.js'
+    );
+    const deletionReason = requireDeletionReason(req);
     await reverseInventoryUpdate(row, req.user);
-    row.isDeleted = true;
-    row.isActive = false;
-    await row.save();
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'LogisticsInOutEntry.DELETE',
+    const before = row.toObject ? row.toObject() : { ...row };
+    await commitUserSoftDeletion({
+      req,
+      collection: 'logistics_in_out_entries',
+      doc: row,
+      before,
+      module: 'logistics',
       entityType: 'LogisticsInOutEntry',
-      entityId: row._id,
-      requestId: req.requestId,
+      action: 'LogisticsInOutEntry.DELETE',
+      deletionReason,
     });
     res.json({ data: { ok: true } });
   })

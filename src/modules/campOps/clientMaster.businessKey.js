@@ -67,6 +67,70 @@ export function seedMasterBillingFromCompany(row, client) {
   return changed;
 }
 
+/**
+ * Full mirror of company billing onto a program row (client is canonical).
+ * Returns true if any field changed.
+ */
+export function mirrorClientBillingOntoMaster(row, client) {
+  if (!row || !client) return false;
+  let changed = false;
+  const next = {
+    billingGstin: normalizeMasterBillingGstin(client.gstin),
+    billingPan: trimStr(client.pan).toUpperCase(),
+    billingAddress: trimStr(client.address),
+    billingStateName: trimStr(client.stateName),
+    billingStateCode: trimStr(client.stateCode),
+  };
+  for (const [key, value] of Object.entries(next)) {
+    if (String(row[key] || '') !== String(value || '')) {
+      row[key] = value;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/**
+ * One-time promote: copy program billing/brand onto empty client company fields.
+ * Returns true if the client document should be persisted.
+ */
+export function promoteMasterFixedFieldsToClient(client, row) {
+  if (!client || !row) return false;
+  let changed = false;
+
+  if (!trimStr(client.gstin) && trimStr(row.billingGstin)) {
+    client.gstin = normalizeMasterBillingGstin(row.billingGstin);
+    changed = true;
+  }
+  if (!trimStr(client.pan) && trimStr(row.billingPan)) {
+    client.pan = trimStr(row.billingPan).toUpperCase();
+    changed = true;
+  }
+  if (!trimStr(client.address) && trimStr(row.billingAddress)) {
+    client.address = trimStr(row.billingAddress);
+    changed = true;
+  }
+  if (!trimStr(client.stateName) && trimStr(row.billingStateName)) {
+    client.stateName = trimStr(row.billingStateName);
+    changed = true;
+  }
+  if (!trimStr(client.stateCode) && trimStr(row.billingStateCode)) {
+    client.stateCode = trimStr(row.billingStateCode);
+    changed = true;
+  }
+  if (!client.portalBrandImage && row.portalBrandImage) {
+    client.portalBrandImage = { ...row.portalBrandImage };
+    changed = true;
+  }
+
+  return changed;
+}
+
+/** Prefer company brand; fall back to mirrored program brand. */
+export function resolvePortalBrandImage(client, row) {
+  return client?.portalBrandImage || row?.portalBrandImage || null;
+}
+
 export function trimMasterBillingAddress(value) {
   return cleanMultilineAddress(value);
 }

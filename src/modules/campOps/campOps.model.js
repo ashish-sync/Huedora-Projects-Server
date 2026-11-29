@@ -195,8 +195,8 @@ export const CampOpsClient = defineCollection('camp_ops_clients', {
   name: '',
   code: '',
   /**
-   * Optional company-level defaults (legacy). Client Master program rows own their own
-   * billing (GSTIN/PAN/address) per Client + GSTIN + Division + Method.
+   * Company-level fixed details shared by all programs under this Client.
+   * Billing/tax and Client One brand are canonical here (not per program).
    */
   address: '',
   gstin: '',
@@ -206,6 +206,11 @@ export const CampOpsClient = defineCollection('camp_ops_clients', {
   contactPerson: '',
   email: '',
   phone: '',
+  /**
+   * Optional portal brand mark for Client One header (image file meta).
+   * Shape: { id, fileName, storedName, mimeType, fileSize, url, uploadedAt }
+   */
+  portalBrandImage: null,
   isActive: true,
 });
 
@@ -216,8 +221,8 @@ export const CampOpsClientMaster = defineCollection('camp_ops_client_masters', {
   programName: '',
   displayName: '',
   /**
-   * Optional portal brand mark for Client One header (image file meta).
-   * Shape: { id, fileName, storedName, mimeType, fileSize, url, uploadedAt }
+   * Mirrored from parent Client for API/backward compatibility.
+   * Canonical brand lives on CampOpsClient.portalBrandImage.
    */
   portalBrandImage: null,
   drugTherapyName: '',
@@ -226,7 +231,10 @@ export const CampOpsClientMaster = defineCollection('camp_ops_client_masters', {
   coordinatorName: '',
   healthcareWorker: [],
   campDuration: '',
-  /** Per-row billing — independent for each Client + GSTIN + Division + Method */
+  /**
+   * Mirrored from parent Client billing fields for uniqueness keys / Excel / finance DTOs.
+   * Canonical billing lives on CampOpsClient (address/gstin/pan/state*).
+   */
   billingAddress: '',
   billingGstin: '',
   billingPan: '',

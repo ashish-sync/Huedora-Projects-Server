@@ -8,6 +8,10 @@ import {
   applyAssignedUserAssignmentsToFilter,
 } from '../campOps/clientMaster.programScope.js';
 import {
+  requiresTeamDataScope,
+  resolveTeamMemberEmails,
+} from '../users/userTeamScope.js';
+import {
   campOperationsBoardPipeline,
   formatOperationsBoardFromGroups,
 } from '../campOps/campOps.dashboardAggregations.js';
@@ -31,9 +35,18 @@ export async function buildCampPipelineFilter(query = {}, user = null) {
   const campaign = allowAdminFilters
     ? String(query.campaign || query.campaignName || query.method || '').trim()
     : '';
-  const assignedUser = allowAdminFilters
+  let assignedUser = allowAdminFilters
     ? String(query.assignedUser || query.assignedUserEmail || '').trim()
     : '';
+
+  // Team Leaders may only filter to themselves or users who report to them.
+  if (assignedUser && requiresTeamDataScope(user)) {
+    const teamEmails = await resolveTeamMemberEmails(user._id || user.id, { includeSelf: true });
+    const allowed = new Set(teamEmails.map((email) => String(email).trim().toLowerCase()));
+    if (!allowed.has(assignedUser.toLowerCase())) {
+      assignedUser = '__none__';
+    }
+  }
 
   let filter = buildCampFilter({
     dateFrom: dateFrom || undefined,

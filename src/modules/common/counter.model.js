@@ -7,6 +7,8 @@ export const softDelete = {
   isDeleted: false,
   deletedAt: null,
   deletedBy: null,
+  /** Last user-initiated deletion remark (history rows are independent / append-only). */
+  deletionReason: '',
 };
 
 /** Soft UI-archive (90-day retention). Records stay in DB; lists hide by default. */

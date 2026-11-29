@@ -538,16 +538,16 @@ router.delete(
     if (row.status === 'Completed' && !req.permissions.has(PERMISSIONS.ALL)) {
       throw new AppError('Completed camps cannot be deleted', 400, 'LOCKED');
     }
-    row.isDeleted = true;
-    row.isActive = false;
-    await row.save();
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'CampRequest.DELETE',
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'camp_requests',
+      doc: row,
+      before,
+      module: 'camps',
       entityType: 'CampRequest',
-      entityId: row._id,
-      requestId: req.requestId,
+      action: 'CampRequest.DELETE',
     });
     res.json({ data: { ok: true } });
   })

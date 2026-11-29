@@ -172,7 +172,7 @@ router.delete(
       req.params.id,
       req.params.messageId,
       req.user._id,
-      { isAdmin: isAdmin(req) },
+      { isAdmin: isAdmin(req), req },
     );
     res.json({ data });
   }),

@@ -1116,21 +1116,15 @@ async function softDeleteContact(req, res) {
   if (!contact) throw new AppError('Contact not found', 404, 'NOT_FOUND');
 
   const before = contact.toObject();
-  contact.isDeleted = true;
-  contact.deletedAt = new Date().toISOString();
-  contact.deletedBy = req.user._id;
-  contact.updatedBy = req.user._id;
-  await contact.save();
-
-  await writeAudit({
-    actorId: req.user._id,
-    actorEmail: req.user.email,
-    action: 'CONTACT.DELETE',
-    entityType: 'Contact',
-    entityId: contact._id,
+  const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+  await commitUserSoftDeletion({
+    req,
+    collection: 'contacts',
+    doc: contact,
     before,
-    after: contact.toObject(),
-    requestId: req.requestId,
+    module: 'contacts',
+    entityType: 'Contact',
+    action: 'CONTACT.DELETE',
   });
 
   res.json({ data: { ok: true, id: contact._id } });

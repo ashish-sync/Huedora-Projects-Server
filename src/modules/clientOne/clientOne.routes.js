@@ -528,6 +528,36 @@ router.delete(
   requireClientOneSession,
   requireFeature('poUpload'),
   asyncHandler(async (req, res) => {
+    const { requireDeletionReason } = await import('../deletion/deletionRemark.js');
+    const { upsertDocument } = await import('../../store/persistence.js');
+    const deletionReason = requireDeletionReason(req);
+    const before = {
+      poId: req.params.poId,
+      fileId: req.params.fileId,
+      clientMasterId: req.clientOne.access.clientMasterId,
+    };
+    // Independent history before permanent file removal
+    const at = new Date().toISOString();
+    await upsertDocument(
+      'deletion_history',
+      {
+        _id: `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`,
+        at,
+        userId: null,
+        userEmail: `client-one:${req.clientOne.access.accessId}`,
+        module: 'client_one',
+        entityType: 'ClientOnePoFile',
+        entityId: String(req.params.fileId),
+        action: 'CLIENT_ONE.PO_FILE_DELETE',
+        deletionReason,
+        deletionKind: 'hard',
+        requestId: req.requestId || null,
+        source: 'UI',
+        beforeSnapshot: before,
+        createdAt: at,
+      },
+      { replace: true },
+    );
     const data = await deleteClientOnePoFile(
       req.clientOne.access,
       req.params.poId,
@@ -537,12 +567,14 @@ router.delete(
       action: 'CLIENT_ONE.PO_FILE_DELETE',
       entityType: 'camp_ops_client_master',
       entityId: req.clientOne.access.clientMasterId,
-      after: { poId: req.params.poId, fileId: req.params.fileId },
+      before,
+      after: { poId: req.params.poId, fileId: req.params.fileId, removed: true },
       source: 'UI',
       actorType: 'USER',
       actorEmail: `client-one:${req.clientOne.access.accessId}`,
       ip: req.ip,
       requestId: req.requestId,
+      reason: deletionReason,
     });
     res.json({ data });
   }),

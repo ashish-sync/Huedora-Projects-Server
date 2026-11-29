@@ -177,18 +177,16 @@ router.delete(
   asyncHandler(async (req, res) => {
     const row = await FormMaster.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Form format not found', 404);
-    row.isDeleted = true;
-    row.isActive = false;
-    row.updatedBy = req.user._id;
-    await row.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'FORM_MASTER.DELETE',
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'form_masters',
+      doc: row,
+      before,
+      module: 'forms',
       entityType: 'FormMaster',
-      entityId: row._id,
-      requestId: req.requestId,
+      action: 'FORM_MASTER.DELETE',
     });
 
     res.json({ data: { ok: true } });

@@ -7,6 +7,7 @@ import {
   requirePermission,
   requireAdmin,
   requireSuperAdmin,
+  requireSuperAdminOrTeamLeader,
 } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
@@ -27,11 +28,17 @@ import {
   buildHierarchyTree,
   clearReportingManagerForUser,
 } from './user.hierarchy.js';
+import {
+  assertActorMayManageTeamMember,
+  requiresTeamDataScope,
+  userListFilterForActor,
+} from './userTeamScope.js';
 import { DESIGNATION_ACCESS_TEMPLATES } from './designationAccess.js';
 import {
   SYSTEM_ROLES,
   assertValidSystemRole,
   resolveSystemRole,
+  userIsSuperAdmin,
 } from './systemRole.js';
 import {
   assertAccessPayload,
@@ -388,9 +395,11 @@ router.get(
 
 router.get(
   '/hierarchy',
-  requireSuperAdmin,
-  asyncHandler(async (_req, res) => {
-    const rows = await User.find({ isDeleted: false })
+  requireSuperAdminOrTeamLeader,
+  asyncHandler(async (req, res) => {
+    const teamFilter = await userListFilterForActor(req.user);
+    const filter = { isDeleted: false, ...(teamFilter || {}) };
+    const rows = await User.find(filter)
       .populate('roleIds', 'name')
       .populate('reportingManagerId', 'fullName email designation');
     const people = rows.map(publicUser);
@@ -598,31 +607,31 @@ router.delete(
     if (role.isSystem || role.name === 'Admin') {
       throw new AppError('System roles cannot be deleted', 400, 'LOCKED');
     }
-    role.isDeleted = true;
-    await role.save();
+    const before = role.toObject ? role.toObject() : { ...role };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'roles',
+      doc: role,
+      before,
+      module: 'users',
+      entityType: 'Role',
+      action: 'ROLE.DELETE',
+    });
     const { invalidateAuthCache } = await import('../../middleware/auth.js');
     invalidateAuthCache();
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'ROLE.DELETE',
-      entityType: 'Role',
-      entityId: role._id,
-      before: { name: role.name, permissions: role.permissions },
-      requestId: req.requestId,
-      source: 'UI',
-      reason: String(req.body?.reason || req.query?.reason || '').trim() || `Deleted role ${role.name}`,
-    });
     res.json({ data: { ok: true } });
   })
 );
 
 router.get(
   '/',
-  requireSuperAdmin,
+  requireSuperAdminOrTeamLeader,
   asyncHandler(async (req, res) => {
     const { page, limit, skip, sort } = parsePagination(req.query);
     const filter = { isDeleted: false };
+    const teamFilter = await userListFilterForActor(req.user);
+    if (teamFilter) Object.assign(filter, teamFilter);
     if (req.query.q) {
       const q = escapeRegex(String(req.query.q));
       filter.$or = [
@@ -788,10 +797,15 @@ router.delete(
 
 router.patch(
   '/:id',
-  requireSuperAdmin,
+  requireSuperAdminOrTeamLeader,
   asyncHandler(async (req, res) => {
     const user = await User.findOne({ _id: req.params.id, isDeleted: false });
     if (!user) throw new AppError('User not found', 404);
+
+    const teamScoped = requiresTeamDataScope(req.user);
+    if (teamScoped) {
+      await assertActorMayManageTeamMember(req.user, user._id);
+    }
 
     // Snapshot before mutating, and always keep roleIds as string ids in the DB
     // (populate() would otherwise persist nested role docs and break later loads).
@@ -803,16 +817,36 @@ router.patch(
     // Normalize any previously populated / nested role ids back to strings
     user.roleIds = asRoleIdList(user.roleIds);
 
+    // Team Leaders may only update profile/status for their reports — not access control.
+    if (teamScoped) {
+      const forbiddenKeys = [
+        'roleIds',
+        'grantedPermissions',
+        'systemRole',
+        'designation',
+        'reportingManagerId',
+        'password',
+        'email',
+      ];
+      if (forbiddenKeys.some((key) => req.body[key] !== undefined)) {
+        throw new AppError(
+          'Team Leaders can update name, phone, and active status for their team only',
+          403,
+          'FORBIDDEN',
+        );
+      }
+    }
+
     if (req.body.fullName !== undefined) user.fullName = req.body.fullName;
-    if (req.body.phone !== undefined || req.body.email !== undefined) {
-      const nextEmail = req.body.email !== undefined ? req.body.email : user.email;
+    if (req.body.phone !== undefined || (!teamScoped && req.body.email !== undefined)) {
+      const nextEmail = !teamScoped && req.body.email !== undefined ? req.body.email : user.email;
       const nextPhone = req.body.phone !== undefined ? req.body.phone : user.phone;
       const { emailKey, phoneKey } = await assertUserIdentityAvailable({
         email: nextEmail,
         phone: nextPhone,
         excludeId: user._id,
       });
-      if (req.body.email !== undefined) user.email = emailKey;
+      if (!teamScoped && req.body.email !== undefined) user.email = emailKey;
       if (req.body.phone !== undefined) user.phone = phoneKey || String(nextPhone || '').trim();
     }
     let deactivated = false;
@@ -824,17 +858,17 @@ router.patch(
       deactivated = user.isActive !== false && !nextActive;
       user.isActive = nextActive;
     }
-    if (req.body.designation !== undefined) {
+    if (!teamScoped && req.body.designation !== undefined) {
       user.designation = normalizeDesignation(req.body.designation);
     }
-    if (req.body.systemRole !== undefined) {
+    if (!teamScoped && req.body.systemRole !== undefined) {
       const systemRoleCheck = assertValidSystemRole(req.body.systemRole, { required: true });
       if (!systemRoleCheck.ok) {
         throw new AppError(systemRoleCheck.message, 400, 'VALIDATION_ERROR');
       }
       user.systemRole = systemRoleCheck.value;
     }
-    if (req.body.roleIds !== undefined || req.body.grantedPermissions !== undefined) {
+    if (!teamScoped && (req.body.roleIds !== undefined || req.body.grantedPermissions !== undefined)) {
       const nextIds =
         req.body.roleIds !== undefined ? asRoleIdList(req.body.roleIds) : asRoleIdList(user.roleIds);
       const nextPerms =
@@ -864,13 +898,13 @@ router.patch(
         'grantedPermissions',
       ];
     }
-    if (req.body.reportingManagerId !== undefined) {
+    if (!teamScoped && req.body.reportingManagerId !== undefined) {
       user.reportingManagerId = await assertReportingManager({
         userId: user._id,
         reportingManagerId: req.body.reportingManagerId,
       });
     }
-    if (req.body.password) {
+    if (!teamScoped && req.body.password) {
       if (String(req.body.password).length < 12) {
         throw new AppError('Password must be at least 12 characters', 400, 'VALIDATION_ERROR');
       }
@@ -918,24 +952,23 @@ router.delete(
     if (String(req.user._id) === String(user._id)) {
       throw new AppError('You cannot delete your own account', 400, 'LOCKED');
     }
-    user.isDeleted = true;
-    user.isActive = false;
-    user.tokenVersion = (user.tokenVersion || 0) + 1;
-    await user.save();
+    const before = user.toObject ? user.toObject() : { ...user };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'users',
+      doc: user,
+      before,
+      module: 'users',
+      entityType: 'User',
+      action: 'USER.DELETE',
+      mutate: (doc) => {
+        doc.tokenVersion = (doc.tokenVersion || 0) + 1;
+      },
+    });
     const { invalidateAuthCache } = await import('../../middleware/auth.js');
     invalidateAuthCache(user._id);
     await clearReportingManagerForUser(user._id);
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'USER.DELETE',
-      entityType: 'User',
-      entityId: user._id,
-      before: publicUser(user),
-      requestId: req.requestId,
-      source: 'UI',
-      reason: String(req.body?.reason || req.query?.reason || '').trim() || `Removed user ${user.email || user._id}`,
-    });
     res.json({ data: { ok: true } });
   })
 );

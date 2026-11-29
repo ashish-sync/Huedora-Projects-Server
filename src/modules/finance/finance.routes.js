@@ -387,21 +387,15 @@ router.delete(
     const row = await FinanceExpense.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Expense not found', 404);
     const before = row.toObject ? row.toObject() : { ...row };
-    row.isDeleted = true;
-    row.deletedAt = new Date().toISOString();
-    await row.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'FINANCE.EXPENSE.DELETE',
-      entityType: 'FinanceExpense',
-      entityId: row._id,
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'finance_expenses',
+      doc: row,
       before,
-      after: row.toObject ? row.toObject() : row,
-      requestId: req.requestId,
-      source: 'UI',
-      reason: String(req.body?.reason || req.query?.reason || '').trim() || 'Deleted finance expense',
+      module: 'finance',
+      entityType: 'FinanceExpense',
+      action: 'FINANCE.EXPENSE.DELETE',
     });
 
     res.json({ data: { ok: true } });

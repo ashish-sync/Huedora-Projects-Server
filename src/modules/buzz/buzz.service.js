@@ -445,10 +445,27 @@ export async function updatePost(postId, actorId, payload = {}, actor = null) {
   return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: asId(actorId) });
 }
 
-export async function deletePost(postId, actorId, actor = null) {
+export async function deletePost(postId, actorId, actor = null, { req = null, deletionReason: providedReason = null } = {}) {
   const post = await getActivePost(postId);
   assertCanManagePost(post, actorId, actor, { allowSuperAdmin: true });
-  post.isDeleted = true;
-  await post.save();
+  const before = post.toObject ? post.toObject() : { ...post };
+  const { commitUserSoftDeletion, requireDeletionReason } = await import(
+    '../deletion/deletionRemark.js'
+  );
+  const deletionReason =
+    providedReason || (req ? requireDeletionReason(req) : null);
+  if (!deletionReason) {
+    throw new AppError('Deletion remark is required', 400, 'DELETION_REASON_REQUIRED');
+  }
+  await commitUserSoftDeletion({
+    req: req || { user: { _id: actorId }, body: { deletionReason } },
+    collection: 'buzz_posts',
+    doc: post,
+    before,
+    module: 'buzz',
+    entityType: 'BuzzPost',
+    action: 'BUZZ.POST.DELETE',
+    deletionReason,
+  });
   return { id: asId(post._id), deleted: true };
 }

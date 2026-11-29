@@ -461,7 +461,12 @@ export async function editMessage(conversationId, messageId, userId, body) {
   return serializeMessage(message);
 }
 
-export async function softDeleteMessage(conversationId, messageId, userId, { isAdmin = false } = {}) {
+export async function softDeleteMessage(
+  conversationId,
+  messageId,
+  userId,
+  { isAdmin = false, req = null, deletionReason: providedReason = null } = {},
+) {
   const conversation = await assertConversationAccess(conversationId, userId);
   const selfId = asId(userId);
   const message = await ChatMessage.findById(asId(messageId));
@@ -471,12 +476,31 @@ export async function softDeleteMessage(conversationId, messageId, userId, { isA
   if (asId(message.senderId) !== selfId && !isAdmin) {
     throw new AppError('Only the sender can delete this message', 403, 'FORBIDDEN');
   }
-  message.isDeleted = true;
-  message.body = '';
-  message.attachments = [];
-  message.reactions = [];
-  message.mentionUserIds = [];
-  await message.save();
+  const before = message.toObject ? message.toObject() : { ...message };
+  const { commitUserSoftDeletion, requireDeletionReason } = await import(
+    '../deletion/deletionRemark.js'
+  );
+  const deletionReason =
+    providedReason || (req ? requireDeletionReason(req) : null);
+  if (!deletionReason) {
+    throw new AppError('Deletion remark is required', 400, 'DELETION_REASON_REQUIRED');
+  }
+  await commitUserSoftDeletion({
+    req: req || { user: { _id: userId }, body: { deletionReason } },
+    collection: 'chat_messages',
+    doc: message,
+    before,
+    module: 'chat',
+    entityType: 'ChatMessage',
+    action: 'CHAT.MESSAGE.DELETE',
+    deletionReason,
+    mutate: (doc) => {
+      doc.body = '';
+      doc.attachments = [];
+      doc.reactions = [];
+      doc.mentionUserIds = [];
+    },
+  });
 
   if (asId(conversation.pinnedMessageId) === asId(message._id)) {
     conversation.pinnedMessageId = null;

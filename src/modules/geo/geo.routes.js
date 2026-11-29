@@ -593,17 +593,16 @@ router.delete(
   asyncHandler(async (req, res) => {
     const row = await GeoPinCode.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('PIN code mapping not found', 404);
-    row.isDeleted = true;
-    row.isActive = false;
-    row.updatedBy = req.user._id;
-    await row.save();
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'GEO_PIN.DELETE',
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'geo_pin_codes',
+      doc: row,
+      before,
+      module: 'geo',
       entityType: 'GeoPinCode',
-      entityId: row._id,
-      requestId: req.requestId,
+      action: 'GEO_PIN.DELETE',
     });
     res.json({ data: { ok: true } });
   })

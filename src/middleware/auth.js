@@ -5,6 +5,7 @@ import { AppError } from '../utils/helpers.js';
 import { PERMISSIONS } from '../config/constants.js';
 import { collectUserPermissions } from '../modules/users/userAccess.js';
 import { userCanDeleteRecords, userIsSuperAdmin } from '../modules/users/systemRole.js';
+import { isTeamLeaderUser } from '../modules/users/userTeamScope.js';
 
 const AUTH_CACHE_TTL_MS = Number(process.env.AUTH_CACHE_TTL_MS) || 30_000;
 /** @type {Map<string, { expires: number, user: object, permissions: Set<string>, tokenVersion: number }>} */
@@ -18,51 +19,74 @@ export function invalidateAuthCache(userId) {
   authCache.delete(String(userId));
 }
 
+async function attachUserFromBearer(req, { required }) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) {
+    if (required) throw new AppError('Authentication required', 401, 'UNAUTHORIZED');
+    return false;
+  }
+
+  let payload;
+  try {
+    payload = jwt.verify(token, env.jwtAccessSecret);
+  } catch {
+    if (required) throw new AppError('Invalid or expired token', 401, 'UNAUTHORIZED');
+    return false;
+  }
+
+  const cacheKey = String(payload.sub || '');
+  const cached = cacheKey ? authCache.get(cacheKey) : null;
+  if (
+    cached
+    && cached.expires > Date.now()
+    && (payload.tv === undefined || payload.tv === cached.tokenVersion)
+  ) {
+    req.user = cached.user;
+    req.permissions = cached.permissions;
+    return true;
+  }
+
+  const user = await User.findOne({ _id: payload.sub, isDeleted: false, isActive: true }).populate(
+    'roleIds',
+  );
+  if (!user) {
+    if (required) throw new AppError('User not found or inactive', 401, 'UNAUTHORIZED');
+    return false;
+  }
+  if (payload.tv !== undefined && payload.tv !== user.tokenVersion) {
+    if (required) throw new AppError('Session invalidated', 401, 'UNAUTHORIZED');
+    return false;
+  }
+
+  const permissions = collectUserPermissions(user);
+  if (cacheKey) {
+    authCache.set(cacheKey, {
+      expires: Date.now() + AUTH_CACHE_TTL_MS,
+      user,
+      permissions,
+      tokenVersion: user.tokenVersion,
+    });
+  }
+
+  req.user = user;
+  req.permissions = permissions;
+  return true;
+}
+
 export async function authenticate(req, _res, next) {
   try {
-    const header = req.headers.authorization || '';
-    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-    if (!token) throw new AppError('Authentication required', 401, 'UNAUTHORIZED');
+    await attachUserFromBearer(req, { required: true });
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
 
-    let payload;
-    try {
-      payload = jwt.verify(token, env.jwtAccessSecret);
-    } catch {
-      throw new AppError('Invalid or expired token', 401, 'UNAUTHORIZED');
-    }
-
-    const cacheKey = String(payload.sub || '');
-    const cached = cacheKey ? authCache.get(cacheKey) : null;
-    if (
-      cached
-      && cached.expires > Date.now()
-      && (payload.tv === undefined || payload.tv === cached.tokenVersion)
-    ) {
-      req.user = cached.user;
-      req.permissions = cached.permissions;
-      return next();
-    }
-
-    const user = await User.findOne({ _id: payload.sub, isDeleted: false, isActive: true }).populate(
-      'roleIds',
-    );
-    if (!user) throw new AppError('User not found or inactive', 401, 'UNAUTHORIZED');
-    if (payload.tv !== undefined && payload.tv !== user.tokenVersion) {
-      throw new AppError('Session invalidated', 401, 'UNAUTHORIZED');
-    }
-
-    const permissions = collectUserPermissions(user);
-    if (cacheKey) {
-      authCache.set(cacheKey, {
-        expires: Date.now() + AUTH_CACHE_TTL_MS,
-        user,
-        permissions,
-        tokenVersion: user.tokenVersion,
-      });
-    }
-
-    req.user = user;
-    req.permissions = permissions;
+/** Attach req.user when a valid Bearer token is present; never 401 for missing auth. */
+export async function optionalAuthenticate(req, _res, next) {
+  try {
+    await attachUserFromBearer(req, { required: false });
     next();
   } catch (err) {
     next(err);
@@ -105,6 +129,18 @@ export function requireSuperAdmin(req, _res, next) {
     return next(new AppError('Forbidden', 403, 'FORBIDDEN'));
   }
   next();
+}
+
+/**
+ * Super Admin (org-wide) or Team Leader (own reporting team only).
+ * Handlers must still apply team scope filters / assertActorMayManageTeamMember.
+ */
+export function requireSuperAdminOrTeamLeader(req, _res, next) {
+  if (!req.user || !req.permissions) {
+    return next(new AppError('Authentication required', 401, 'UNAUTHORIZED'));
+  }
+  if (userIsSuperAdmin(req.user) || isTeamLeaderUser(req.user)) return next();
+  return next(new AppError('Forbidden', 403, 'FORBIDDEN'));
 }
 
 /** Platform System Role Super Admin only — record delete across modules. */

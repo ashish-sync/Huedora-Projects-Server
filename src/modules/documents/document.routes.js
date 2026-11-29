@@ -137,10 +137,17 @@ router.delete(
   asyncHandler(async (req, res) => {
     const doc = await Document.findOne({ _id: req.params.id, isDeleted: false });
     if (!doc) throw new AppError('Document not found', 404);
-    doc.isDeleted = true;
-    doc.deletedAt = new Date();
-    doc.deletedBy = req.user._id;
-    await doc.save();
+    const before = doc.toObject ? doc.toObject() : { ...doc };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'documents',
+      doc,
+      before,
+      module: 'documents',
+      entityType: 'Document',
+      action: 'DOCUMENT.DELETE',
+    });
     res.json({ data: { ok: true } });
   })
 );

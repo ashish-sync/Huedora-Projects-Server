@@ -65,7 +65,7 @@ router.patch(
 router.delete(
   '/events/:id',
   asyncHandler(async (req, res) => {
-    const data = await deleteEvent(req.user._id, req.params.id);
+    const data = await deleteEvent(req.user._id, req.params.id, { req });
     res.json({ data });
   }),
 );

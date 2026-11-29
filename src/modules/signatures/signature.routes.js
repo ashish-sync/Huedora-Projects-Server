@@ -275,18 +275,16 @@ router.delete(
   asyncHandler(async (req, res) => {
     const row = await SignatureMaster.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Signature not found', 404);
-    row.isDeleted = true;
-    row.isActive = false;
-    row.updatedBy = req.user._id;
-    await row.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'SIGNATURE_MASTER.DELETE',
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'signature_masters',
+      doc: row,
+      before,
+      module: 'signatures',
       entityType: 'SignatureMaster',
-      entityId: row._id,
-      requestId: req.requestId,
+      action: 'SIGNATURE_MASTER.DELETE',
     });
 
     res.json({ data: { ok: true } });

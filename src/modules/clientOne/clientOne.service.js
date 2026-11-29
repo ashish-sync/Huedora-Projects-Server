@@ -3,8 +3,9 @@ import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { AppError } from '../../utils/helpers.js';
-import { CampOpsCamp, CampOpsClientMaster } from '../campOps/campOps.model.js';
+import { CampOpsCamp, CampOpsClient, CampOpsClientMaster } from '../campOps/campOps.model.js';
 import { normalizeCampName } from '../campOps/campOps.constants.js';
+import { resolvePortalBrandImage } from '../campOps/clientMaster.businessKey.js';
 import {
   CAMP_CLOSURE_TAXONOMY,
   CANCELLED_BY_TYLO_REASON_LABELS,
@@ -80,12 +81,12 @@ function trimStr(value) {
   return String(value || '').trim();
 }
 
-export function programmeKeysFromMaster(master = {}) {
+export function programmeKeysFromMaster(master = {}, client = null) {
   return {
     clientId: master.clientId || null,
     clientName: trimStr(master.clientName),
     displayName: trimStr(master.displayName) || trimStr(master.clientName),
-    portalBrandImage: master.portalBrandImage || null,
+    portalBrandImage: resolvePortalBrandImage(client, master),
     programName: trimStr(master.programName || master.drugTherapyName),
     campName: normalizeCampName(master.campName || 'BMD'),
   };
@@ -960,5 +961,11 @@ export function computeClientOneDashboardAnalytics(camps = []) {
 export async function loadClientMasterOrThrow(id) {
   const row = await CampOpsClientMaster.findOne({ _id: id, isDeleted: false });
   if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
+  // Brand is Client-canonical — hydrate onto the program row for existing session builders.
+  if (row.clientId) {
+    const client = await CampOpsClient.findOne({ _id: row.clientId, isDeleted: false });
+    const brand = resolvePortalBrandImage(client, row);
+    if (brand) row.portalBrandImage = brand;
+  }
   return row;
 }

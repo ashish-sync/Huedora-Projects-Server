@@ -104,4 +104,22 @@ describe('requestAccess type-scoped helpers', () => {
     assert.ok(Array.isArray(filter.$and));
     assert.equal(filter.$and.length, 1);
   });
+
+  it('keeps Team Leaders scoped even when systemRole is Admin', async () => {
+    const teamLeader = {
+      _id: 'u-tl',
+      designation: 'Team Leader',
+      systemRole: 'Admin',
+    };
+    const scope = await listFilterForActor(teamLeader, new Set(['*']), {
+      reportIds: ['u-rep-a', 'u-rep-b'],
+    });
+    assert.deepEqual(scope, {
+      $or: [
+        { requestorId: 'u-tl' },
+        { requestorId: { $in: ['u-rep-a', 'u-rep-b'] } },
+      ],
+    });
+    assert.equal(canViewRequest(teamLeader, new Set(['*']), hiringByRishu), false);
+  });
 });

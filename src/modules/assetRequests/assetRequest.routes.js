@@ -74,6 +74,7 @@ import {
   canMutateRequestAttachments,
   canProcessRequest,
   canViewRequest,
+  canViewRequestAsync,
   isRequestAdmin,
   isRequestOwner,
 } from './requestAccess.js';
@@ -1014,7 +1015,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const row = await AssetRequest.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Request not found', 404);
-    if (!canViewRequest(req.user, req.permissions, row)) {
+    if (!(await canViewRequestAsync(req.user, req.permissions, row))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     const filePath = await existingImageFilePath(row.productImage);
@@ -1078,7 +1079,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const row = await AssetRequest.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Request not found', 404);
-    if (!canViewRequest(req.user, req.permissions, row)) {
+    if (!(await canViewRequestAsync(req.user, req.permissions, row))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     if (row.requestType !== 'REIMBURSEMENT') {
@@ -1143,7 +1144,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const row = await AssetRequest.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Request not found', 404);
-    if (!canViewRequest(req.user, req.permissions, row)) {
+    if (!(await canViewRequestAsync(req.user, req.permissions, row))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     if (row.requestType !== 'OTHER' && row.requestType !== 'MASTER_ADD') {
@@ -1208,7 +1209,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const row = await AssetRequest.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Request not found', 404);
-    if (!canViewRequest(req.user, req.permissions, row)) {
+    if (!(await canViewRequestAsync(req.user, req.permissions, row))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     if (row.requestType !== 'HIRING') {
@@ -1351,7 +1352,7 @@ router.get(
       .populate('fromContactId', 'name contact city state')
       .populate('toContactId', 'name contact city state');
     if (!row) throw new AppError('Request not found', 404);
-    if (!canViewRequest(req.user, req.permissions, row)) {
+    if (!(await canViewRequestAsync(req.user, req.permissions, row))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     res.json({ data: row });
@@ -2064,38 +2065,22 @@ async function softDeleteAssetRequest(req, res) {
     );
   }
 
-  const before = {
-    requestNumber: current.requestNumber,
-    requestType: current.requestType,
-    status: current.status,
-  };
+  const before = current.toObject ? current.toObject() : { ...current };
 
   if (current.status === 'APPROVED') {
     await releaseRequestAssetLock(current, { restoreServiceStatus: true });
   }
   await revokePendingUploadInvites(current._id);
 
-  const deletedAt = new Date().toISOString();
-  current.isDeleted = true;
-  current.deletedAt = deletedAt;
-  current.deletedBy = req.user._id;
-  await current.save();
-
-  await writeAudit({
-    actorId: req.user._id,
-    actorEmail: req.user.email,
-    action: 'ASSET_REQUEST.DELETE',
-    entityType: 'AssetRequest',
-    entityId: current._id,
+  const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+  await commitUserSoftDeletion({
+    req,
+    collection: 'asset_requests',
+    doc: current,
     before,
-    after: {
-      requestNumber: current.requestNumber,
-      requestType: current.requestType,
-      status: current.status,
-      isDeleted: true,
-      deletedAt,
-    },
-    requestId: req.requestId,
+    module: 'assetRequests',
+    entityType: 'AssetRequest',
+    action: 'ASSET_REQUEST.DELETE',
   });
 
   res.json({ data: { ok: true, id: current._id } });
@@ -2682,7 +2667,7 @@ router.get(
       'fullName email designation reportingManagerId'
     );
     if (!row) throw new AppError('Request not found', 404);
-    if (!canViewRequest(req.user, req.permissions, row)) {
+    if (!(await canViewRequestAsync(req.user, req.permissions, row))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     res.json({
@@ -2715,7 +2700,7 @@ router.post(
       'fullName email designation reportingManagerId'
     );
     if (!current) throw new AppError('Request not found', 404);
-    if (!canViewRequest(req.user, req.permissions, current)) {
+    if (!(await canViewRequestAsync(req.user, req.permissions, current))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     if (!['REQUESTED', 'APPROVED'].includes(current.status)) {

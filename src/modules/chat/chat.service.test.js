@@ -219,7 +219,9 @@ test('Phase 1: reply, edit, react, pin, typing, soft-delete', async () => {
     const typing = await setTyping(conversation.id, bobId);
     assert.ok(Array.isArray(typing.typingUserIds));
 
-    const deleted = await softDeleteMessage(conversation.id, reply.id, bobId);
+    const deleted = await softDeleteMessage(conversation.id, reply.id, bobId, {
+      deletionReason: 'Test message deletion',
+    });
     assert.equal(deleted.isDeleted, true);
     assert.equal(deleted.body, 'Message deleted');
   } finally {

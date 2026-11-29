@@ -838,17 +838,16 @@ router.delete(
       );
     }
 
-    device.isDeleted = true;
-    device.isActive = false;
-    await device.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'ASSET_MASTER.DELETE',
+    const before = device.toObject ? device.toObject() : { ...device };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'device_masters',
+      doc: device,
+      before,
+      module: 'devices',
       entityType: 'DeviceMaster',
-      entityId: device._id,
-      requestId: req.requestId,
+      action: 'ASSET_MASTER.DELETE',
     });
 
     res.json({ data: { ok: true } });

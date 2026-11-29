@@ -42,6 +42,7 @@ const ALWAYS_COMPACT = new Set(['audit_logs', 'finance_commercial_documents', 'g
  */
 const NEVER_CACHE_COLLECTIONS = new Set([
   'audit_logs',
+  'deletion_history',
   'geo_pin_codes',
   'finance_commercial_documents',
   'refresh_tokens',

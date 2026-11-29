@@ -762,19 +762,16 @@ router.patch(
 async function softDeleteTemplate(req, res) {
   const tpl = await DocumentTemplate.findOne({ _id: req.params.id, isDeleted: false });
   if (!tpl) throw new AppError('Template not found', 404);
-  tpl.isDeleted = true;
-  tpl.isActive = false;
-  tpl.updatedBy = req.user._id;
-  await tpl.save();
-
-  await writeAudit({
-    actorId: req.user._id,
-    actorEmail: req.user.email,
-    action: 'DOCUMENT_TEMPLATE.DELETE',
+  const before = tpl.toObject ? tpl.toObject() : { ...tpl };
+  const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+  await commitUserSoftDeletion({
+    req,
+    collection: 'document_templates',
+    doc: tpl,
+    before,
+    module: 'templates',
     entityType: 'DocumentTemplate',
-    entityId: tpl._id,
-    before: { name: tpl.name, documentType: tpl.documentType || tpl.agreementType },
-    requestId: req.requestId,
+    action: 'DOCUMENT_TEMPLATE.DELETE',
   });
 
   res.json({ data: { ok: true, id: tpl._id } });

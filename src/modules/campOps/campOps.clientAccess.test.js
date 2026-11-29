@@ -192,6 +192,68 @@ test('resolveCampClientScope scopes listed Healthcare Camp Coordinators to clien
   );
 });
 
+test('resolveCampClientScope scopes Team Leaders to programmes assigned to their team', async (t) => {
+  const { User } = await import('../users/user.model.js');
+  const suffix = Date.now();
+  const leaderEmail = `tl-${suffix}@client.test`;
+  const reportEmail = `rep-${suffix}@client.test`;
+  const outsiderEmail = `out-${suffix}@client.test`;
+  const clientId = `bbbbbbbbbbbbbbbbbbbb${String(suffix).slice(-4)}`.slice(0, 24);
+
+  const leader = await User.create({
+    email: leaderEmail,
+    fullName: 'Team Leader Test',
+    username: `tl${suffix}`,
+    designation: 'Team Leader',
+    systemRole: 'Admin',
+    passwordHash: 'x',
+    isActive: true,
+  });
+  const report = await User.create({
+    email: reportEmail,
+    fullName: 'Report Test',
+    username: `rep${suffix}`,
+    designation: 'Healthcare Camp Coordinator',
+    systemRole: 'User',
+    reportingManagerId: leader._id,
+    passwordHash: 'x',
+    isActive: true,
+  });
+  const teamMaster = await CampOpsClientMaster.create({
+    clientId,
+    clientName: `TL Client ${suffix}`,
+    programName: 'Cardio',
+    campName: 'BMD',
+    assignedUserEmails: [reportEmail],
+  });
+  const otherMaster = await CampOpsClientMaster.create({
+    clientId: `cccccccccccccccccccc${String(suffix).slice(-4)}`.slice(0, 24),
+    clientName: `Other Client ${suffix}`,
+    programName: 'Ortho',
+    campName: 'BMD',
+    assignedUserEmails: [outsiderEmail],
+  });
+
+  t.after(async () => {
+    for (const row of [teamMaster, otherMaster]) {
+      row.isDeleted = true;
+      row.deletedAt = new Date().toISOString();
+      await row.save();
+    }
+    for (const row of [leader, report]) {
+      row.isDeleted = true;
+      row.isActive = false;
+      await row.save();
+    }
+  });
+
+  const scoped = await resolveCampClientScope(leader);
+  assert.ok(Array.isArray(scoped));
+  assert.equal(scoped.length, 1);
+  assert.equal(scoped[0].programName, 'Cardio');
+  assert.equal(String(scoped[0].clientId), String(clientId));
+});
+
 test('resolveCampClientScope leaves Admin/Super Admin unrestricted even when not assigned', async (t) => {
   const suffix = Date.now();
   const master = await CampOpsClientMaster.create({

@@ -621,17 +621,22 @@ router.delete(
     const documentNumber = String(row.documentNumber || '').trim();
     const documentType = row.documentType;
 
-    row.isDeleted = true;
-    row.deletedAt = new Date().toISOString();
-    row.deletedBy = req.user._id;
-    stampUpdater(row, req.user);
-    await row.save();
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'finance_commercial_documents',
+      doc: row,
+      before,
+      module: 'finance',
+      entityType: 'FinanceCommercialDocument',
+      action: 'FINANCE.COMMERCIAL.DELETE',
+      mutate: (doc) => stampUpdater(doc, req.user),
+    });
 
     if (documentNumber) {
       await releaseCommercialDocumentNumber(documentNumber, documentType, documentNumberReleaseOpts(row));
     }
 
-    await auditCommercial(req, 'FINANCE.COMMERCIAL.DELETE', row, before);
     res.json({ data: { ok: true } });
   })
 );
@@ -1007,10 +1012,17 @@ router.delete(
     });
     if (!row) throw new AppError('Proforma not found', 404);
     const documentNumber = String(row.documentNumber || '').trim();
-    row.isDeleted = true;
-    row.deletedAt = new Date().toISOString();
-    row.deletedBy = req.user._id;
-    await row.save();
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'finance_commercial_documents',
+      doc: row,
+      before,
+      module: 'finance',
+      entityType: 'FinanceCommercialDocument',
+      action: 'FINANCE.COMMERCIAL.PROFORMA.DELETE',
+    });
     if (documentNumber) {
       await releaseCommercialDocumentNumber(documentNumber, 'proforma', documentNumberReleaseOpts(row));
     }
@@ -1292,10 +1304,17 @@ router.delete(
     });
     if (!row) throw new AppError('Purchase order not found', 404);
     const documentNumber = String(row.documentNumber || '').trim();
-    row.isDeleted = true;
-    row.deletedAt = new Date().toISOString();
-    row.deletedBy = req.user._id;
-    await row.save();
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'finance_commercial_documents',
+      doc: row,
+      before,
+      module: 'finance',
+      entityType: 'FinanceCommercialDocument',
+      action: 'FINANCE.COMMERCIAL.PO.DELETE',
+    });
     if (documentNumber) {
       await releaseCommercialDocumentNumber(documentNumber, 'purchase_order', documentNumberReleaseOpts(row));
     }

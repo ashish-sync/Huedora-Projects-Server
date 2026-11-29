@@ -43,6 +43,9 @@ import {
   normalizeMasterBillingGstin,
   buildClientMasterBusinessKeyFilter,
   seedMasterBillingFromCompany,
+  mirrorClientBillingOntoMaster,
+  promoteMasterFixedFieldsToClient,
+  resolvePortalBrandImage,
   buildLegacyEmptyGstinMatchFilter,
   hasExplicitMasterBilling,
   applyMasterBillingFields,
@@ -90,7 +93,6 @@ import {
   groupCount,
   mapImportRows,
   validateMappedImportRows,
-  archiveCampRecord,
 } from './campOps.helpers.js';
 import {
   restoreCampById,
@@ -1350,9 +1352,17 @@ router.delete(
     if (!id) throw new AppError('Template not found', 404, 'NOT_FOUND');
     const row = await CampOpsExportTemplate.findOne({ _id: id, isDeleted: false });
     if (!row) throw new AppError('Template not found', 404, 'NOT_FOUND');
-    row.isDeleted = true;
-    row.deletedAt = new Date().toISOString();
-    await row.save();
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'camp_ops_export_templates',
+      doc: row,
+      before,
+      module: 'camp_ops',
+      entityType: 'CampOpsExportTemplate',
+      action: 'camp_ops.export_template_delete',
+    });
     res.json({ data: { ok: true } });
   }),
 );
@@ -1465,6 +1475,17 @@ router.post(
     const results = { success: [], failed: [] };
     const a = actor(req);
 
+    let bulkDeletionReason = null;
+    if (config.archive) {
+      // Map legacy camp reason/remarks into deletionReason, then enforce standard field.
+      const legacy = trimStr(req.body?.reason || req.body?.remarks || req.query?.reason);
+      if (!trimStr(req.body?.deletionReason) && legacy) {
+        req.body = { ...(req.body || {}), deletionReason: legacy };
+      }
+      const { requireDeletionReason } = await import('../deletion/deletionRemark.js');
+      bulkDeletionReason = requireDeletionReason(req);
+    }
+
     for (const id of ids) {
       try {
         const camp = await loadCampForUser(req, String(id));
@@ -1472,18 +1493,17 @@ router.post(
         const before = camp.toObject();
 
         if (config.archive) {
-          const deletionReason = trimStr(req.body?.deletionReason || req.body?.reason || req.body?.remarks);
-          archiveCampRecord(camp, { actorId: a.id, deletionReason: deletionReason || null });
-          await camp.save();
-          await audit(
+          const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+          await commitUserSoftDeletion({
             req,
-            'camp_ops.camp_delete',
-            'camp_ops_camp',
-            camp._id,
+            collection: 'camp_ops_camps',
+            doc: camp,
             before,
-            camp.toObject(),
-            { reason: deletionReason || null },
-          );
+            module: 'camp_ops',
+            entityType: 'camp_ops_camp',
+            action: 'camp_ops.camp_delete',
+            deletionReason: bulkDeletionReason,
+          });
           results.success.push({ id: camp._id, campId: camp.campId });
           continue;
         }
@@ -3107,19 +3127,20 @@ router.delete(
   asyncHandler(async (req, res) => {
     const camp = await loadCampForUser(req, req.params.id);
     const before = camp.toObject();
-    const a = actor(req);
-    const deletionReason = trimStr(req.body?.deletionReason || req.body?.reason || req.query?.reason);
-    archiveCampRecord(camp, { actorId: a.id, deletionReason: deletionReason || null });
-    await camp.save();
-    await audit(
+    const legacy = trimStr(req.body?.reason || req.query?.reason);
+    if (!trimStr(req.body?.deletionReason) && legacy) {
+      req.body = { ...(req.body || {}), deletionReason: legacy };
+    }
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
       req,
-      'camp_ops.camp_delete',
-      'camp_ops_camp',
-      camp._id,
+      collection: 'camp_ops_camps',
+      doc: camp,
       before,
-      camp.toObject(),
-      { reason: deletionReason || null },
-    );
+      module: 'camp_ops',
+      entityType: 'camp_ops_camp',
+      action: 'camp_ops.camp_delete',
+    });
     res.json({ message: 'Camp archived successfully', data: { ok: true } });
   }),
 );
@@ -3154,7 +3175,10 @@ router.get(
     await assertClientIdAccess(req.user, req.params.id);
     const client = await CampOpsClient.findOne({ _id: req.params.id, isDeleted: false });
     if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
-    res.json({ data: client });
+    const plain = client.toObject ? client.toObject() : { ...client };
+    plain.portalBrandImage = signPortalBrandImage(plain.portalBrandImage);
+    plain.billing = clientBillingView(client);
+    res.json({ data: plain });
   })
 );
 
@@ -3183,7 +3207,10 @@ router.post(
       ...extractClientBilling(req.body),
     });
     await audit(req, 'camp_ops.client_create', 'camp_ops_client', client._id, null, client.toObject());
-    res.status(201).json({ data: client });
+    const plain = client.toObject ? client.toObject() : { ...client };
+    plain.portalBrandImage = signPortalBrandImage(plain.portalBrandImage);
+    plain.billing = clientBillingView(client);
+    res.status(201).json({ data: plain });
   })
 );
 
@@ -3212,8 +3239,12 @@ router.put(
     if (req.body.isActive !== undefined) client.isActive = req.body.isActive !== false;
     applyClientBilling(client, req.body);
     await client.save();
+    await mirrorClientFixedFieldsToPrograms(client);
     await audit(req, 'camp_ops.client_update', 'camp_ops_client', client._id, before, client.toObject());
-    res.json({ data: client });
+    const plain = client.toObject ? client.toObject() : { ...client };
+    plain.portalBrandImage = signPortalBrandImage(plain.portalBrandImage);
+    plain.billing = clientBillingView(client);
+    res.json({ data: plain });
   })
 );
 
@@ -3224,13 +3255,75 @@ router.delete(
     const client = await CampOpsClient.findOne({ _id: req.params.id, isDeleted: false });
     if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
     const before = client.toObject();
-    client.isDeleted = true;
-    client.isActive = false;
-    client.deletedAt = new Date().toISOString();
-    client.deletedBy = actor(req).id;
-    await client.save();
-    await audit(req, 'camp_ops.client_delete', 'camp_ops_client', client._id, before, client.toObject());
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'camp_ops_clients',
+      doc: client,
+      before,
+      module: 'camp_ops',
+      entityType: 'camp_ops_client',
+      action: 'camp_ops.client_delete',
+    });
     res.json({ message: 'Client archived successfully', data: { ok: true } });
+  })
+);
+
+router.post(
+  '/clients/:id/portal-brand-image',
+  canRequest,
+  attachCampUploadLimit,
+  campDocUpload.single('file'),
+  ensureUploadCommit(),
+  requireSafeUploads(UPLOAD_RULES.images),
+  asyncHandler(async (req, res) => {
+    await assertClientIdAccess(req.user, req.params.id);
+    const client = await CampOpsClient.findOne({ _id: req.params.id, isDeleted: false });
+    if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
+    const file = req.file;
+    if (!file) throw new AppError('Image file is required', 400, 'VALIDATION_ERROR');
+    const previous = client.portalBrandImage;
+    client.portalBrandImage = {
+      id: newCampTermsFileId(),
+      fileName: file.originalname || file.filename,
+      storedName: file.filename,
+      mimeType: file.mimetype || 'application/octet-stream',
+      fileSize: file.size || 0,
+      url: `/uploads/camp-ops/${file.filename}`,
+      uploadedAt: new Date().toISOString(),
+    };
+    await client.save();
+    await mirrorClientFixedFieldsToPrograms(client);
+    if (previous?.storedName && previous.storedName !== client.portalBrandImage.storedName) {
+      unlinkPoFile(previous.storedName);
+    }
+    await audit(req, 'camp_ops.client_portal_brand_image', 'camp_ops_client', client._id, null, {
+      fileName: client.portalBrandImage.fileName,
+    });
+    const plain = client.toObject ? client.toObject() : { ...client };
+    plain.portalBrandImage = signPortalBrandImage(plain.portalBrandImage);
+    plain.billing = clientBillingView(client);
+    res.json({ data: plain });
+  })
+);
+
+router.delete(
+  '/clients/:id/portal-brand-image',
+  canRequest,
+  asyncHandler(async (req, res) => {
+    await assertClientIdAccess(req.user, req.params.id);
+    const client = await CampOpsClient.findOne({ _id: req.params.id, isDeleted: false });
+    if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
+    const previous = client.portalBrandImage;
+    client.portalBrandImage = null;
+    await client.save();
+    await mirrorClientFixedFieldsToPrograms(client);
+    unlinkPoFile(previous?.storedName);
+    await audit(req, 'camp_ops.client_portal_brand_image_delete', 'camp_ops_client', client._id, null, {});
+    const plain = client.toObject ? client.toObject() : { ...client };
+    plain.portalBrandImage = null;
+    plain.billing = clientBillingView(client);
+    res.json({ data: plain });
   })
 );
 
@@ -3273,20 +3366,90 @@ const MASTER_NUMERIC_FIELDS = [
 ];
 
 /**
- * Billing for a Client Master row. Row fields win; company billing is legacy fallback only.
+ * Billing for a Client Master response. Company (Client) is canonical;
+ * mirrored program fields are fallback for pre-migration rows only.
  */
 function masterBillingView(row = {}, client = null) {
   const company = clientBillingView(client);
   return {
-    address: trimStr(row.billingAddress) || company.address,
-    gstin: normalizeMasterBillingGstin(row.billingGstin) || company.gstin,
-    pan: trimStr(row.billingPan).toUpperCase() || company.pan,
-    stateName: trimStr(row.billingStateName) || company.stateName,
-    stateCode: trimStr(row.billingStateCode) || company.stateCode,
+    address: company.address || trimStr(row.billingAddress),
+    gstin: company.gstin || normalizeMasterBillingGstin(row.billingGstin),
+    pan: company.pan || trimStr(row.billingPan).toUpperCase(),
+    stateName: company.stateName || trimStr(row.billingStateName),
+    stateCode: company.stateCode || trimStr(row.billingStateCode),
     contactPerson: trimStr(row.spocName) || company.contactPerson,
     email: trimStr(row.spocEmail).split(',')[0]?.trim().toLowerCase() || company.email,
     phone: trimStr(row.spocNumber) || company.phone,
   };
+}
+
+function signPortalBrandImage(brand) {
+  if (!brand?.url) return brand || null;
+  return {
+    ...brand,
+    url: signStoredUploadUrl(brand.url),
+  };
+}
+
+/** Serialize a program row with Client-canonical billing + brand (same API shape as before). */
+function serializeClientMaster(row, client = null) {
+  const plain = withSignedPoFile(row);
+  const billing = masterBillingView(plain, client);
+  plain.billingAddress = billing.address;
+  plain.billingGstin = billing.gstin;
+  plain.billingPan = billing.pan;
+  plain.billingStateName = billing.stateName;
+  plain.billingStateCode = billing.stateCode;
+  const rawBrand = resolvePortalBrandImage(client, row?.toObject ? row.toObject() : row);
+  plain.portalBrandImage = signPortalBrandImage(rawBrand);
+  const clientObj = client?.toObject ? client.toObject() : client;
+  return {
+    ...plain,
+    clientCode: clientObj?.code || '',
+    billing,
+    client: clientObj
+      ? {
+          _id: clientObj._id,
+          name: clientObj.name,
+          code: clientObj.code,
+          ...clientBillingView(clientObj),
+          portalBrandImage: signPortalBrandImage(clientObj.portalBrandImage),
+        }
+      : null,
+  };
+}
+
+/** Persist Client billing/brand onto every program under that Client. */
+async function mirrorClientFixedFieldsToPrograms(client) {
+  if (!client?._id) return 0;
+  const programs = await CampOpsClientMaster.find({
+    clientId: String(client._id),
+    isDeleted: false,
+  });
+  let updated = 0;
+  const brand = client.portalBrandImage || null;
+  for (const program of programs) {
+    let changed = mirrorClientBillingOntoMaster(program, client);
+    const prevBrand = JSON.stringify(program.portalBrandImage || null);
+    const nextBrand = JSON.stringify(brand);
+    if (prevBrand !== nextBrand) {
+      program.portalBrandImage = brand ? { ...brand } : null;
+      changed = true;
+    }
+    if (changed) {
+      await program.save();
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
+async function ensureClientFixedFieldsHydrated(client, row) {
+  if (!client || !row) return client;
+  if (promoteMasterFixedFieldsToClient(client, row)) {
+    await client.save();
+  }
+  return client;
 }
 
 
@@ -4101,15 +4264,12 @@ router.get(
     }
     const poBalanceById = await computeClientMasterPoBalanceMap(data);
     const enriched = data.map((row) => {
-      const plain = withSignedPoFile(row);
-      const clientId = String(plain.clientId || '');
+      const clientId = String(row.clientId || '');
       const client = clientsById.get(clientId)
         || (/^[a-f0-9]{24}$/i.test(clientId) ? clientsById.get(clientId.toLowerCase()) : null);
-      const poSummary = poBalanceById.get(String(plain._id || '')) || null;
+      const poSummary = poBalanceById.get(String(row._id || '')) || null;
       return {
-        ...plain,
-        clientCode: client?.code || '',
-        billing: masterBillingView(plain, client),
+        ...serializeClientMaster(row, client),
         poTotalValue: poSummary?.poTotalValue ?? 0,
         poBilledAmount: poSummary?.poBilledAmount ?? 0,
         poBalance: poSummary?.poBalance ?? null,
@@ -4441,29 +4601,12 @@ router.get(
     if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
     await assertClientIdAccess(req.user, row.clientId);
     await assertClientMasterAccess(req.user, row);
-    const client = row.clientId
+    let client = row.clientId
       ? await CampOpsClient.findOne({ _id: row.clientId, isDeleted: false })
       : null;
-    const plain = withSignedPoFile(row);
-    // Overlay company billing onto the response only. Never persist on GET —
-    // a write-on-read copied the old company address onto the row and later
-    // Billing & Tax saves appeared to revert.
-    if (client) seedMasterBillingFromCompany(plain, client);
-    res.json({
-      data: {
-        ...plain,
-        clientCode: client?.code || '',
-        billing: masterBillingView(plain, client),
-        client: client
-          ? {
-              _id: client._id,
-              name: client.name,
-              code: client.code,
-              ...clientBillingView(client),
-            }
-          : null,
-      },
-    });
+    // One-time promote of legacy program billing/brand onto the Client company.
+    client = await ensureClientFixedFieldsHydrated(client, row);
+    res.json({ data: serializeClientMaster(row, client) });
   })
 );
 
@@ -4616,11 +4759,14 @@ router.post(
   '/client-masters',
   canRequest,
   asyncHandler(async (req, res) => {
-    // Never sync form billing onto the shared company — billing is per Client Master row.
-    const client = await resolveClientFromBody(req.body, { allowCreate: true, syncBilling: false });
+    // Billing & brand are Client-canonical — sync from program create payload onto the company.
+    const client = await resolveClientFromBody(req.body, { allowCreate: true, syncBilling: true });
     if (!client) throw new AppError('Client is required', 400, 'VALIDATION_ERROR');
     const payload = buildMasterPayload(req.body, client);
-    if (payload.billingGstin === undefined) payload.billingGstin = '';
+    // Prefer company billing after sync; keep payload mirror in sync for uniqueness key.
+    mirrorClientBillingOntoMaster(payload, client);
+    if (payload.billingGstin === undefined) payload.billingGstin = normalizeMasterBillingGstin(client.gstin) || '';
+    if (client.portalBrandImage) payload.portalBrandImage = { ...client.portalBrandImage };
     assertClientMasterPayload(payload);
     await assertFormMasterLink(payload.formMasterId);
     await assertFormMasterLink(payload.activityFormMasterId);
@@ -4638,14 +4784,7 @@ router.post(
       updatedById: a.id,
     });
     await audit(req, 'camp_ops.client_master_create', 'camp_ops_client_master', row._id, null, row.toObject());
-    const plain = withSignedPoFile(row);
-    res.status(201).json({
-      data: {
-        ...plain,
-        clientCode: client?.code || '',
-        billing: masterBillingView(plain, client),
-      },
-    });
+    res.status(201).json({ data: serializeClientMaster(row, client) });
   })
 );
 
@@ -4693,11 +4832,31 @@ router.put(
     row.requestFormTokenHash = lockedRequestLink.requestFormTokenHash || row.requestFormTokenHash || '';
     row.requestFormTokenCreatedAt = lockedRequestLink.requestFormTokenCreatedAt || row.requestFormTokenCreatedAt || '';
     row.requestFormLinkVersion = lockedRequestLink.requestFormLinkVersion || row.requestFormLinkVersion || 1;
-    if (hasExplicitMasterBilling(req.body)) {
-      // Section save: user's Billing & Tax values always win (including extra address lines).
-      applyMasterBillingFields(row, req.body);
+
+    // Billing is Client-canonical: write company first, then mirror onto all programs.
+    if (hasExplicitMasterBilling(req.body) && client?.save) {
+      const billingTarget = {
+        billingAddress: client.address || '',
+        billingGstin: client.gstin || '',
+        billingPan: client.pan || '',
+        billingStateName: client.stateName || '',
+        billingStateCode: client.stateCode || '',
+      };
+      applyMasterBillingFields(billingTarget, req.body);
+      client.address = billingTarget.billingAddress;
+      client.gstin = normalizeMasterBillingGstin(billingTarget.billingGstin);
+      client.pan = trimStr(billingTarget.billingPan).toUpperCase();
+      client.stateName = trimStr(billingTarget.billingStateName);
+      client.stateCode = trimStr(billingTarget.billingStateCode);
+      await client.save();
+      await mirrorClientFixedFieldsToPrograms(client);
+      mirrorClientBillingOntoMaster(row, client);
+      if (client.portalBrandImage) row.portalBrandImage = { ...client.portalBrandImage };
     } else if (client) {
-      seedMasterBillingFromCompany(row, client);
+      mirrorClientBillingOntoMaster(row, client);
+      if (client.portalBrandImage && !row.portalBrandImage) {
+        row.portalBrandImage = { ...client.portalBrandImage };
+      }
     }
     row.billingGstin = normalizeMasterBillingGstin(row.billingGstin);
     assertClientMasterPayload(row);
@@ -4716,14 +4875,7 @@ router.put(
       await syncAssignedUserEmailsForProgramScope(row, row.assignedUserEmails);
     }
     await audit(req, 'camp_ops.client_master_update', 'camp_ops_client_master', row._id, before, row.toObject());
-    const plain = withSignedPoFile(row);
-    res.json({
-      data: {
-        ...plain,
-        clientCode: client?.code || '',
-        billing: masterBillingView(plain, client),
-      },
-    });
+    res.json({ data: serializeClientMaster(row, client) });
   })
 );
 
@@ -4733,11 +4885,16 @@ router.delete(
   asyncHandler(async (req, res) => {
     const row = await CampOpsClientMaster.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
-    row.isDeleted = true;
-    row.deletedAt = new Date().toISOString();
-    await row.save();
-    await audit(req, 'camp_ops.client_master_delete', 'camp_ops_client_master', row._id, null, {
-      ok: true,
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'camp_ops_client_masters',
+      doc: row,
+      before,
+      module: 'camp_ops',
+      entityType: 'camp_ops_client_master',
+      action: 'camp_ops.client_master_delete',
     });
     res.json({ message: 'Client master archived successfully', data: { ok: true } });
   })
@@ -4881,11 +5038,13 @@ router.post(
     if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
     await assertClientIdAccess(req.user, row.clientId);
     await assertClientMasterAccess(req.user, row);
+    const client = await CampOpsClient.findOne({ _id: row.clientId, isDeleted: false });
+    if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
     const file = req.file;
     if (!file) throw new AppError('Image file is required', 400, 'VALIDATION_ERROR');
 
-    const previous = row.portalBrandImage;
-    row.portalBrandImage = {
+    const previous = client.portalBrandImage || row.portalBrandImage;
+    client.portalBrandImage = {
       id: newCampTermsFileId(),
       fileName: file.originalname || file.filename,
       storedName: file.filename,
@@ -4894,15 +5053,17 @@ router.post(
       url: `/uploads/camp-ops/${file.filename}`,
       uploadedAt: new Date().toISOString(),
     };
-    row.updatedById = actor(req).id;
-    await row.save();
-    if (previous?.storedName && previous.storedName !== row.portalBrandImage.storedName) {
+    await client.save();
+    await mirrorClientFixedFieldsToPrograms(client);
+    if (previous?.storedName && previous.storedName !== client.portalBrandImage.storedName) {
       unlinkPoFile(previous.storedName);
     }
-    await audit(req, 'camp_ops.client_master_portal_brand_image', 'camp_ops_client_master', row._id, null, {
-      fileName: row.portalBrandImage.fileName,
+    const refreshed = await CampOpsClientMaster.findOne({ _id: row._id, isDeleted: false });
+    await audit(req, 'camp_ops.client_portal_brand_image', 'camp_ops_client', client._id, null, {
+      fileName: client.portalBrandImage.fileName,
+      viaClientMasterId: row._id,
     });
-    res.json({ data: withSignedPoFile(row) });
+    res.json({ data: serializeClientMaster(refreshed || row, client) });
   })
 );
 
@@ -4914,13 +5075,18 @@ router.delete(
     if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
     await assertClientIdAccess(req.user, row.clientId);
     await assertClientMasterAccess(req.user, row);
-    const previous = row.portalBrandImage;
-    row.portalBrandImage = null;
-    row.updatedById = actor(req).id;
-    await row.save();
+    const client = await CampOpsClient.findOne({ _id: row.clientId, isDeleted: false });
+    if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
+    const previous = client.portalBrandImage || row.portalBrandImage;
+    client.portalBrandImage = null;
+    await client.save();
+    await mirrorClientFixedFieldsToPrograms(client);
     unlinkPoFile(previous?.storedName);
-    await audit(req, 'camp_ops.client_master_portal_brand_image_delete', 'camp_ops_client_master', row._id, null, {});
-    res.json({ data: withSignedPoFile(row) });
+    const refreshed = await CampOpsClientMaster.findOne({ _id: row._id, isDeleted: false });
+    await audit(req, 'camp_ops.client_portal_brand_image_delete', 'camp_ops_client', client._id, null, {
+      viaClientMasterId: row._id,
+    });
+    res.json({ data: serializeClientMaster(refreshed || row, client) });
   })
 );
 
@@ -5304,9 +5470,17 @@ router.delete(
   asyncHandler(async (req, res) => {
     const row = await CampOpsImportTemplate.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Template not found', 404, 'NOT_FOUND');
-    row.isDeleted = true;
-    row.deletedAt = new Date().toISOString();
-    await row.save();
+    const before = row.toObject ? row.toObject() : { ...row };
+    const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+    await commitUserSoftDeletion({
+      req,
+      collection: 'camp_ops_import_templates',
+      doc: row,
+      before,
+      module: 'camp_ops',
+      entityType: 'CampOpsImportTemplate',
+      action: 'camp_ops.import_template_delete',
+    });
     res.json({ data: { ok: true } });
   })
 );

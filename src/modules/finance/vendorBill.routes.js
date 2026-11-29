@@ -658,18 +658,15 @@ async function softDeleteVendorBill(req, res) {
   const row = await FinanceInvoice.findOne({ _id: req.params.id, isDeleted: false });
   if (!row) throw new AppError('Vendor bill not found', 404);
   const before = row.toObject ? row.toObject() : { ...row };
-  row.isDeleted = true;
-  row.deletedAt = new Date().toISOString();
-  await row.save();
-  await writeAudit({
-    actorId: req.user._id,
-    actorEmail: req.user.email,
-    action: 'FINANCE.VENDOR_BILL.DELETE',
-    entityType: 'FinanceInvoice',
-    entityId: row._id,
+  const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
+  await commitUserSoftDeletion({
+    req,
+    collection: 'finance_invoices',
+    doc: row,
     before,
-    after: row.toObject ? row.toObject() : row,
-    requestId: req.requestId,
+    module: 'finance',
+    entityType: 'FinanceInvoice',
+    action: 'FINANCE.VENDOR_BILL.DELETE',
   });
   res.json({ data: { ok: true } });
 }

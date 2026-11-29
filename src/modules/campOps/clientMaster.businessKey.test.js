@@ -4,6 +4,9 @@ import {
   normalizeMasterBillingGstin,
   buildClientMasterBusinessKeyFilter,
   seedMasterBillingFromCompany,
+  mirrorClientBillingOntoMaster,
+  promoteMasterFixedFieldsToClient,
+  resolvePortalBrandImage,
   buildLegacyEmptyGstinMatchFilter,
   hasExplicitMasterBilling,
   applyMasterBillingFields,
@@ -191,4 +194,49 @@ test('legacy empty-GSTIN match filter targets Client + Division + Method only', 
   assert.equal(filter.campName, 'BMD');
   assert.ok(Array.isArray(filter.$or));
   assert.ok(filter.$or.some((part) => part.billingGstin === ''));
+});
+
+test('mirrorClientBillingOntoMaster overwrites program billing from client', () => {
+  const row = {
+    billingGstin: 'OLD',
+    billingPan: 'OLD',
+    billingAddress: 'Old addr',
+    billingStateName: 'Old',
+    billingStateCode: '00',
+  };
+  const client = {
+    gstin: '27AABCU9603R1ZM',
+    pan: 'AABCU9603R',
+    address: 'Pune HQ',
+    stateName: 'Maharashtra',
+    stateCode: '27',
+  };
+  assert.equal(mirrorClientBillingOntoMaster(row, client), true);
+  assert.equal(row.billingGstin, '27AABCU9603R1ZM');
+  assert.equal(row.billingAddress, 'Pune HQ');
+  assert.equal(row.billingStateCode, '27');
+});
+
+test('promoteMasterFixedFieldsToClient copies program billing/brand onto empty client', () => {
+  const client = {
+    gstin: '',
+    pan: '',
+    address: '',
+    stateName: '',
+    stateCode: '',
+    portalBrandImage: null,
+  };
+  const row = {
+    billingGstin: '27AAAAA0000A1Z5',
+    billingPan: 'AAAAA0000A',
+    billingAddress: 'Row HQ',
+    billingStateName: 'Maharashtra',
+    billingStateCode: '27',
+    portalBrandImage: { url: '/uploads/camp-ops/logo.png', fileName: 'logo.png' },
+  };
+  assert.equal(promoteMasterFixedFieldsToClient(client, row), true);
+  assert.equal(client.gstin, '27AAAAA0000A1Z5');
+  assert.equal(client.address, 'Row HQ');
+  assert.equal(client.portalBrandImage.fileName, 'logo.png');
+  assert.equal(resolvePortalBrandImage(client, { portalBrandImage: null }).fileName, 'logo.png');
 });
