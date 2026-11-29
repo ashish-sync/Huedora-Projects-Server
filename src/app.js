@@ -34,6 +34,7 @@ import chatRoutes from './modules/chat/chat.routes.js';
 import buzzRoutes from './modules/buzz/buzz.routes.js';
 import calendarRoutes from './modules/calendar/calendar.routes.js';
 import auditRoutes from './modules/audit/audit.routes.js';
+import emailCenterRoutes from './modules/emailCenter/emailCenter.routes.js';
 import importRoutes from './modules/imports/import.routes.js';
 import campRoutes from './modules/camps/camp.routes.js';
 import campOpsRoutes from './modules/campOps/campOps.routes.js';
@@ -225,6 +226,7 @@ export function createApp(options = {}) {
   app.use('/api/v1/buzz', buzzRoutes);
   app.use('/api/v1/calendar', calendarRoutes);
   app.use('/api/v1/audit-logs', auditRoutes);
+  app.use('/api/v1/email-center', emailCenterRoutes);
   app.use('/api/v1/imports', importRoutes);
   app.use('/api/v1/camps', campRoutes);
   app.use('/api/v1/camp-ops', campOpsRoutes);

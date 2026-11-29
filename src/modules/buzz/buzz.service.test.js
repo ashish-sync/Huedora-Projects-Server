@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { signUploadFileUrl } from '../files/file.routes.js';
 import { User } from '../users/user.model.js';
 import { BuzzComment, BuzzPost } from './buzz.model.js';
 import {
@@ -9,6 +10,7 @@ import {
   getPost,
   listComments,
   listFeed,
+  normalizeAttachments,
   toggleLike,
   updatePost,
   votePoll,
@@ -255,4 +257,32 @@ test('buzz author can edit and delete; Super Admin can take down', async () => {
     await User.deleteOne({ _id: aliceId });
     await User.deleteOne({ _id: bobId });
   }
+});
+
+test('buzz attachments keep durable keys for GIF uploads and re-sign stored links', () => {
+  const gifRows = normalizeAttachments([
+    {
+      fileId: 'gif-1',
+      fileName: 'preview.gif',
+      mimeType: 'image/gif',
+      path: '/uploads/buzz/preview.gif',
+      url: '/api/v1/files/signed?token=',
+    },
+  ]);
+  assert.equal(gifRows.length, 1);
+  assert.equal(gifRows[0].urlKey, 'buzz/preview.gif');
+  assert.match(gifRows[0].url, /^\/api\/v1\/files\/signed\?token=/);
+
+  const staleSigned = signUploadFileUrl('buzz/existing.gif');
+  const resigned = normalizeAttachments([
+    {
+      fileId: 'gif-2',
+      fileName: 'existing.gif',
+      mimeType: 'image/gif',
+      url: staleSigned,
+    },
+  ]);
+  assert.equal(resigned.length, 1);
+  assert.equal(resigned[0].urlKey, 'buzz/existing.gif');
+  assert.match(resigned[0].url, /^\/api\/v1\/files\/signed\?token=/);
 });

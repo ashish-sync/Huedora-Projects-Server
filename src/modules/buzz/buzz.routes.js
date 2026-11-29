@@ -8,6 +8,8 @@ import { PERMISSIONS } from '../../config/constants.js';
 import { asyncHandler, paginated, AppError } from '../../utils/helpers.js';
 import { uploadDir } from '../../config/paths.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
+import { publicUploadPath, multerStoredUploadFileName } from '../../storage/uploadKeys.js';
+import { applyProcessResultToMulterInfo, processUploadedMedia } from '../../storage/media/processUpload.js';
 import {
   addComment,
   createPost,
@@ -32,10 +34,7 @@ const IMAGE_MIME = /^image\/(jpeg|jpg|png|gif|webp)$/i;
 const buzzUpload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, buzzUploadRoot),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(String(file.originalname || '')).slice(0, 20) || '.jpg';
-      cb(null, `${Date.now()}-${randomUUID()}${ext}`);
-    },
+    filename: multerStoredUploadFileName,
   }),
   limits: { fileSize: 5 * 1024 * 1024, files: 4 },
   fileFilter: (_req, file, cb) => {
@@ -73,17 +72,27 @@ router.post(
   asyncHandler(async (req, res) => {
     const files = Array.isArray(req.files) ? req.files : [];
     if (!files.length) throw new AppError('No images uploaded', 400, 'VALIDATION_ERROR');
-    const data = files.map((file) => {
-      const urlKey = path.join('buzz', file.filename).replace(/\\/g, '/');
-      return {
+    const data = [];
+    for (const file of files) {
+      const processed = await processUploadedMedia(file.path, {
+        originalName: file.originalname,
+        mimetype: file.mimetype,
+        // Preserve animated GIFs exactly as uploaded; still mirror/register them durably.
+        skipOptimize: /image\/gif/i.test(String(file.mimetype || '')),
+      });
+      applyProcessResultToMulterInfo(file, processed);
+      const urlKey = String(file.objectKey || path.join('buzz', file.filename).replace(/\\/g, '/')).trim();
+      data.push({
         fileId: randomUUID(),
         fileName: String(file.originalname || file.filename),
+        storedName: String(file.filename || ''),
         mimeType: String(file.mimetype || 'image/jpeg'),
         size: Number(file.size) || 0,
+        path: publicUploadPath(urlKey),
         urlKey,
         url: toSignedUploadUrl(urlKey),
-      };
-    });
+      });
+    }
     res.status(201).json({ data });
   }),
 );

@@ -114,15 +114,20 @@ export function normalizeEmailAddress(value) {
 function getSmtpTransport() {
   const port = Number(process.env.EMAIL_SMTP_PORT || 587);
   const secure = process.env.EMAIL_SMTP_SECURE === 'true' || port === 465;
+  const security = String(process.env.EMAIL_SMTP_SECURITY || '').trim().toUpperCase();
+  const requireTLS = String(process.env.EMAIL_SMTP_REQUIRE_TLS || '').toLowerCase() === 'true'
+    || security === 'STARTTLS';
+  const password = String(process.env.SMTP_PASS || process.env.EMAIL_SMTP_PASSWORD || '').trim();
 
   return nodemailer.createTransport({
     host: process.env.EMAIL_SMTP_HOST,
     port,
     secure,
+    requireTLS,
     auth: process.env.EMAIL_SMTP_USER
       ? {
           user: process.env.EMAIL_SMTP_USER,
-          pass: process.env.EMAIL_SMTP_PASSWORD,
+          pass: password,
         }
       : undefined,
   });

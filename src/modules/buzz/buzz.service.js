@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto';
 import { AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
-import { toSignedUploadUrl } from '../files/file.routes.js';
+import { durableUploadRelativePath, toSignedUploadUrl } from '../files/file.routes.js';
 import { User } from '../users/user.model.js';
 import { BuzzComment, BuzzPost } from './buzz.model.js';
 
@@ -89,16 +89,19 @@ export function normalizeAttachments(attachments) {
     .map((row) => {
       const mimeType = String(row?.mimeType || row?.mimetype || '').trim();
       if (mimeType && !IMAGE_MIME.test(mimeType)) return null;
-      const urlKey = String(row?.urlKey || row?.path || '').trim();
+      const rawUrl = String(row?.url || '').trim();
+      const durableSource = String(row?.urlKey || row?.path || rawUrl || '').trim();
+      const urlKey = durableUploadRelativePath(durableSource) || durableSource;
       return {
         fileId: asId(row?.fileId || row?.id) || oid(),
         fileName: String(row?.fileName || row?.originalName || 'image').trim() || 'image',
         mimeType: mimeType || 'image/jpeg',
         size: Math.max(0, Number(row?.size) || 0),
         urlKey,
+        path: urlKey ? `/uploads/${urlKey.replace(/^\/+/, '').replace(/^uploads\/+/i, '')}` : '',
         url: urlKey
           ? toSignedUploadUrl(urlKey)
-          : String(row?.url || '').trim(),
+          : rawUrl,
       };
     })
     .filter((row) => row && (row.urlKey || row.url))

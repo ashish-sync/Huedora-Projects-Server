@@ -475,6 +475,13 @@ async function main() {
         console.log('[heavy-queue] pump started on web process');
       })
       .catch((err) => console.warn('[heavy-queue] pump failed to start:', err?.message || err));
+    import('./modules/emailCenter/emailCenter.service.js')
+      .then(async ({ ensureEmailCenterDefaults, ensureEmailQueuePump }) => {
+        await ensureEmailCenterDefaults();
+        ensureEmailQueuePump();
+        console.log('[email-center] queue pump started on web process');
+      })
+      .catch((err) => console.warn('[email-center] failed to start:', err?.message || err));
     import('./modules/imports/streaming/tempUpload.js')
       .then(({ cleanupStaleImportTemps }) => {
         cleanupStaleImportTemps();
