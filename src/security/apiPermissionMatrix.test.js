@@ -22,6 +22,8 @@ const PUBLIC_ROUTE_FILES = new Set([
   'clientOne.routes.js', // Client One PIN session (public)
   'campOps.whatsapp.routes.js', // webhook
   'file.routes.js', // signed JWT file links + authenticate on path catch-all
+  // Public support intake (POST /requests + ticket lookup). Admin triage lives in support.admin.routes.js.
+  'support.routes.js',
 ]);
 
 function walk(dir, out = []) {
@@ -43,7 +45,8 @@ function analyzeRouteFile(filePath) {
     /,\s*authenticate\s*,/.test(src) ||
     /router\.(get|post|put|patch|delete)\([^)]*authenticate/.test(src);
   const hasRequirePermission = /requirePermission\s*\(/.test(src);
-  const hasRequireAdmin = /requireAdmin\s*\(/.test(src);
+  // requireAdmin is used both as requireAdmin() and as bare middleware (router.use(requireAdmin) / route arg).
+  const hasRequireAdmin = /requireAdmin\s*\(/.test(src) || /\brequireAdmin\b/.test(src);
   const mutating = /router\.(post|put|patch|delete)\s*\(/.test(src);
   const getters = /router\.get\s*\(/.test(src);
   return {

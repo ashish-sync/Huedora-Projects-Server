@@ -4,7 +4,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import { asyncHandler, AppError } from '../../utils/helpers.js';
-import { optionalAuthenticate, authenticate, requireAdmin } from '../../middleware/auth.js';
+import { optionalAuthenticate } from '../../middleware/auth.js';
 import { uploadsRoot } from '../../config/paths.js';
 import { multerStoredUploadFileName, publicUploadPath } from '../../storage/uploadKeys.js';
 import {
@@ -16,7 +16,6 @@ import {
   getSupportRequestByTicketRef,
   listSupportMeta,
 } from './support.service.js';
-import { SupportRequest } from './support.model.js';
 
 const router = Router();
 
@@ -117,33 +116,6 @@ router.post(
     });
 
     res.status(201).json({ data });
-  }),
-);
-
-/** Admin-only list for operational triage (Email Centre remains the mail pipeline). */
-router.get(
-  '/requests',
-  authenticate,
-  requireAdmin,
-  asyncHandler(async (req, res) => {
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-    const rows = await SupportRequest.find({ isDeleted: false })
-      .sort({ createdAt: -1 })
-      .limit(limit);
-    res.json({
-      data: rows.map((row) => ({
-        ticketRef: row.ticketRef,
-        status: row.status,
-        category: row.category,
-        module: row.module,
-        subject: row.subject,
-        requesterEmail: row.requesterEmail,
-        accountSpecific: row.accountSpecific,
-        createdAt: row.createdAt,
-        ackEmailQueued: row.ackEmailQueued,
-        staffEmailQueued: row.staffEmailQueued,
-      })),
-    });
   }),
 );
 
