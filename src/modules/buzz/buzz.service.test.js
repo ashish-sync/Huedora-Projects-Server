@@ -5,10 +5,12 @@ import { BuzzComment, BuzzPost } from './buzz.model.js';
 import {
   addComment,
   createPost,
+  deletePost,
   getPost,
   listComments,
   listFeed,
   toggleLike,
+  updatePost,
   votePoll,
 } from './buzz.service.js';
 
@@ -199,5 +201,54 @@ test('buzz announcement requires admin', async () => {
     const posts = await BuzzPost.find({ authorId: aliceId });
     for (const row of posts) await BuzzPost.deleteOne({ _id: row._id });
     await User.deleteOne({ _id: aliceId });
+  }
+});
+
+test('buzz author can edit and delete; Super Admin can take down', async () => {
+  const stamp = Date.now();
+  const alice = await seedUser(`edit_a_${stamp}`);
+  const bob = await seedUser(`edit_b_${stamp}`);
+  const aliceId = String(alice._id);
+  const bobId = String(bob._id);
+  const closesAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+  try {
+    const post = await createPost(aliceId, { type: 'post', body: 'Draft update' });
+    const edited = await updatePost(post.id, aliceId, { body: 'Published update' }, { systemRole: 'User' });
+    assert.equal(edited.body, 'Published update');
+
+    await assert.rejects(
+      () => updatePost(post.id, bobId, { body: 'Hijack' }, { systemRole: 'User' }),
+      (err) => err?.code === 'BUZZ_FORBIDDEN' || err?.status === 403,
+    );
+    await assert.rejects(
+      () => updatePost(post.id, bobId, { body: 'Hijack' }, { systemRole: 'Super Admin' }),
+      (err) => err?.code === 'BUZZ_EDIT_FORBIDDEN' || err?.code === 'BUZZ_FORBIDDEN' || err?.status === 403,
+    );
+
+    const removed = await deletePost(post.id, aliceId, { systemRole: 'User' });
+    assert.equal(removed.deleted, true);
+
+    const poll = await createPost(aliceId, {
+      type: 'poll',
+      body: 'Snack?',
+      pollMode: 'single',
+      pollClosesAt: closesAt,
+      pollOptions: [{ text: 'Tea' }, { text: 'Coffee' }],
+    });
+    await assert.rejects(
+      () => deletePost(poll.id, bobId, { systemRole: 'Admin' }),
+      (err) => err?.code === 'BUZZ_FORBIDDEN' || err?.status === 403,
+    );
+    const takenDown = await deletePost(poll.id, bobId, { systemRole: 'Super Admin' });
+    assert.equal(takenDown.deleted, true);
+
+    const feed = await listFeed(aliceId, { page: 1, limit: 20 });
+    assert.ok(!feed.data.some((row) => row.id === poll.id || row.id === post.id));
+  } finally {
+    const posts = await BuzzPost.find({ authorId: { $in: [aliceId, bobId] } });
+    for (const row of posts) await BuzzPost.deleteOne({ _id: row._id });
+    await User.deleteOne({ _id: aliceId });
+    await User.deleteOne({ _id: bobId });
   }
 });

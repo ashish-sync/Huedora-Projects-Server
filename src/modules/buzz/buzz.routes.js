@@ -11,10 +11,12 @@ import { toSignedUploadUrl } from '../files/file.routes.js';
 import {
   addComment,
   createPost,
+  deletePost,
   getPost,
   listComments,
   listFeed,
   toggleLike,
+  updatePost,
   votePoll,
 } from './buzz.service.js';
 
@@ -103,6 +105,30 @@ router.get(
   asyncHandler(async (req, res) => {
     const recordView = String(req.query.view || '') === '1' || String(req.query.view || '') === 'true';
     const data = await getPost(req.params.id, req.user._id, { recordView });
+    res.json({ data });
+  }),
+);
+
+router.patch(
+  '/posts/:id',
+  asyncHandler(async (req, res) => {
+    const data = await updatePost(req.params.id, req.user._id, req.body || {}, {
+      systemRole: req.user?.systemRole,
+      role: req.user?.role,
+      permissions: req.permissions,
+    });
+    res.json({ data });
+  }),
+);
+
+router.delete(
+  '/posts/:id',
+  asyncHandler(async (req, res) => {
+    const data = await deletePost(req.params.id, req.user._id, {
+      systemRole: req.user?.systemRole,
+      role: req.user?.role,
+      permissions: req.permissions,
+    });
     res.json({ data });
   }),
 );
