@@ -73,7 +73,7 @@ function buildSampleRow(index) {
     'Camp Start Time': startTime,
     'Camp End Time': endTime,
     'Doctor Name': `Dr. Sample ${index + 1}`,
-    'Doctor Code': `DOC${101 + index}`,
+    'Legacy Code': `DOC${101 + index}`,
     'Doctor Type / Specialty': SAMPLE_SPECIALTIES[index % SAMPLE_SPECIALTIES.length],
     'Camp / Clinic Address': `${10 + index} Main Road, ${location.city}`,
     'PIN Code': location.pincode,

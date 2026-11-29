@@ -417,6 +417,10 @@ export async function updatePost(postId, actorId, payload = {}, actor = null) {
   }
 
   const type = String(post.type || 'post');
+  if (type === 'poll') {
+    throw new AppError('Polls cannot be edited after creation', 403, 'BUZZ_POLL_EDIT_FORBIDDEN');
+  }
+
   const body = Object.prototype.hasOwnProperty.call(payload, 'body')
     ? String(payload.body || '').trim().slice(0, MAX_BODY)
     : String(post.body || '');
@@ -424,57 +428,16 @@ export async function updatePost(postId, actorId, payload = {}, actor = null) {
     ? String(payload.title || '').trim().slice(0, MAX_TITLE)
     : String(post.title || '');
 
-  if (type === 'poll') {
-    const votes = Array.isArray(post.pollVotes) ? post.pollVotes : [];
-    const hasVotes = votes.length > 0;
-    if (!body && !title) {
-      throw new AppError('Poll question is required', 400, 'BUZZ_POLL_QUESTION');
-    }
-    post.body = body || title;
-    post.title = title || body.slice(0, MAX_TITLE);
-
-    if (Object.prototype.hasOwnProperty.call(payload, 'pollClosesAt') || Object.prototype.hasOwnProperty.call(payload, 'closesAt')) {
-      const pollClosesAt = parseClosesAt(payload.pollClosesAt || payload.closesAt);
-      if (!pollClosesAt) throw new AppError('Poll close date and time are required', 400, 'BUZZ_CLOSES_AT_REQUIRED');
-      if (Date.parse(pollClosesAt) <= Date.now()) {
-        throw new AppError('Poll must close in the future', 400, 'BUZZ_CLOSES_AT_PAST');
-      }
-      post.pollClosesAt = pollClosesAt;
-    }
-
-    if (!hasVotes) {
-      if (Object.prototype.hasOwnProperty.call(payload, 'pollMode') || Object.prototype.hasOwnProperty.call(payload, 'pollAllowMultiple')) {
-        const modeRaw = String(payload.pollMode || payload.selectionMode || '').trim().toLowerCase();
-        if (modeRaw) {
-          post.pollAllowMultiple = modeRaw === 'multiple' || modeRaw === 'multi';
-        } else if (typeof payload.pollAllowMultiple === 'boolean') {
-          post.pollAllowMultiple = payload.pollAllowMultiple;
-        }
-      }
-      if (payload.pollOptions || payload.options) {
-        const pollOptions = normalizePollOptions(payload.pollOptions || payload.options);
-        if (pollOptions.length < MIN_POLL_OPTIONS) {
-          throw new AppError(`Polls need at least ${MIN_POLL_OPTIONS} options`, 400, 'BUZZ_POLL_OPTIONS');
-        }
-        post.pollOptions = pollOptions;
-      }
-    }
-  } else {
-    const attachments = Object.prototype.hasOwnProperty.call(payload, 'attachments')
-      ? normalizeAttachments(payload.attachments)
-      : normalizeAttachments(post.attachments);
-    if (!body && !attachments.length) {
-      throw new AppError('Post content or an image is required', 400, 'BUZZ_BODY_REQUIRED');
-    }
-    post.body = body;
-    if (type === 'announcement') post.title = title;
-    post.attachments = attachments;
-    await post.save(attachments.length ? undefined : { clearKeys: ['attachments'] });
-    const authorMap = await loadAuthorMap([post.authorId]);
-    return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: asId(actorId) });
+  const attachments = Object.prototype.hasOwnProperty.call(payload, 'attachments')
+    ? normalizeAttachments(payload.attachments)
+    : normalizeAttachments(post.attachments);
+  if (!body && !attachments.length) {
+    throw new AppError('Post content or an image is required', 400, 'BUZZ_BODY_REQUIRED');
   }
-
-  await post.save();
+  post.body = body;
+  if (type === 'announcement') post.title = title;
+  post.attachments = attachments;
+  await post.save(attachments.length ? undefined : { clearKeys: ['attachments'] });
   const authorMap = await loadAuthorMap([post.authorId]);
   return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: asId(actorId) });
 }

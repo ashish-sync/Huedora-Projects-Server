@@ -237,6 +237,10 @@ test('buzz author can edit and delete; Super Admin can take down', async () => {
       pollOptions: [{ text: 'Tea' }, { text: 'Coffee' }],
     });
     await assert.rejects(
+      () => updatePost(poll.id, aliceId, { body: 'Changed?' }, { systemRole: 'User' }),
+      (err) => err?.code === 'BUZZ_POLL_EDIT_FORBIDDEN' || err?.status === 403,
+    );
+    await assert.rejects(
       () => deletePost(poll.id, bobId, { systemRole: 'Admin' }),
       (err) => err?.code === 'BUZZ_FORBIDDEN' || err?.status === 403,
     );

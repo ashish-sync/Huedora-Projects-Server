@@ -21,7 +21,7 @@ const EXPECTED_HEADERS = [
   'Camp Start Time',
   'Camp End Time',
   'Doctor Name',
-  'Doctor Code',
+  'Legacy Code',
   'Doctor Type / Specialty',
   'Camp / Clinic Address',
   'PIN Code',
