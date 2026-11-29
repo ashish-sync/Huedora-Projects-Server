@@ -1,11 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
+import fs from 'fs';
 import jwt from 'jsonwebtoken';
+import os from 'os';
+import path from 'path';
 import { env } from '../../config/env.js';
+import {
+  clearPersistenceCache,
+  configurePersistence,
+  hydratePersistence,
+} from '../../store/persistence.js';
 import { User } from '../users/user.model.js';
 import { RefreshToken } from './refreshToken.model.js';
 import * as authService from './auth.service.js';
+
+let tempDir = '';
+
+test.before(async () => {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-logout-'));
+  configurePersistence({ backend: 'file', dataDirectory: tempDir });
+  await hydratePersistence();
+});
+
+test.after(async () => {
+  clearPersistenceCache();
+  if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+});
 
 function tokenHashOf(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
