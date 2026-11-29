@@ -1,7 +1,13 @@
 import { Router } from 'express';
+import fs from 'fs';
+import multer from 'multer';
+import { randomUUID } from 'crypto';
+import path from 'path';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { PERMISSIONS } from '../../config/constants.js';
-import { asyncHandler, paginated } from '../../utils/helpers.js';
+import { asyncHandler, paginated, AppError } from '../../utils/helpers.js';
+import { uploadDir } from '../../config/paths.js';
+import { toSignedUploadUrl } from '../files/file.routes.js';
 import {
   addComment,
   createPost,
@@ -16,6 +22,28 @@ const router = Router();
 router.use(authenticate);
 router.use(requirePermission(PERMISSIONS.DASHBOARDS_READ, PERMISSIONS.NOTIFICATIONS_READ));
 
+const buzzUploadRoot = uploadDir('buzz');
+fs.mkdirSync(buzzUploadRoot, { recursive: true });
+
+const IMAGE_MIME = /^image\/(jpeg|jpg|png|gif|webp)$/i;
+
+const buzzUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, buzzUploadRoot),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(String(file.originalname || '')).slice(0, 20) || '.jpg';
+      cb(null, `${Date.now()}-${randomUUID()}${ext}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024, files: 4 },
+  fileFilter: (_req, file, cb) => {
+    if (!IMAGE_MIME.test(String(file.mimetype || ''))) {
+      return cb(new AppError('Only JPEG, PNG, GIF, or WebP images are allowed', 400, 'BUZZ_BAD_IMAGE'));
+    }
+    return cb(null, true);
+  },
+});
+
 router.get(
   '/feed',
   asyncHandler(async (req, res) => {
@@ -24,6 +52,37 @@ router.get(
       limit: req.query.limit,
     });
     res.json(paginated(result.data, result.total, result.page, result.limit));
+  }),
+);
+
+router.post(
+  '/attachments',
+  (req, res, next) => {
+    buzzUpload.array('files', 4)(req, res, (err) => {
+      if (err) {
+        if (err instanceof multer.MulterError) {
+          return next(new AppError(err.message || 'Upload failed', 400, 'VALIDATION_ERROR'));
+        }
+        return next(err);
+      }
+      return next();
+    });
+  },
+  asyncHandler(async (req, res) => {
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (!files.length) throw new AppError('No images uploaded', 400, 'VALIDATION_ERROR');
+    const data = files.map((file) => {
+      const urlKey = path.join('buzz', file.filename).replace(/\\/g, '/');
+      return {
+        fileId: randomUUID(),
+        fileName: String(file.originalname || file.filename),
+        mimeType: String(file.mimetype || 'image/jpeg'),
+        size: Number(file.size) || 0,
+        urlKey,
+        url: toSignedUploadUrl(urlKey),
+      };
+    });
+    res.status(201).json({ data });
   }),
 );
 

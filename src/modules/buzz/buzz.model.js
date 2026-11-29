@@ -19,6 +19,8 @@ export const BuzzPost = defineCollection('buzz_posts', {
   pollAllowMultiple: false,
   /** ISO timestamp when voting closes (null = no deadline). */
   pollClosesAt: null,
+  /** Image attachments: [{ fileId, fileName, mimeType, size, urlKey }] */
+  attachments: [],
   likedBy: [],
   /** Unique viewers (for view count). */
   viewedBy: [],

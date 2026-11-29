@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import { AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
+import { toSignedUploadUrl } from '../files/file.routes.js';
 import { User } from '../users/user.model.js';
 import { BuzzComment, BuzzPost } from './buzz.model.js';
 
@@ -10,8 +11,10 @@ const MAX_POLL_OPTIONS = 6;
 const MIN_POLL_OPTIONS = 2;
 const MAX_OPTION_TEXT = 80;
 const MAX_COMMENT = 1000;
+const MAX_IMAGES = 4;
 const FEED_DEFAULT = 30;
 const FEED_MAX = 50;
+const IMAGE_MIME = /^image\/(jpeg|jpg|png|gif|webp)$/i;
 
 export function asId(value) {
   return String(value || '').trim();
@@ -60,6 +63,28 @@ function normalizePollOptions(options) {
     }))
     .filter((row) => row.text)
     .slice(0, MAX_POLL_OPTIONS);
+}
+
+export function normalizeAttachments(attachments) {
+  if (!Array.isArray(attachments)) return [];
+  return attachments
+    .map((row) => {
+      const mimeType = String(row?.mimeType || row?.mimetype || '').trim();
+      if (mimeType && !IMAGE_MIME.test(mimeType)) return null;
+      const urlKey = String(row?.urlKey || row?.path || '').trim();
+      return {
+        fileId: asId(row?.fileId || row?.id) || oid(),
+        fileName: String(row?.fileName || row?.originalName || 'image').trim() || 'image',
+        mimeType: mimeType || 'image/jpeg',
+        size: Math.max(0, Number(row?.size) || 0),
+        urlKey,
+        url: urlKey
+          ? toSignedUploadUrl(urlKey)
+          : String(row?.url || '').trim(),
+      };
+    })
+    .filter((row) => row && (row.urlKey || row.url))
+    .slice(0, MAX_IMAGES);
 }
 
 function parseClosesAt(value) {
@@ -124,6 +149,7 @@ export function serializePost(post, { author = null, viewerId = '' } = {}) {
     title: String(post.title || '').trim(),
     body: String(post.body || ''),
     author: author || (post.authorId ? { id: asId(post.authorId), fullName: 'Colleague', designation: '' } : null),
+    attachments: normalizeAttachments(post.attachments),
     likeCount: likedBy.length,
     likedByMe: Boolean(viewerId && likedBy.includes(viewerId)),
     commentCount: Math.max(0, Number(post.commentCount) || 0),
@@ -220,6 +246,7 @@ export async function createPost(authorId, payload = {}, actor = null) {
       pollVotes: [],
       pollAllowMultiple,
       pollClosesAt,
+      attachments: [],
       likedBy: [],
       viewedBy: [],
       commentCount: 0,
@@ -229,7 +256,10 @@ export async function createPost(authorId, payload = {}, actor = null) {
     return serializePost(post, { author: authorMap.get(selfId), viewerId: selfId });
   }
 
-  if (!body) throw new AppError('Post content is required', 400, 'BUZZ_BODY_REQUIRED');
+  const attachments = normalizeAttachments(payload.attachments);
+  if (!body && !attachments.length) {
+    throw new AppError('Post content or an image is required', 400, 'BUZZ_BODY_REQUIRED');
+  }
 
   const post = await BuzzPost.create({
     authorId: selfId,
@@ -240,6 +270,7 @@ export async function createPost(authorId, payload = {}, actor = null) {
     pollVotes: [],
     pollAllowMultiple: false,
     pollClosesAt: null,
+    attachments,
     likedBy: [],
     viewedBy: [],
     commentCount: 0,
