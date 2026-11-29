@@ -31,6 +31,7 @@ import notificationRoutes from './modules/notifications/notification.routes.js';
 import entityWatchRoutes from './modules/notifications/entityWatch.routes.js';
 import dashboardRoutes from './modules/dashboards/dashboard.routes.js';
 import chatRoutes from './modules/chat/chat.routes.js';
+import buzzRoutes from './modules/buzz/buzz.routes.js';
 import calendarRoutes from './modules/calendar/calendar.routes.js';
 import auditRoutes from './modules/audit/audit.routes.js';
 import importRoutes from './modules/imports/import.routes.js';
@@ -221,6 +222,7 @@ export function createApp(options = {}) {
   app.use('/api/v1/entity-watches', entityWatchRoutes);
   app.use('/api/v1/dashboards', dashboardRoutes);
   app.use('/api/v1/chat', chatRoutes);
+  app.use('/api/v1/buzz', buzzRoutes);
   app.use('/api/v1/calendar', calendarRoutes);
   app.use('/api/v1/audit-logs', auditRoutes);
   app.use('/api/v1/imports', importRoutes);

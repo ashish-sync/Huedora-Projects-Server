@@ -1,0 +1,294 @@
+import { randomBytes } from 'crypto';
+import { AppError } from '../../utils/helpers.js';
+import { PERMISSIONS } from '../../config/constants.js';
+import { User } from '../users/user.model.js';
+import { BuzzComment, BuzzPost } from './buzz.model.js';
+
+const MAX_BODY = 2000;
+const MAX_TITLE = 120;
+const MAX_POLL_OPTIONS = 6;
+const MIN_POLL_OPTIONS = 2;
+const MAX_OPTION_TEXT = 80;
+const MAX_COMMENT = 1000;
+const FEED_DEFAULT = 30;
+const FEED_MAX = 50;
+
+export function asId(value) {
+  return String(value || '').trim();
+}
+
+function oid() {
+  return randomBytes(6).toString('hex');
+}
+
+function isAdminUser(userOrPerms) {
+  if (!userOrPerms) return false;
+  if (userOrPerms.permissions?.has?.(PERMISSIONS.ALL) || userOrPerms.permissions?.has?.('*')) {
+    return true;
+  }
+  const role = String(userOrPerms.systemRole || userOrPerms.role || '').toLowerCase();
+  return role === 'super admin' || role === 'admin' || role === 'superadmin';
+}
+
+export function serializeAuthor(user) {
+  if (!user) return null;
+  return {
+    id: asId(user._id || user.id),
+    fullName: String(user.fullName || user.username || user.email || 'Colleague').trim(),
+    designation: String(user.designation || '').trim(),
+  };
+}
+
+async function loadAuthorMap(ids) {
+  const unique = [...new Set((ids || []).map(asId).filter(Boolean))];
+  if (!unique.length) return new Map();
+  const rows = await User.find({
+    _id: { $in: unique },
+    isDeleted: { $ne: true },
+  }).select('fullName email username designation');
+  const map = new Map();
+  for (const row of rows) map.set(asId(row._id), serializeAuthor(row));
+  return map;
+}
+
+function normalizePollOptions(options) {
+  if (!Array.isArray(options)) return [];
+  return options
+    .map((row) => ({
+      id: asId(row?.id) || oid(),
+      text: String(row?.text || '').trim().slice(0, MAX_OPTION_TEXT),
+    }))
+    .filter((row) => row.text)
+    .slice(0, MAX_POLL_OPTIONS);
+}
+
+function pollResults(post, viewerId) {
+  const options = Array.isArray(post.pollOptions) ? post.pollOptions : [];
+  const votes = Array.isArray(post.pollVotes) ? post.pollVotes : [];
+  const totalVotes = votes.length;
+  const myVote = votes.find((v) => asId(v.userId) === viewerId);
+  return {
+    options: options.map((opt) => {
+      const count = votes.filter((v) => asId(v.optionId) === asId(opt.id)).length;
+      return {
+        id: asId(opt.id),
+        text: String(opt.text || ''),
+        votes: count,
+        percent: totalVotes ? Math.round((count / totalVotes) * 100) : 0,
+      };
+    }),
+    totalVotes,
+    myOptionId: myVote ? asId(myVote.optionId) : null,
+  };
+}
+
+export function serializePost(post, { author = null, viewerId = '' } = {}) {
+  if (!post) return null;
+  const likedBy = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
+  const viewedBy = Array.isArray(post.viewedBy) ? post.viewedBy.map(asId).filter(Boolean) : [];
+  const type = String(post.type || 'post');
+  const base = {
+    id: asId(post._id),
+    type,
+    title: String(post.title || '').trim(),
+    body: String(post.body || ''),
+    author: author || (post.authorId ? { id: asId(post.authorId), fullName: 'Colleague', designation: '' } : null),
+    likeCount: likedBy.length,
+    likedByMe: Boolean(viewerId && likedBy.includes(viewerId)),
+    commentCount: Math.max(0, Number(post.commentCount) || 0),
+    viewCount: viewedBy.length,
+    createdAt: post.createdAt || null,
+    updatedAt: post.updatedAt || null,
+  };
+  if (type === 'poll') {
+    base.poll = pollResults(post, viewerId);
+  }
+  return base;
+}
+
+export function serializeComment(comment, { author = null } = {}) {
+  if (!comment) return null;
+  return {
+    id: asId(comment._id),
+    postId: asId(comment.postId),
+    body: String(comment.body || ''),
+    author: author || (comment.authorId
+      ? { id: asId(comment.authorId), fullName: 'Colleague', designation: '' }
+      : null),
+    createdAt: comment.createdAt || null,
+  };
+}
+
+async function getActivePost(postId) {
+  const post = await BuzzPost.findById(asId(postId));
+  if (!post || post.isDeleted === true) {
+    throw new AppError('Post not found', 404, 'BUZZ_NOT_FOUND');
+  }
+  return post;
+}
+
+export async function listFeed(viewerId, { page = 1, limit = FEED_DEFAULT } = {}) {
+  const selfId = asId(viewerId);
+  const pageNum = Math.max(1, Number(page) || 1);
+  const pageSize = Math.min(FEED_MAX, Math.max(1, Number(limit) || FEED_DEFAULT));
+  const filter = { isDeleted: { $ne: true } };
+
+  const [rows, total] = await Promise.all([
+    BuzzPost.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((pageNum - 1) * pageSize)
+      .limit(pageSize),
+    BuzzPost.countDocuments(filter),
+  ]);
+
+  const authorMap = await loadAuthorMap(rows.map((row) => row.authorId));
+  const data = rows.map((row) =>
+    serializePost(row, { author: authorMap.get(asId(row.authorId)), viewerId: selfId }),
+  );
+  return { data, total, page: pageNum, limit: pageSize };
+}
+
+export async function createPost(authorId, payload = {}, actor = null) {
+  const selfId = asId(authorId);
+  if (!selfId) throw new AppError('Author required', 400, 'BUZZ_AUTHOR_REQUIRED');
+
+  let type = String(payload.type || 'post').trim().toLowerCase();
+  if (!['post', 'poll', 'announcement'].includes(type)) {
+    throw new AppError('Invalid post type', 400, 'BUZZ_BAD_TYPE');
+  }
+  if (type === 'announcement' && !isAdminUser(actor)) {
+    throw new AppError('Only admins can publish announcements', 403, 'BUZZ_ANNOUNCEMENT_FORBIDDEN');
+  }
+
+  const body = String(payload.body || '').trim().slice(0, MAX_BODY);
+  const title = String(payload.title || '').trim().slice(0, MAX_TITLE);
+
+  if (type === 'poll') {
+    const pollOptions = normalizePollOptions(payload.pollOptions || payload.options);
+    if (pollOptions.length < MIN_POLL_OPTIONS) {
+      throw new AppError(`Polls need at least ${MIN_POLL_OPTIONS} options`, 400, 'BUZZ_POLL_OPTIONS');
+    }
+    if (!body && !title) {
+      throw new AppError('Poll question is required', 400, 'BUZZ_POLL_QUESTION');
+    }
+    const post = await BuzzPost.create({
+      authorId: selfId,
+      type: 'poll',
+      title: title || body.slice(0, MAX_TITLE),
+      body: body || title,
+      pollOptions,
+      pollVotes: [],
+      likedBy: [],
+      viewedBy: [],
+      commentCount: 0,
+      isDeleted: false,
+    });
+    const authorMap = await loadAuthorMap([selfId]);
+    return serializePost(post, { author: authorMap.get(selfId), viewerId: selfId });
+  }
+
+  if (!body) throw new AppError('Post content is required', 400, 'BUZZ_BODY_REQUIRED');
+
+  const post = await BuzzPost.create({
+    authorId: selfId,
+    type,
+    title: type === 'announcement' ? title : '',
+    body,
+    pollOptions: [],
+    pollVotes: [],
+    likedBy: [],
+    viewedBy: [],
+    commentCount: 0,
+    isDeleted: false,
+  });
+  const authorMap = await loadAuthorMap([selfId]);
+  return serializePost(post, { author: authorMap.get(selfId), viewerId: selfId });
+}
+
+export async function getPost(postId, viewerId, { recordView = false } = {}) {
+  const selfId = asId(viewerId);
+  let post = await getActivePost(postId);
+
+  if (recordView && selfId) {
+    const viewedBy = Array.isArray(post.viewedBy) ? post.viewedBy.map(asId) : [];
+    if (!viewedBy.includes(selfId)) {
+      viewedBy.push(selfId);
+      post.viewedBy = viewedBy;
+      await post.save();
+    }
+  }
+
+  const authorMap = await loadAuthorMap([post.authorId]);
+  return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: selfId });
+}
+
+export async function toggleLike(postId, userId) {
+  const selfId = asId(userId);
+  const post = await getActivePost(postId);
+  const likedBy = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
+  const idx = likedBy.indexOf(selfId);
+  if (idx >= 0) likedBy.splice(idx, 1);
+  else likedBy.push(selfId);
+  post.likedBy = likedBy;
+  // Empty arrays are blank-preserved on upsert unless clearKeys is set.
+  await post.save(likedBy.length ? undefined : { clearKeys: ['likedBy'] });
+  const authorMap = await loadAuthorMap([post.authorId]);
+  return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: selfId });
+}
+
+export async function votePoll(postId, userId, optionId) {
+  const selfId = asId(userId);
+  const choiceId = asId(optionId);
+  const post = await getActivePost(postId);
+  if (String(post.type) !== 'poll') {
+    throw new AppError('Not a poll', 400, 'BUZZ_NOT_POLL');
+  }
+  const options = Array.isArray(post.pollOptions) ? post.pollOptions : [];
+  if (!options.some((opt) => asId(opt.id) === choiceId)) {
+    throw new AppError('Invalid poll option', 400, 'BUZZ_BAD_OPTION');
+  }
+  let votes = Array.isArray(post.pollVotes) ? [...post.pollVotes] : [];
+  votes = votes.filter((v) => asId(v.userId) !== selfId);
+  votes.push({ optionId: choiceId, userId: selfId });
+  post.pollVotes = votes;
+  await post.save(votes.length ? undefined : { clearKeys: ['pollVotes'] });
+  const authorMap = await loadAuthorMap([post.authorId]);
+  return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: selfId });
+}
+
+export async function listComments(postId, viewerId) {
+  await getActivePost(postId);
+  const rows = await BuzzComment.find({
+    postId: asId(postId),
+    isDeleted: { $ne: true },
+  }).sort({ createdAt: 1 });
+  const authorMap = await loadAuthorMap(rows.map((row) => row.authorId));
+  return rows.map((row) =>
+    serializeComment(row, { author: authorMap.get(asId(row.authorId)) }),
+  );
+}
+
+export async function addComment(postId, authorId, bodyText) {
+  const selfId = asId(authorId);
+  const body = String(bodyText || '').trim().slice(0, MAX_COMMENT);
+  if (!body) throw new AppError('Comment is required', 400, 'BUZZ_COMMENT_REQUIRED');
+
+  const post = await getActivePost(postId);
+  const comment = await BuzzComment.create({
+    postId: asId(post._id),
+    authorId: selfId,
+    body,
+    isDeleted: false,
+  });
+  post.commentCount = Math.max(0, Number(post.commentCount) || 0) + 1;
+  await post.save();
+
+  const authorMap = await loadAuthorMap([selfId]);
+  return {
+    comment: serializeComment(comment, { author: authorMap.get(selfId) }),
+    post: serializePost(post, {
+      author: (await loadAuthorMap([post.authorId])).get(asId(post.authorId)),
+      viewerId: selfId,
+    }),
+  };
+}
