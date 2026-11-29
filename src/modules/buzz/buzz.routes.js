@@ -59,7 +59,10 @@ router.post(
 router.post(
   '/posts/:id/vote',
   asyncHandler(async (req, res) => {
-    const data = await votePoll(req.params.id, req.user._id, req.body?.optionId);
+    const data = await votePoll(req.params.id, req.user._id, {
+      optionId: req.body?.optionId,
+      optionIds: req.body?.optionIds,
+    });
     res.json({ data });
   }),
 );

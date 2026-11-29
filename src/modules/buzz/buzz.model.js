@@ -13,8 +13,12 @@ export const BuzzPost = defineCollection('buzz_posts', {
   title: '',
   /** Poll choices: [{ id, text }] */
   pollOptions: [],
-  /** Poll ballots: [{ optionId, userId }] — one vote per user. */
+  /** Poll ballots: [{ optionId, userId }] — one row per selected option. */
   pollVotes: [],
+  /** false = single select; true = multiple select. */
+  pollAllowMultiple: false,
+  /** ISO timestamp when voting closes (null = no deadline). */
+  pollClosesAt: null,
   likedBy: [],
   /** Unique viewers (for view count). */
   viewedBy: [],

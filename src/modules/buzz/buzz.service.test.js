@@ -78,26 +78,97 @@ test('buzz poll: create, vote, results', async () => {
   const bob = await seedUser(`poll_b_${stamp}`);
   const aliceId = String(alice._id);
   const bobId = String(bob._id);
+  const closesAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 
   try {
     const poll = await createPost(aliceId, {
       type: 'poll',
       body: 'Team lunch?',
+      pollMode: 'single',
+      pollClosesAt: closesAt,
       pollOptions: [{ text: 'Pizza' }, { text: 'Salad' }, { text: 'Biryani' }],
     });
     assert.equal(poll.type, 'poll');
     assert.equal(poll.poll.options.length, 3);
+    assert.equal(poll.poll.allowMultiple, false);
+    assert.equal(poll.poll.closesAt, closesAt);
+    assert.equal(poll.poll.isClosed, false);
     assert.equal(poll.poll.totalVotes, 0);
 
     const firstOpt = poll.poll.options[0].id;
-    const voted = await votePoll(poll.id, bobId, firstOpt);
-    assert.equal(voted.poll.totalVotes, 1);
+    const voted = await votePoll(poll.id, bobId, { optionId: firstOpt });
+    assert.equal(voted.poll.voterCount, 1);
     assert.equal(voted.poll.myOptionId, firstOpt);
     assert.equal(voted.poll.options[0].votes, 1);
 
-    const switched = await votePoll(poll.id, bobId, poll.poll.options[1].id);
-    assert.equal(switched.poll.totalVotes, 1);
+    const switched = await votePoll(poll.id, bobId, { optionId: poll.poll.options[1].id });
+    assert.equal(switched.poll.voterCount, 1);
     assert.equal(switched.poll.myOptionId, poll.poll.options[1].id);
+  } finally {
+    const posts = await BuzzPost.find({ authorId: { $in: [aliceId, bobId] } });
+    for (const row of posts) await BuzzPost.deleteOne({ _id: row._id });
+    await User.deleteOne({ _id: aliceId });
+    await User.deleteOne({ _id: bobId });
+  }
+});
+
+test('buzz poll: multiple select and closed voting', async () => {
+  const stamp = Date.now();
+  const alice = await seedUser(`poll_m_${stamp}`);
+  const bob = await seedUser(`poll_m_b_${stamp}`);
+  const aliceId = String(alice._id);
+  const bobId = String(bob._id);
+  const closesAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+
+  try {
+    const poll = await createPost(aliceId, {
+      type: 'poll',
+      body: 'Pick snacks',
+      pollMode: 'multiple',
+      pollClosesAt: closesAt,
+      pollOptions: [{ text: 'Chips' }, { text: 'Cookies' }, { text: 'Fruit' }],
+    });
+    assert.equal(poll.poll.allowMultiple, true);
+
+    const ids = poll.poll.options.map((o) => o.id);
+    const voted = await votePoll(poll.id, bobId, { optionIds: [ids[0], ids[2]] });
+    assert.equal(voted.poll.voterCount, 1);
+    assert.deepEqual(voted.poll.myOptionIds.sort(), [ids[0], ids[2]].sort());
+    assert.equal(voted.poll.options[0].votes, 1);
+    assert.equal(voted.poll.options[1].votes, 0);
+    assert.equal(voted.poll.options[2].votes, 1);
+
+    await assert.rejects(
+      () => createPost(aliceId, {
+        type: 'poll',
+        body: 'Past close',
+        pollClosesAt: new Date(Date.now() - 60_000).toISOString(),
+        pollOptions: [{ text: 'A' }, { text: 'B' }],
+      }),
+      (err) => err?.code === 'BUZZ_CLOSES_AT_PAST' || err?.status === 400,
+    );
+
+    const closedPoll = await BuzzPost.create({
+      authorId: aliceId,
+      type: 'poll',
+      body: 'Closed already',
+      title: 'Closed already',
+      pollOptions: [
+        { id: 'o1', text: 'Yes' },
+        { id: 'o2', text: 'No' },
+      ],
+      pollVotes: [],
+      pollAllowMultiple: false,
+      pollClosesAt: new Date(Date.now() - 1000).toISOString(),
+      likedBy: [],
+      viewedBy: [],
+      commentCount: 0,
+      isDeleted: false,
+    });
+    await assert.rejects(
+      () => votePoll(String(closedPoll._id), bobId, { optionId: 'o1' }),
+      (err) => err?.code === 'BUZZ_POLL_CLOSED' || err?.status === 400,
+    );
   } finally {
     const posts = await BuzzPost.find({ authorId: { $in: [aliceId, bobId] } });
     for (const row of posts) await BuzzPost.deleteOne({ _id: row._id });

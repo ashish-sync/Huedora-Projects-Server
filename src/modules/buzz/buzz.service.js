@@ -62,23 +62,54 @@ function normalizePollOptions(options) {
     .slice(0, MAX_POLL_OPTIONS);
 }
 
+function parseClosesAt(value) {
+  if (value == null || value === '') return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) {
+    throw new AppError('Invalid poll close date/time', 400, 'BUZZ_BAD_CLOSES_AT');
+  }
+  return new Date(ms).toISOString();
+}
+
+function isPollClosed(post, nowMs = Date.now()) {
+  const closesAt = post?.pollClosesAt ? Date.parse(String(post.pollClosesAt)) : NaN;
+  return Number.isFinite(closesAt) && nowMs >= closesAt;
+}
+
 function pollResults(post, viewerId) {
   const options = Array.isArray(post.pollOptions) ? post.pollOptions : [];
   const votes = Array.isArray(post.pollVotes) ? post.pollVotes : [];
-  const totalVotes = votes.length;
-  const myVote = votes.find((v) => asId(v.userId) === viewerId);
+  const allowMultiple = post.pollAllowMultiple === true;
+  const closesAt = post.pollClosesAt || null;
+  const closed = isPollClosed(post);
+  const voterIds = [...new Set(votes.map((v) => asId(v.userId)).filter(Boolean))];
+  const voterCount = voterIds.length;
+  const myOptionIds = [
+    ...new Set(
+      votes.filter((v) => asId(v.userId) === viewerId).map((v) => asId(v.optionId)).filter(Boolean),
+    ),
+  ];
+  // Percent = share of voters who chose the option (multi can sum > 100%).
+  const denom = voterCount || 0;
   return {
+    allowMultiple,
+    closesAt,
+    isClosed: closed,
     options: options.map((opt) => {
       const count = votes.filter((v) => asId(v.optionId) === asId(opt.id)).length;
       return {
         id: asId(opt.id),
         text: String(opt.text || ''),
         votes: count,
-        percent: totalVotes ? Math.round((count / totalVotes) * 100) : 0,
+        percent: denom ? Math.round((count / denom) * 100) : 0,
       };
     }),
-    totalVotes,
-    myOptionId: myVote ? asId(myVote.optionId) : null,
+    totalVotes: votes.length,
+    voterCount,
+    myOptionIds,
+    myOptionId: myOptionIds[0] || null,
   };
 }
 
@@ -171,6 +202,15 @@ export async function createPost(authorId, payload = {}, actor = null) {
     if (!body && !title) {
       throw new AppError('Poll question is required', 400, 'BUZZ_POLL_QUESTION');
     }
+    const modeRaw = String(payload.pollMode || payload.selectionMode || 'single').trim().toLowerCase();
+    const pollAllowMultiple = modeRaw === 'multiple' || modeRaw === 'multi' || payload.pollAllowMultiple === true;
+    const pollClosesAt = parseClosesAt(payload.pollClosesAt || payload.closesAt);
+    if (!pollClosesAt) {
+      throw new AppError('Poll close date and time are required', 400, 'BUZZ_CLOSES_AT_REQUIRED');
+    }
+    if (Date.parse(pollClosesAt) <= Date.now()) {
+      throw new AppError('Poll must close in the future', 400, 'BUZZ_CLOSES_AT_PAST');
+    }
     const post = await BuzzPost.create({
       authorId: selfId,
       type: 'poll',
@@ -178,6 +218,8 @@ export async function createPost(authorId, payload = {}, actor = null) {
       body: body || title,
       pollOptions,
       pollVotes: [],
+      pollAllowMultiple,
+      pollClosesAt,
       likedBy: [],
       viewedBy: [],
       commentCount: 0,
@@ -196,6 +238,8 @@ export async function createPost(authorId, payload = {}, actor = null) {
     body,
     pollOptions: [],
     pollVotes: [],
+    pollAllowMultiple: false,
+    pollClosesAt: null,
     likedBy: [],
     viewedBy: [],
     commentCount: 0,
@@ -236,20 +280,43 @@ export async function toggleLike(postId, userId) {
   return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: selfId });
 }
 
-export async function votePoll(postId, userId, optionId) {
+export async function votePoll(postId, userId, choice = {}) {
   const selfId = asId(userId);
-  const choiceId = asId(optionId);
   const post = await getActivePost(postId);
   if (String(post.type) !== 'poll') {
     throw new AppError('Not a poll', 400, 'BUZZ_NOT_POLL');
   }
-  const options = Array.isArray(post.pollOptions) ? post.pollOptions : [];
-  if (!options.some((opt) => asId(opt.id) === choiceId)) {
+  if (isPollClosed(post)) {
+    throw new AppError('This poll has closed', 400, 'BUZZ_POLL_CLOSED');
+  }
+
+  const allowMultiple = post.pollAllowMultiple === true;
+  const optionCatalog = Array.isArray(post.pollOptions) ? post.pollOptions : [];
+  const validIds = new Set(optionCatalog.map((opt) => asId(opt.id)).filter(Boolean));
+
+  let optionIds = [];
+  if (Array.isArray(choice?.optionIds)) {
+    optionIds = [...new Set(choice.optionIds.map(asId).filter(Boolean))];
+  } else {
+    const single = asId(choice?.optionId ?? choice);
+    if (single) optionIds = [single];
+  }
+
+  if (!optionIds.length) {
+    throw new AppError('Select at least one option', 400, 'BUZZ_VOTE_REQUIRED');
+  }
+  if (!allowMultiple && optionIds.length > 1) {
+    optionIds = optionIds.slice(0, 1);
+  }
+  if (optionIds.some((id) => !validIds.has(id))) {
     throw new AppError('Invalid poll option', 400, 'BUZZ_BAD_OPTION');
   }
+
   let votes = Array.isArray(post.pollVotes) ? [...post.pollVotes] : [];
   votes = votes.filter((v) => asId(v.userId) !== selfId);
-  votes.push({ optionId: choiceId, userId: selfId });
+  for (const optionId of optionIds) {
+    votes.push({ optionId, userId: selfId });
+  }
   post.pollVotes = votes;
   await post.save(votes.length ? undefined : { clearKeys: ['pollVotes'] });
   const authorMap = await loadAuthorMap([post.authorId]);
