@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { authenticate, requireAdmin } from '../../middleware/auth.js';
+import { PERMISSIONS } from '../../config/constants.js';
+import { authenticate, requireAdmin, requirePermission } from '../../middleware/auth.js';
 import { asyncHandler } from '../../utils/helpers.js';
 import {
   getEmailCenterOverview,
@@ -15,9 +16,10 @@ import {
 } from './emailCenter.service.js';
 
 const router = Router();
+const canManageEmailCenter = requirePermission(PERMISSIONS.ALL);
 
 router.use(authenticate);
-router.use(requireAdmin);
+router.use(canManageEmailCenter);
 
 function requestMeta(req) {
   return {
@@ -44,6 +46,7 @@ router.get(
 
 router.put(
   '/settings',
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const data = await updateEmailCenterSettings(req.body || {}, req.user, requestMeta(req));
     res.json({ data });
@@ -52,6 +55,7 @@ router.put(
 
 router.post(
   '/test',
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const data = await sendSmtpTest({
       to: req.body?.to,
@@ -64,6 +68,7 @@ router.post(
 
 router.post(
   '/process-queue',
+  requireAdmin,
   asyncHandler(async (_req, res) => {
     const data = await processEmailQueue({ limit: 50 });
     res.json({ data });
@@ -80,6 +85,7 @@ router.get(
 
 router.patch(
   '/templates/:code',
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const data = await updateEmailTemplate(req.params.code, req.body || {}, req.user, requestMeta(req));
     res.json({ data });
@@ -96,6 +102,7 @@ router.get(
 
 router.patch(
   '/triggers/:code',
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const data = await updateEmailTrigger(req.params.code, req.body || {}, req.user, requestMeta(req));
     res.json({ data });
