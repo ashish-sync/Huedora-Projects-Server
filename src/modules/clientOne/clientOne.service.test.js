@@ -8,12 +8,14 @@ import {
   mintClientOnePin,
   normalizeClientOnePin,
   programmeKeysFromMaster,
+  publicAccessSummary,
   resolveClientOnePinInput,
   signClientOneSession,
   toClientOneCampDto,
   verifyClientOneSessionToken,
 } from './clientOne.service.js';
 import { assertClientOneFeature, normalizeClientOneFeatures } from './clientOne.features.js';
+import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { misToCsv } from './clientOne.portal.js';
 
 test('hashClientOnePin is stable and rejects empty or non-6-digit values', () => {
@@ -50,6 +52,26 @@ test('programmeKeysFromMaster maps Client Master programme dimensions', () => {
   assert.equal(keys.portalBrandImage?.url, '/uploads/camp-ops/logo.png');
   assert.equal(keys.programName, 'Oncology');
   assert.equal(keys.campName, 'BMD');
+});
+
+test('publicAccessSummary builds absolute share URLs from the primary CLIENT_ORIGIN only', () => {
+  const summary = publicAccessSummary({
+    accessId: 'ABCD2345',
+    clientMasterId: 'm1',
+    clientId: 'c1',
+    clientName: 'Acme',
+    programName: 'Oncology',
+    campName: 'BMD',
+    isActive: true,
+    features: {},
+  });
+  const origin = primaryClientOrigin();
+  assert.equal(summary.path, '/o/ABCD2345');
+  assert.equal(summary.sharedPath, '/client-one');
+  assert.equal(summary.url, origin ? `${origin}/client-one` : '/client-one');
+  assert.equal(summary.deepUrl, origin ? `${origin}/o/ABCD2345` : '/o/ABCD2345');
+  assert.equal(String(summary.url).includes(','), false);
+  assert.equal(String(summary.deepUrl).includes(','), false);
 });
 
 test('buildCampScopeFilter forces client + division + method', () => {

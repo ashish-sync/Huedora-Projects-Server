@@ -15,6 +15,19 @@ function isLoopbackHost(hostname) {
 }
 
 /**
+ * First configured SPA origin from CLIENT_ORIGIN (single URL or
+ * comma-separated list). Use this when minting absolute share links —
+ * never interpolate the raw multi-origin env string into a URL.
+ */
+export function primaryClientOrigin(clientOrigin = env.clientOrigin) {
+  const first = String(clientOrigin || '')
+    .split(',')
+    .map(stripSlash)
+    .find(Boolean);
+  return first || '';
+}
+
+/**
  * Browser origins allowed to call the API with credentials.
  * CLIENT_ORIGIN may be a single URL or a comma-separated list.
  * Also allow the www / apex twin so Prod cookies and CORS survive both hosts,

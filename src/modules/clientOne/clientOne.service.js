@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
+import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { AppError } from '../../utils/helpers.js';
 import { CampOpsCamp, CampOpsClientMaster } from '../campOps/campOps.model.js';
 import { normalizeCampName } from '../campOps/campOps.constants.js';
@@ -99,6 +100,18 @@ export function buildCampScopeFilter(access) {
   };
 }
 
+function clientOnePublicUrls(accessId) {
+  const path = `/o/${accessId}`;
+  const sharedPath = '/client-one';
+  const origin = primaryClientOrigin();
+  return {
+    path,
+    sharedPath,
+    url: origin ? `${origin}${sharedPath}` : sharedPath,
+    deepUrl: origin ? `${origin}${path}` : path,
+  };
+}
+
 export function publicAccessSummary(row) {
   if (!row) return null;
   return {
@@ -113,8 +126,7 @@ export function publicAccessSummary(row) {
     rotatedAt: row.rotatedAt || null,
     lastLoginAt: row.lastLoginAt || null,
     features: normalizeClientOneFeatures(row.features),
-    path: `/o/${row.accessId}`,
-    sharedPath: '/client-one',
+    ...clientOnePublicUrls(row.accessId),
   };
 }
 
@@ -179,11 +191,7 @@ export async function mintOrRotateClientOneAccess(master, actor = {}, { rotate =
       pin: null,
       created: false,
       rotated: false,
-      summary: {
-        ...publicAccessSummary(existing),
-        url: `${env.clientOrigin}/client-one`,
-        deepUrl: `${env.clientOrigin}/o/${existing.accessId}`,
-      },
+      summary: publicAccessSummary(existing),
     };
   }
 
@@ -226,11 +234,7 @@ export async function mintOrRotateClientOneAccess(master, actor = {}, { rotate =
       pin,
       created: false,
       rotated: true,
-      summary: {
-        ...publicAccessSummary(existing),
-        url: `${env.clientOrigin}/client-one`,
-        deepUrl: `${env.clientOrigin}/o/${existing.accessId}`,
-      },
+      summary: publicAccessSummary(existing),
     };
   }
 
@@ -254,11 +258,7 @@ export async function mintOrRotateClientOneAccess(master, actor = {}, { rotate =
     pin,
     created: true,
     rotated: false,
-    summary: {
-      ...publicAccessSummary(created),
-      url: `${env.clientOrigin}/client-one`,
-      deepUrl: `${env.clientOrigin}/o/${created.accessId}`,
-    },
+    summary: publicAccessSummary(created),
   };
 }
 

@@ -4,6 +4,7 @@ import {
   allowedClientOrigins,
   corsOriginCallback,
   isAllowedClientOrigin,
+  primaryClientOrigin,
 } from './corsOrigins.js';
 
 test('allows apex and www twins for Prod', () => {
@@ -18,6 +19,15 @@ test('accepts a comma-separated CLIENT_ORIGIN list', () => {
   const origins = allowedClientOrigins('https://tylo.systems, https://qa.tylo.systems');
   assert.ok(origins.includes('https://qa.tylo.systems'));
   assert.ok(origins.includes('https://www.qa.tylo.systems'));
+});
+
+test('primaryClientOrigin returns only the first configured SPA origin', () => {
+  assert.equal(
+    primaryClientOrigin('https://tylo.systems, https://qa.tylo.systems'),
+    'https://tylo.systems',
+  );
+  assert.equal(primaryClientOrigin('https://qa.tylo.systems/'), 'https://qa.tylo.systems');
+  assert.equal(primaryClientOrigin(''), '');
 });
 
 test('CORS middleware callback applies the configured aliases and rejects unknown browsers', () => {
