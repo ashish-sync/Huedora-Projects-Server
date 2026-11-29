@@ -1,15 +1,28 @@
 import { Router } from 'express';
+import fs from 'fs';
+import multer from 'multer';
+import { randomUUID } from 'crypto';
+import path from 'path';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { PERMISSIONS } from '../../config/constants.js';
-import { asyncHandler, paginated } from '../../utils/helpers.js';
+import { asyncHandler, paginated, AppError } from '../../utils/helpers.js';
+import { uploadDir } from '../../config/paths.js';
+import { toSignedUploadUrl } from '../files/file.routes.js';
 import {
   authorizeChatSocketAccess,
+  assertConversationAccess,
+  editMessage,
   findOrCreateDm,
+  getTyping,
   listConversationsForUser,
   listDirectory,
   listMessages,
   markConversationRead,
+  pinMessage,
   sendMessage,
+  setTyping,
+  softDeleteMessage,
+  toggleReaction,
   unreadTotalForUser,
 } from './chat.service.js';
 
@@ -20,9 +33,26 @@ router.use(requirePermission(PERMISSIONS.DASHBOARDS_READ, PERMISSIONS.NOTIFICATI
 /**
  * Chat is HTTP-polled today. Any future WebSocket subscribe/join must call
  * authorizeChatSocketAccess(userId, conversationId) with the same membership gate.
- * Exported on the router for discoverability / static security scans.
  */
 router.authorizeChatSocketAccess = authorizeChatSocketAccess;
+
+const chatUploadRoot = uploadDir('chat');
+fs.mkdirSync(chatUploadRoot, { recursive: true });
+
+const chatUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, chatUploadRoot),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(String(file.originalname || '')).slice(0, 20);
+      cb(null, `${Date.now()}-${randomUUID()}${ext}`);
+    },
+  }),
+  limits: { fileSize: 15 * 1024 * 1024, files: 5 },
+});
+
+function isAdmin(req) {
+  return Boolean(req.permissions?.has?.(PERMISSIONS.ALL) || req.permissions?.has?.('*'));
+}
 
 /** Active colleagues available to message (any authenticated employee). */
 router.get(
@@ -65,15 +95,146 @@ router.get(
       page: req.query.page,
       limit: req.query.limit,
     });
-    res.json(paginated(result.data, result.total, result.page, result.limit));
+    const envelope = paginated(result.data, result.total, result.page, result.limit);
+    envelope.meta = {
+      ...envelope.meta,
+      pinnedMessageId: result.pinnedMessageId,
+      typingUserIds: result.typingUserIds,
+    };
+    envelope.pinnedMessage = result.pinnedMessage;
+    envelope.typingUserIds = result.typingUserIds;
+    res.json(envelope);
   }),
 );
 
 router.post(
   '/conversations/:id/messages',
   asyncHandler(async (req, res) => {
-    const data = await sendMessage(req.params.id, req.user._id, req.body?.body ?? req.body?.text);
+    const data = await sendMessage(req.params.id, req.user._id, {
+      body: req.body?.body ?? req.body?.text,
+      replyToMessageId: req.body?.replyToMessageId || req.body?.replyTo,
+      mentionUserIds: req.body?.mentionUserIds,
+      attachments: req.body?.attachments,
+    });
     res.status(201).json({ data });
+  }),
+);
+
+router.post(
+  '/conversations/:id/attachments',
+  (req, res, next) => {
+    chatUpload.array('files', 5)(req, res, (err) => {
+      if (err) {
+        if (err instanceof multer.MulterError) {
+          return next(new AppError(err.message || 'Upload failed', 400, 'VALIDATION_ERROR'));
+        }
+        return next(err);
+      }
+      return next();
+    });
+  },
+  asyncHandler(async (req, res) => {
+    await assertConversationAccess(req.params.id, req.user._id);
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (!files.length) throw new AppError('No files uploaded', 400, 'VALIDATION_ERROR');
+    const data = files.map((file) => {
+      const urlKey = path.join('chat', file.filename).replace(/\\/g, '/');
+      return {
+        fileId: randomUUID(),
+        fileName: String(file.originalname || file.filename),
+        mimeType: String(file.mimetype || 'application/octet-stream'),
+        size: Number(file.size) || 0,
+        urlKey,
+        url: toSignedUploadUrl(urlKey),
+      };
+    });
+    res.status(201).json({ data });
+  }),
+);
+
+router.patch(
+  '/conversations/:id/messages/:messageId',
+  asyncHandler(async (req, res) => {
+    const data = await editMessage(
+      req.params.id,
+      req.params.messageId,
+      req.user._id,
+      req.body?.body ?? req.body?.text,
+    );
+    res.json({ data });
+  }),
+);
+
+router.delete(
+  '/conversations/:id/messages/:messageId',
+  asyncHandler(async (req, res) => {
+    const data = await softDeleteMessage(
+      req.params.id,
+      req.params.messageId,
+      req.user._id,
+      { isAdmin: isAdmin(req) },
+    );
+    res.json({ data });
+  }),
+);
+
+router.post(
+  '/conversations/:id/messages/:messageId/reactions',
+  asyncHandler(async (req, res) => {
+    const data = await toggleReaction(
+      req.params.id,
+      req.params.messageId,
+      req.user._id,
+      req.body?.emoji,
+      { remove: false },
+    );
+    res.json({ data });
+  }),
+);
+
+router.delete(
+  '/conversations/:id/messages/:messageId/reactions',
+  asyncHandler(async (req, res) => {
+    const data = await toggleReaction(
+      req.params.id,
+      req.params.messageId,
+      req.user._id,
+      req.body?.emoji || req.query?.emoji,
+      { remove: true },
+    );
+    res.json({ data });
+  }),
+);
+
+router.post(
+  '/conversations/:id/messages/:messageId/pin',
+  asyncHandler(async (req, res) => {
+    const data = await pinMessage(req.params.id, req.params.messageId, req.user._id, { unpin: false });
+    res.json({ data });
+  }),
+);
+
+router.delete(
+  '/conversations/:id/messages/:messageId/pin',
+  asyncHandler(async (req, res) => {
+    const data = await pinMessage(req.params.id, req.params.messageId, req.user._id, { unpin: true });
+    res.json({ data });
+  }),
+);
+
+router.post(
+  '/conversations/:id/typing',
+  asyncHandler(async (req, res) => {
+    const data = await setTyping(req.params.id, req.user._id);
+    res.json({ data });
+  }),
+);
+
+router.get(
+  '/conversations/:id/typing',
+  asyncHandler(async (req, res) => {
+    const data = await getTyping(req.params.id, req.user._id);
+    res.json({ data });
   }),
 );
 

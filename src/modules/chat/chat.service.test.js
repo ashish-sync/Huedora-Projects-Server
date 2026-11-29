@@ -6,13 +6,18 @@ import {
   assertConversationAccess,
   authorizeChatSocketAccess,
   dmParticipantKey,
+  editMessage,
   findOrCreateDm,
   listConversationsForUser,
   listDirectory,
   listMessages,
   markConversationRead,
   nextMessageCreatedAt,
+  pinMessage,
   sendMessage,
+  setTyping,
+  softDeleteMessage,
+  toggleReaction,
   unreadTotalForUser,
 } from './chat.service.js';
 
@@ -174,6 +179,55 @@ test('DM access rejects non-participants and forged conversation ids', async () 
       await alice.save();
       await bob.save();
       await eve.save();
+    } catch {
+      /* ignore */
+    }
+  }
+});
+
+test('Phase 1: reply, edit, react, pin, typing, soft-delete', async () => {
+  const stamp = Date.now();
+  const alice = await seedUser(`p1_a_${stamp}`);
+  const bob = await seedUser(`p1_b_${stamp}`);
+  const aliceId = String(alice._id);
+  const bobId = String(bob._id);
+
+  try {
+    const conversation = await findOrCreateDm(aliceId, bobId);
+    const root = await sendMessage(conversation.id, aliceId, 'Root note');
+    const reply = await sendMessage(conversation.id, bobId, {
+      body: 'Replying',
+      replyToMessageId: root.id,
+    });
+    assert.equal(reply.replyToMessageId, root.id);
+    assert.equal(reply.replyPreview?.id, root.id);
+
+    const edited = await editMessage(conversation.id, root.id, aliceId, 'Root note edited');
+    assert.equal(edited.body, 'Root note edited');
+    assert.ok(edited.editedAt);
+
+    const reacted = await toggleReaction(conversation.id, root.id, bobId, '👍');
+    assert.equal(reacted.reactions[0]?.emoji, '👍');
+    assert.ok(reacted.reactions[0]?.userIds.includes(bobId));
+
+    const pinned = await pinMessage(conversation.id, root.id, bobId);
+    assert.ok(pinned.pinnedAt);
+    const page = await listMessages(conversation.id, aliceId, { page: 1, limit: 20 });
+    assert.equal(page.pinnedMessageId, root.id);
+    assert.equal(page.pinnedMessage?.id, root.id);
+
+    const typing = await setTyping(conversation.id, bobId);
+    assert.ok(Array.isArray(typing.typingUserIds));
+
+    const deleted = await softDeleteMessage(conversation.id, reply.id, bobId);
+    assert.equal(deleted.isDeleted, true);
+    assert.equal(deleted.body, 'Message deleted');
+  } finally {
+    try {
+      alice.isDeleted = true;
+      bob.isDeleted = true;
+      await alice.save();
+      await bob.save();
     } catch {
       /* ignore */
     }
