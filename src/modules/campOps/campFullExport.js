@@ -89,6 +89,10 @@ export function prepareCampForFullExport(camp = {}) {
   return {
     ...enriched,
     ...derived,
+    deletedLabel: enriched.isDeleted === true ? 'Yes' : 'No',
+    deletedAt: formatExportDate(enriched.deletedAt),
+    deletionReason: String(enriched.deletionReason || '').trim(),
+    deletedBy: enriched.deletedBy == null ? '' : String(enriched.deletedBy),
     status: String(enriched.status || '').replaceAll('_', ' '),
     lifecycleStage: LIFECYCLE_STAGE_LABELS[enriched.lifecycleStage] || enriched.lifecycleStage || '',
     requestReviewStatusLabel: enriched.requestReviewStatusLabel

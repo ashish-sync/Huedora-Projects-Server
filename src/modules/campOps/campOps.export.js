@@ -33,6 +33,12 @@ export function normalizeExportQuery(query = {}) {
   const next = { ...query };
   if (next.overdue === true) next.overdue = '1';
   if (next.overdue === false) delete next.overdue;
+  // Exports include soft-deleted camps by default (still stored in camp_ops_camps).
+  // Pass deleted=0 / false / live for live-only; deleted=1 for trash-only.
+  const deletedRaw = next.deleted;
+  if (deletedRaw == null || String(deletedRaw).trim() === '') {
+    next.deleted = 'all';
+  }
   return next;
 }
 

@@ -23,4 +23,28 @@ describe('campFullExport date/time standards', () => {
     assert.equal(row.outTime, '03:30 PM');
     assert.equal(row.timeFrameRange, '11:00 AM – 06:00 PM');
   });
+
+  it('maps soft-delete fields for Excel Deleted columns', () => {
+    const live = prepareCampForFullExport({
+      campDate: '2026-08-15',
+      isDeleted: false,
+      status: 'approved',
+    });
+    assert.equal(live.deletedLabel, 'No');
+    assert.equal(live.deletionReason, '');
+    assert.equal(live.deletedBy, '');
+
+    const deleted = prepareCampForFullExport({
+      campDate: '2026-08-15',
+      isDeleted: true,
+      deletedAt: '2026-08-20T10:00:00.000Z',
+      deletionReason: 'Duplicate entry',
+      deletedBy: 'admin-1',
+      status: 'approved',
+    });
+    assert.equal(deleted.deletedLabel, 'Yes');
+    assert.match(String(deleted.deletedAt), /^20-08-2026/);
+    assert.equal(deleted.deletionReason, 'Duplicate entry');
+    assert.equal(deleted.deletedBy, 'admin-1');
+  });
 });

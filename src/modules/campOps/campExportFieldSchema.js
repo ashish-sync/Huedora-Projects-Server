@@ -19,6 +19,10 @@ export const CAMP_EXPORT_SECTIONS = [
     label: 'Overview',
     columns: [
       { key: 'campId', label: 'Camp ID' },
+      { key: 'deletedLabel', label: 'Deleted' },
+      { key: 'deletedAt', label: 'Deleted At' },
+      { key: 'deletionReason', label: 'Deletion Reason' },
+      { key: 'deletedBy', label: 'Deleted By' },
       { key: 'status', label: 'Camp Status' },
       { key: 'lifecycleStage', label: 'Lifecycle Stage' },
       { key: 'requestReviewStatusLabel', label: 'Request Review Status' },
@@ -144,6 +148,10 @@ export function getCampExportColumns() {
 
 export const CAMP_EXPORT_SAMPLE_ROW = {
   campId: '26-08-0001',
+  deletedLabel: 'No',
+  deletedAt: '',
+  deletionReason: '',
+  deletedBy: '',
   status: 'Approved',
   lifecycleStage: 'Camp Execution',
   requestReviewStatusLabel: 'Pending review',

@@ -181,10 +181,23 @@ test('fetchCampsForExport returns all matching IDs (no pre-cap before predicates
   assert.ok(exportIds.includes('29-06-0002'));
   assert.ok(exportIds.includes('29-06-0012'));
   assert.equal(exportIds.includes('29-06-0001'), false);
-  assert.equal(exportIds.includes('29-06-0099'), false);
+  // Soft-deleted camps stay stored and appear in default exports.
+  assert.ok(exportIds.includes('29-06-0099'));
+  // 90-day UI archive still excluded unless archive=all.
   assert.equal(exportIds.includes('29-06-0098'), false);
   assert.equal(result.truncated, false);
   assert.equal(result.matchedCount, exportIds.length);
+
+  const deletedRow = result.camps.find((c) => c.campId === '29-06-0099');
+  assert.equal(deletedRow.isDeleted, true);
+
+  // Live-only export still available when requested.
+  const liveOnly = await fetchCampsForExport(
+    req,
+    { lifecycleStage: 'request', requestReviewStatus: 'review_pending', deleted: '0' },
+    { scopeCampFilter },
+  );
+  assert.equal(campIdsFromRows(liveOnly.camps).includes('29-06-0099'), false);
 
   // Parity: every export ID would also pass list predicate
   for (const camp of result.camps) {
@@ -192,9 +205,11 @@ test('fetchCampsForExport returns all matching IDs (no pre-cap before predicates
   }
 });
 
-test('normalizeExportQuery coerces overdue boolean', () => {
+test('normalizeExportQuery defaults deleted=all and coerces overdue boolean', () => {
+  assert.equal(normalizeExportQuery({}).deleted, 'all');
   assert.equal(normalizeExportQuery({ overdue: true }).overdue, '1');
   assert.equal(normalizeExportQuery({ overdue: false }).overdue, undefined);
+  assert.equal(normalizeExportQuery({ deleted: '1' }).deleted, '1');
 });
 
 test('cancelled and rejected remain exportable when filters ask for them', async () => {
