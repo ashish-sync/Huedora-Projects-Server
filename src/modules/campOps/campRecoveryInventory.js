@@ -67,7 +67,84 @@ function campIdFromUploadName(name) {
 }
 
 /**
+ * Lightweight panel inventory: soft-deleted camps only (no audit/forensic scan).
+ * Used by Manage → Deleted / Recovery so the UI stays responsive.
+ */
+export async function buildCampRecoveryPanelInventory() {
+  const { data: camps } = await queryCollection('camp_ops_camps', {
+    filter: { isDeleted: true },
+    projection: {
+      _id: 1,
+      campId: 1,
+      clientName: 1,
+      clientId: 1,
+      doctorName: 1,
+      campDate: 1,
+      status: 1,
+      lifecycleStage: 1,
+      isDeleted: 1,
+      deletedAt: 1,
+      deletedBy: 1,
+      deletionReason: 1,
+      archivedAt: 1,
+      restoredAt: 1,
+      restoreReason: 1,
+      executionDocuments: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  });
+
+  const softDeletedRows = (camps || []).map((camp) => ({
+    _id: camp._id,
+    campId: camp.campId,
+    clientName: camp.clientName,
+    campDate: camp.campDate,
+    status: camp.status,
+    lifecycleStage: camp.lifecycleStage,
+    isDeleted: true,
+    deletedAt: camp.deletedAt || null,
+    deletedBy: camp.deletedBy || null,
+    deletionReason: camp.deletionReason || '',
+    archivedAt: camp.archivedAt || null,
+    restoredAt: camp.restoredAt || null,
+    documentCount: Array.isArray(camp.executionDocuments) ? camp.executionDocuments.length : 0,
+    feasibility: 'soft_delete_undelete',
+    blockers: [],
+  }));
+
+  softDeletedRows.sort((a, b) =>
+    String(b.deletedAt || '').localeCompare(String(a.deletedAt || ''))
+  );
+
+  return {
+    summary: {
+      generatedAt: new Date().toISOString(),
+      mode: 'panel',
+      liveCount: 0,
+      softDeletedCount: softDeletedRows.length,
+      archivedCount: 0,
+      missingCandidateCount: 0,
+      rehydrateFreeIdCount: 0,
+      evidenceOnlyCount: 0,
+      partialEvidenceCount: 0,
+      unrecoverableCount: 0,
+      duplicateGroups: 0,
+      sequenceHoles: [],
+      forensicViaExport: true,
+    },
+    months: [],
+    live: [],
+    softDeleted: softDeletedRows,
+    archived: [],
+    missing: [],
+    duplicates: [],
+  };
+}
+
+/**
  * Build complete recovery inventory (read-only).
+ * Heavy: scans audits/notifications/files. Prefer panel mode for Manage UI.
  */
 export async function buildCampRecoveryInventory() {
   const campInventory = await inventoryCampIds();
@@ -108,8 +185,16 @@ export async function buildCampRecoveryInventory() {
     byEntityId.set(String(camp._id), camp);
   }
 
+  const campAuditActionList = [...CAMP_AUDIT_ACTIONS];
   const { data: audits } = await queryCollection('audit_logs', {
-    filter: {},
+    // Narrow to camp-related actions so full forensic export does not hydrate every audit row.
+    filter: {
+      $or: [
+        { action: { $in: campAuditActionList } },
+        { action: { $regex: '^camp_ops\\.', $options: '' } },
+        { action: { $regex: '^SYSTEM\\.PURGE', $options: '' } },
+      ],
+    },
     projection: {
       _id: 1,
       action: 1,
@@ -123,6 +208,7 @@ export async function buildCampRecoveryInventory() {
       reason: 1,
       message: 1,
     },
+    maxTimeMS: 20000,
   });
 
   const auditsByEntity = new Map();

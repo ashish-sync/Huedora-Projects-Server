@@ -11,6 +11,7 @@ import {
 } from '../../store/persistence.js';
 import {
   buildCampRecoveryInventory,
+  buildCampRecoveryPanelInventory,
   recoveryInventoryToCsv,
 } from './campRecoveryInventory.js';
 
@@ -105,4 +106,40 @@ test('inventory classifies live, soft-deleted, and rehydrate candidates', async 
   const csv = recoveryInventoryToCsv(inv);
   assert.ok(csv.includes('soft_deleted'));
   assert.ok(csv.includes('28-10-0002'));
+});
+
+test('panel inventory returns soft-deleted camps without forensic scan', async () => {
+  clearPersistenceCache();
+  await saveCollection(
+    'camp_ops_camps',
+    [
+      {
+        _id: 'live-p',
+        campId: '28-11-0001',
+        isDeleted: false,
+        clientName: 'Live',
+        campDate: '2028-11-01',
+        status: 'approved',
+      },
+      {
+        _id: 'del-p',
+        campId: '28-11-0002',
+        isDeleted: true,
+        deletedAt: '2028-11-03T00:00:00.000Z',
+        deletionReason: 'duplicate',
+        clientName: 'Gone Co',
+        campDate: '2028-11-02',
+        status: 'cancelled',
+      },
+    ],
+    { allowDestructiveSync: true }
+  );
+
+  const panel = await buildCampRecoveryPanelInventory();
+  assert.equal(panel.summary.mode, 'panel');
+  assert.equal(panel.summary.softDeletedCount, 1);
+  assert.equal(panel.summary.forensicViaExport, true);
+  assert.equal(panel.softDeleted.length, 1);
+  assert.equal(panel.softDeleted[0].campId, '28-11-0002');
+  assert.equal(panel.missing.length, 0);
 });

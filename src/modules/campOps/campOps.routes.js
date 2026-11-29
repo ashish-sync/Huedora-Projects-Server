@@ -99,6 +99,7 @@ import {
 } from './campLifecycle.js';
 import {
   buildCampRecoveryInventory,
+  buildCampRecoveryPanelInventory,
   recoveryInventoryToCsv,
 } from './campRecoveryInventory.js';
 import { rehydrateHistoricalCamps } from './campHistoricalRehydrate.js';
@@ -1743,8 +1744,15 @@ router.get(
   '/camps/recovery/inventory',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const inventory = await buildCampRecoveryInventory();
-    if (String(req.query.format || '').toLowerCase() === 'csv') {
+    const format = String(req.query.format || '').toLowerCase();
+    const mode = String(req.query.mode || '').toLowerCase();
+    // Manage panel defaults to slim soft-delete inventory. Full forensic scan is
+    // reserved for CSV export or explicit mode=full (avoids proxy timeouts).
+    const useFull = format === 'csv' || mode === 'full' || mode === 'forensic';
+    const inventory = useFull
+      ? await buildCampRecoveryInventory()
+      : await buildCampRecoveryPanelInventory();
+    if (format === 'csv') {
       const csv = recoveryInventoryToCsv(inventory);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', 'attachment; filename="camp-recovery-inventory.csv"');
