@@ -1,4 +1,4 @@
-import { formatDate, formatDateTime, formatTimeOfDay } from '../../utils/dateFormat.js';
+import { formatDate, formatDateTime, formatDurationHhMm, formatTimeOfDay } from '../../utils/dateFormat.js';
 import { formatConsumablesUsedSummary } from './campConsumables.js';
 import {
   CAMP_EXPORT_SAMPLE_ROW,
@@ -108,6 +108,9 @@ export function prepareCampForFullExport(camp = {}) {
     timeFrameRange: formatTimeFrameRange(enriched.startTime, enriched.endTime),
     cancelledByLabel: CANCELLED_BY_LABELS[enriched.cancelledBy] || enriched.cancelledBy || '',
     cancelledAt: formatExportDate(enriched.cancelledAt),
+    durationHours: formatDurationHhMm(enriched.durationHours ?? derived.durationHours),
+    totalHours: formatDurationHhMm(derived.totalHours ?? enriched.totalHours),
+    extraHours: formatDurationHhMm(derived.extraHours ?? enriched.extraHours),
     patientsCount: enriched.patientsCount ?? enriched.actualPatients ?? 0,
     paymentSubmitStatus: PAYMENT_SUBMIT_LABELS[enriched.paymentSubmitStatus]
       || enriched.paymentSubmitStatus

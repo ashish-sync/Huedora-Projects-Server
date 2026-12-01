@@ -223,3 +223,18 @@ export function formatDateTime(value) {
   if (!dateStr || dateStr === '-' || !timeStr) return '-';
   return `${dateStr} ${timeStr}`;
 }
+
+/**
+ * Format a duration for display as HH:MM (hours:minutes).
+ * Accepts decimal hours (e.g. 3.08 → 03:05) or whole minutes when `{ unit: 'minutes' }`.
+ * Uses actual elapsed minutes (round hours×60). Does not change clock AM/PM times.
+ */
+export function formatDurationHhMm(value, { unit = 'hours' } = {}) {
+  if (value == null || value === '') return '';
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return '';
+  const totalMinutes = unit === 'minutes' ? Math.round(n) : Math.round(n * 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}

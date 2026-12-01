@@ -24,6 +24,19 @@ describe('campFullExport date/time standards', () => {
     assert.equal(row.timeFrameRange, '11:00 AM – 06:00 PM');
   });
 
+  it('exports duration fields as HH:MM from elapsed minutes', () => {
+    const row = prepareCampForFullExport({
+      campDate: '2026-08-15',
+      durationHours: 4,
+      inTime: '11:00',
+      outTime: '15:05',
+      status: 'approved',
+    });
+    assert.equal(row.durationHours, '04:00');
+    assert.equal(row.totalHours, '04:05');
+    assert.match(String(row.extraHours || ''), /^\d{2}:\d{2}$/);
+  });
+
   it('exports cancellation party as Tylo/Client with date-time stamp', () => {
     const cancelled = prepareCampForFullExport({
       campDate: '2026-08-15',

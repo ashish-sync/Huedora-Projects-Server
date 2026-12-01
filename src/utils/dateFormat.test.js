@@ -4,6 +4,7 @@ import {
   TIME_ZONE,
   formatDate,
   formatDateTime,
+  formatDurationHhMm,
   formatTime,
   formatTimeOfDay,
   normalizeTimeOfDay,
@@ -67,5 +68,15 @@ describe('Standardized Date and Time Formatting (Server)', () => {
     assert.equal(formatTime(null), '');
     assert.equal(formatDateTime(''), '-');
     assert.equal(formatDateTime(null), '-');
+  });
+
+  it('formats duration decimal hours as HH:MM from elapsed minutes', () => {
+    assert.equal(formatDurationHhMm(6), '06:00');
+    assert.equal(formatDurationHhMm(3.08), '03:05');
+    assert.equal(formatDurationHhMm(0.08), '00:05');
+    assert.equal(formatDurationHhMm(0), '00:00');
+    assert.equal(formatDurationHhMm(185, { unit: 'minutes' }), '03:05');
+    assert.equal(formatDurationHhMm(''), '');
+    assert.equal(formatDurationHhMm(null), '');
   });
 });

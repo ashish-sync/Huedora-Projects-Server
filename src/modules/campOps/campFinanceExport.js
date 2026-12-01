@@ -1,4 +1,4 @@
-import { formatDate, formatDateTime, formatTimeOfDay } from '../../utils/dateFormat.js';
+import { formatDate, formatDateTime, formatDurationHhMm, formatTimeOfDay } from '../../utils/dateFormat.js';
 import {
   campSnapshotPricing,
   computeLifecycleDerived,
@@ -106,6 +106,9 @@ export function buildCampFinanceExportRow(camp = {}) {
     campDate: formatExportDate(row.campDate),
     inTime: formatExportTime(row.inTime),
     outTime: formatExportTime(row.outTime),
+    durationHours: formatDurationHhMm(row.durationHours ?? derived.durationHours),
+    totalHours: formatDurationHhMm(derived.totalHours ?? row.totalHours),
+    extraHours: formatDurationHhMm(derived.extraHours ?? row.extraHours),
     status: String(row.status || '').replaceAll('_', ' '),
   };
 

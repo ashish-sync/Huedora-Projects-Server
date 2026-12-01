@@ -10,6 +10,7 @@ import {
 import { normalizePasteStartTime } from './pasteTimeNormalize.js';
 import { resolveContactPersonFields } from './campContactPersons.js';
 import { cleanSpaces, formatTextValue } from '../../utils/textFormat.js';
+import { formatDurationHhMm } from '../../utils/dateFormat.js';
 import { resolveZoneNameForState } from '../geo/geo.zones.js';
 import { normalizeImportSource } from './import/importRowEnrichment.js';
 import { applyArchiveListFilter } from '../retention/archivePolicy.js';
@@ -264,7 +265,7 @@ export function withCampSchedule(camp) {
   const endsAt = getCampEndDateTime(obj);
   obj.endsAt = endsAt ? endsAt.toISOString() : null;
   obj.timeFrame = obj.durationHours
-    ? `${obj.durationHours} hr camp (${obj.startTime || '--:--'} - ${obj.endTime || '--:--'})`
+    ? `${formatDurationHhMm(obj.durationHours)} camp (${obj.startTime || '--:--'} - ${obj.endTime || '--:--'})`
     : `${obj.startTime || '--:--'} - ${obj.endTime || '--:--'}`;
   obj.isOverdue =
     obj.status === 'approved' && endsAt != null && endsAt.getTime() <= Date.now();
