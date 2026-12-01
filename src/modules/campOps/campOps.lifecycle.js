@@ -316,7 +316,24 @@ export function assertExecutionStageSave(camp = {}) {
 }
 
 export const CHARGEABLE_STATUSES = ['Chargeable', 'Non-Chargeable', 'Partial'];
-export const ANY_ESCALATION_OPTIONS = ['Yes', 'No'];
+export const DEFAULT_ANY_ESCALATION = 'No Escalation';
+export const ANY_ESCALATION_OPTIONS = [
+  'No Escalation',
+  'Request Issue',
+  'Onboarding & Training',
+  'Delayed Confirmation',
+  'HCW Backout',
+  'Punctuality Related',
+  'Grooming & Knowledge',
+  'HCW Unavailability',
+  'Device / Inventory Issue',
+  'SOP Not Followed',
+];
+
+export function normalizeAnyEscalation(value) {
+  const next = String(value || '').trim();
+  return ANY_ESCALATION_OPTIONS.includes(next) ? next : DEFAULT_ANY_ESCALATION;
+}
 
 export const QUALITY_RATINGS = ['Good', 'Average', 'Poor'];
 
@@ -598,7 +615,7 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
 
   const anyEscalation = ANY_ESCALATION_OPTIONS.includes(pickStr('anyEscalation'))
     ? pickStr('anyEscalation')
-    : existing?.anyEscalation || '';
+    : normalizeAnyEscalation(existing?.anyEscalation);
 
   const attire = ATTIRE_CHECK_OPTIONS.includes(pickStr('attire'))
     ? pickStr('attire')
@@ -1075,9 +1092,8 @@ export async function promoteDueAssignedCampsToExecution(CampModel = null, now =
 }
 
 /**
- * Any authenticated Camp One user may save Other Payouts on Cancelled by Tylo / Client
- * until Payment Confirmed. After Confirm Payment, only Admin / Super Admin may modify
- * (via canEditLifecycleStage full financial edit).
+ * Other Payouts on Cancelled by Tylo / Client (until Payment Confirmed).
+ * Callers must also require Admin / Super Admin — Users cannot edit Cancelled camps.
  */
 export function canSaveCancelledOtherPayouts(camp, stage = 'financial') {
   const status = localTrim(camp?.status);
@@ -1112,15 +1128,21 @@ export function canEditLifecycleStage(camp, stage, { isAdmin = false } = {}) {
   }
 
   // Admin super-access: any reached stage stays editable (HCW, dates, patients, etc.).
+  // Cancelled override: Admin may open Financial once Execution (or Financial) is reached.
   if (isAdmin) {
+    if (status === 'cancelled') {
+      if (target === 'financial') {
+        return reached === 'financial' || hasReachedLifecycleStage(reached, 'execution');
+      }
+      return hasReachedLifecycleStage(reached, target);
+    }
     if (target === 'financial') return reached === 'financial';
     return hasReachedLifecycleStage(reached, target);
   }
 
+  // Cancelled: locked for non-admins (Admin override uses the isAdmin branch above).
   if (status === 'cancelled') {
-    if (target !== 'financial') return false;
-    if (!isExecutionCancellationForFinance(camp)) return false;
-    return reached === 'financial' || hasReachedLifecycleStage(reached, 'execution');
+    return false;
   }
 
   // Financial stage is only editable once the camp has entered Financial.

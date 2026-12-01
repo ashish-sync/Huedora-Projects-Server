@@ -46,18 +46,21 @@ test('legacy cancelled camps match closure from assignment refusal reason', () =
   assert.equal(isExecutionCancellationForFinance(camp), true);
   assert.equal(resolveCancelledClosureExecutionStatus(camp), 'Cancelled by Tylo');
   assert.deepEqual(getExecutionFinanceBlockers(camp), []);
-  assert.equal(canEditLifecycleStage(camp, 'financial'), true);
+  // Cancelled locked for non-admins; Admin may edit financial via isAdmin.
+  assert.equal(canEditLifecycleStage(camp, 'financial'), false);
+  assert.equal(canEditLifecycleStage(camp, 'financial', { isAdmin: true }), true);
 });
 
-test('cancelled camps can edit financial stage only', () => {
+test('cancelled camps locked for Users; Admin can edit reached stages', () => {
   const camp = {
     status: 'cancelled',
     lifecycleStage: 'financial',
     executionStatus: 'Cancelled by Client',
   };
-  assert.equal(canEditLifecycleStage(camp, 'financial'), true);
+  assert.equal(canEditLifecycleStage(camp, 'financial'), false);
   assert.equal(canEditLifecycleStage(camp, 'execution'), false);
   assert.equal(canEditLifecycleStage(camp, 'assignment'), false);
+  assert.equal(canEditLifecycleStage(camp, 'financial', { isAdmin: true }), true);
   assert.equal(canEditLifecycleStage(camp, 'request', { isAdmin: true }), true);
   assert.equal(canEditLifecycleStage(camp, 'assignment', { isAdmin: true }), true);
   assert.equal(canEditLifecycleStage(camp, 'execution', { isAdmin: true }), true);

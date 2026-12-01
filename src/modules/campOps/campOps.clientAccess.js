@@ -101,12 +101,15 @@ function collectAssignmentsForEmails(masters, allowedEmails) {
  * Returns [] when the user has no matching assignments.
  * Returns assignment rows `{ clientId, programName, campName }` when listed on masters.
  *
- * Policy when any master has assignments configured:
- * - Team Leaders → only programmes assigned to themselves or users who report to them.
- * - System role User (and Healthcare Camp Coordinators) listed on masters
- *   → only those client + division + method combos.
- * - System role User / coordinators not listed → empty scope (see nothing).
- * - Admin / Super Admin (and other unrestricted roles) → view all camps.
+ * Final Camp One visibility (systemRole + designation):
+ * - Super Admin → unrestricted (null).
+ * - Admin – non–Team Leader → unrestricted (null).
+ * - Admin – Team Leader → programmes assigned to self + direct/indirect reports
+ *   (Client Master assignedUserEmails). No reports → own email assignments only.
+ * - User (and Healthcare Camp Coordinators) → own Client Master assignments only.
+ *
+ * When no Client Master rows have assignedUserEmails configured, scope is treated
+ * as not enabled (null) for all actors — same as legacy behaviour.
  */
 export async function resolveCampClientScope(user = {}) {
   const email = normalizeEmail(user.email);
@@ -114,7 +117,8 @@ export async function resolveCampClientScope(user = {}) {
 
   const masters = await CampOpsClientMaster.find({ isDeleted: false });
 
-  // Team Leader: always scoped to programmes assigned to their reporting team.
+  // Admin (Team Leader): own camps + reporting Users via Client Master assignments.
+  // Without reports, allowed emails collapse to self → own Client Master scope.
   if (requiresTeamDataScope(user)) {
     const teamEmails = await resolveTeamMemberEmails(user._id || user.id, { includeSelf: true });
     const allowed = teamEmails.length ? teamEmails : [email];
@@ -123,6 +127,8 @@ export async function resolveCampClientScope(user = {}) {
     return assignments;
   }
 
+  // User / Camp Coordinator: assigned Client Master scope only.
+  // Admin (non–Team Leader) / Super Admin: requiresCampProgramScope is false → null.
   if (!requiresCampProgramScope(user)) return null;
 
   const { anyAssignmentsConfigured, assignments } = collectAssignmentsForEmails(masters, [email]);

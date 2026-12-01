@@ -84,6 +84,60 @@ export function userIsSuperAdmin(user) {
   return normalizeSystemRole(user?.systemRole) === 'Super Admin';
 }
 
+function roleNamesFromUser(user = {}) {
+  const roles = Array.isArray(user.roleIds) ? user.roleIds : [];
+  return roles
+    .map((role) => String(role?.name || role || '').trim().toLowerCase())
+    .filter(Boolean);
+}
+
+const CAMP_FACING_RBAC_ROLES = new Set([
+  'viewer',
+  'requester',
+  'editor',
+  'approver',
+  'camp coordinator',
+  'camprequester',
+  'campapprover',
+]);
+
+/**
+ * Pure decision helper for Viewer → User cutover.
+ * Returns 'User' when migration should set systemRole, otherwise ''.
+ */
+export function planViewerRbacToSystemUser(user = {}) {
+  const current = normalizeSystemRole(user.systemRole);
+  if (current === 'Admin' || current === 'Super Admin') return '';
+
+  const names = roleNamesFromUser(user);
+  const isViewer = names.includes('viewer');
+  if (isViewer && current !== 'User') return 'User';
+  if (!current && names.some((name) => CAMP_FACING_RBAC_ROLES.has(name))) return 'User';
+  return '';
+}
+
+/**
+ * Camp One cutover: RBAC Viewer → platform System Role User.
+ * Never demotes Admin / Super Admin. Never invents a tier when designation
+ * already maps higher (handled earlier by applySystemRolesFromDesignation).
+ * Users with only Viewer (or empty systemRole + Viewer) become User.
+ */
+export async function migrateViewerRbacToSystemUser(User) {
+  const users = await User.find({ isDeleted: false }).populate('roleIds', 'name');
+  let updated = 0;
+  for (const user of users) {
+    const next = planViewerRbacToSystemUser(user);
+    if (!next) continue;
+    user.systemRole = next;
+    await user.save();
+    updated += 1;
+  }
+  if (updated) {
+    console.log(`[users] Migrated ${updated} user(s) to System Role User (Viewer/legacy camp RBAC cutover)`);
+  }
+  return updated;
+}
+
 /**
  * Record delete power: platform System Role Super Admin only.
  * Admin / User (and RBAC `*` alone) cannot soft-delete operational records.

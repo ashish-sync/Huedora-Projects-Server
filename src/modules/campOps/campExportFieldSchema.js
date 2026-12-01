@@ -195,7 +195,7 @@ export const CAMP_EXPORT_SAMPLE_ROW = {
   hcwServiceProviderName: '',
   executionStatus: 'Camp Completed',
   chargeableStatus: 'Chargeable',
-  anyEscalation: 'No',
+  anyEscalation: 'No Escalation',
   inTime: '11:05',
   outTime: '15:10',
   totalHours: '04:05',

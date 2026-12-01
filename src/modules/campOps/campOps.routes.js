@@ -1,10 +1,25 @@
 import { assignPreservingExisting, assertNotStale, resolveClearKeys } from '../../store/dataIntegrity.js';
 import { assertEntityNotStale } from '../../utils/mutationGuards.js';
 import { Router } from 'express';
-import { authenticate, requirePermission, requireAdmin, requireDeleteAccess } from '../../middleware/auth.js';
+import { authenticate, requirePermission, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
 import { importAppError } from '../../utils/importErrors.js';
 import { PERMISSIONS } from '../../config/constants.js';
+import {
+  canAccessCampModule,
+  canEditCampRecord,
+  canPerformCampAction,
+  canRecoverCamps,
+  isCampAdmin as isCampAdminUser,
+  requireCampApprove,
+  requireCampBulk,
+  requireCampConfirmPayment,
+  requireCampHold,
+  requireCampRead,
+  requireCampRecover,
+  requireCampRequest,
+  requireCampUnhold,
+} from './campOps.auth.js';
 import { writeAudit } from '../../utils/audit.js';
 import {
   findActiveAccessForMaster,
@@ -170,7 +185,6 @@ import {
   normalizePaymentSubmitStatus,
   PAYMENT_SUBMIT_STATUSES,
 } from './campOps.lifecycle.js';
-import { resolveSystemRole } from '../users/systemRole.js';
 import {
   WORKFLOW_ACTIONS,
   assertWorkflowAction,
@@ -526,7 +540,7 @@ async function loadCampForUser(req, campId, { allowDeleted = false } = {}) {
   if (camp.isDeleted === true && !allowDeleted) {
     throw new AppError('Camp not found', 404, 'NOT_FOUND');
   }
-  if (camp.isDeleted === true && !isCampAdmin(req)) {
+  if (camp.isDeleted === true && !canRecoverCamps(req.user)) {
     throw new AppError('Camp not found', 404, 'NOT_FOUND');
   }
   await assertCampClientAccess(req.user, camp);
@@ -586,30 +600,26 @@ async function sendCampExportResponse(res, camps, columnKeys, format, meta = {})
 const router = Router();
 router.use(authenticate);
 
-const canRead = requirePermission(
-  PERMISSIONS.CAMPS_READ,
-  PERMISSIONS.CAMPS_REQUEST,
-  PERMISSIONS.CAMPS_APPROVE
-);
-/** Client Master (brands + programs) — readable by Request One / Finance One for association */
-const canReadClientMaster = requirePermission(
-  PERMISSIONS.CAMPS_READ,
-  PERMISSIONS.CAMPS_REQUEST,
-  PERMISSIONS.CAMPS_APPROVE,
-  PERMISSIONS.ASSET_REQUESTS_READ,
-  PERMISSIONS.ASSET_REQUESTS_REQUEST,
-  PERMISSIONS.ASSET_REQUESTS_APPROVE,
-  PERMISSIONS.FINANCE_READ,
-  PERMISSIONS.FINANCE_WRITE
-);
-const canRequest = requirePermission(PERMISSIONS.CAMPS_REQUEST, PERMISSIONS.CAMPS_APPROVE);
-const canApprove = requirePermission(PERMISSIONS.CAMPS_APPROVE);
-const canFinanceWrite = requirePermission(PERMISSIONS.FINANCE_WRITE);
-const canBulkCampAction = requirePermission(
-  PERMISSIONS.CAMPS_REQUEST,
-  PERMISSIONS.CAMPS_APPROVE,
-  PERMISSIONS.FINANCE_WRITE,
-);
+/** Camp One actions — systemRole only (no camps:* / finance:* bypass). */
+const canRead = requireCampRead;
+/**
+ * Client Master (brands + programs) — Camp One system roles, or Request/Finance One
+ * association readers (cross-module; not a Camp One action bypass).
+ */
+const canReadClientMaster = (req, res, next) => {
+  if (!req.user) return next(new AppError('Authentication required', 401, 'UNAUTHORIZED'));
+  if (canAccessCampModule(req.user)) return next();
+  return requirePermission(
+    PERMISSIONS.ASSET_REQUESTS_READ,
+    PERMISSIONS.ASSET_REQUESTS_REQUEST,
+    PERMISSIONS.ASSET_REQUESTS_APPROVE,
+    PERMISSIONS.FINANCE_READ,
+    PERMISSIONS.FINANCE_WRITE,
+  )(req, res, next);
+};
+const canRequest = requireCampRequest;
+const canApprove = requireCampApprove;
+const canBulkCampAction = requireCampBulk;
 
 function actor(req) {
   return {
@@ -618,14 +628,9 @@ function actor(req) {
   };
 }
 
-/** Admin (*) or System Role Admin / Super Admin — required to modify Payment Confirmed camps. */
+/** System Role Admin / Super Admin — Payment Confirmed / stage override (no RBAC *). */
 function isCampAdmin(req) {
-  if (req.permissions?.has?.(PERMISSIONS.ALL) || req.permissions?.has?.('*')) return true;
-  const systemRole = resolveSystemRole({
-    systemRole: req.user?.systemRole,
-    designation: req.user?.designation,
-  });
-  return systemRole === 'Admin' || systemRole === 'Super Admin';
+  return isCampAdminUser(req.user);
 }
 
 function assertAdminIfPaymentConfirmed(camp, req) {
@@ -1237,6 +1242,13 @@ router.get(
   canRead,
   asyncHandler(async (req, res) => {
     // Promote/repair moved off the list hot path (boot + GET /camps/:id).
+    const deletedQuery = String(req.query.deleted || '').trim().toLowerCase();
+    if (
+      (deletedQuery === '1' || deletedQuery === 'true' || deletedQuery === 'all')
+      && !canRecoverCamps(req.user)
+    ) {
+      throw new AppError('Only Super Admin can view deleted camps', 403, 'FORBIDDEN');
+    }
     const { page, limit, skip } = parsePagination(req.query);
     const overdueOnly = req.query.overdue === '1' || req.query.overdue === 'true';
     const reactionRequired = req.query.reactionRequired === '1' || req.query.reactionRequired === 'true';
@@ -1426,50 +1438,34 @@ router.post(
     }
 
     const configs = {
-      approve: { action: 'approve', needApprove: true },
-      reject: { action: 'reject', needApprove: true },
-      execute: { action: 'execute', needApprove: true },
-      delete: { archive: true, needAdmin: true },
-      confirmPayment: { action: 'confirmPayment', needFinanceWrite: true },
-      hold: { action: 'hold', needFinanceWrite: true, needRemark: true },
-      unhold: { action: 'unhold', needFinanceWrite: true, needRemark: true },
-      submitToFinance: { action: 'submitToFinance', needRequest: true },
+      approve: { action: 'approve' },
+      reject: { action: 'reject' },
+      execute: { action: 'execute' },
+      delete: { archive: true, action: 'delete' },
+      confirmPayment: { action: 'confirmPayment' },
+      hold: { action: 'hold', needRemark: true },
+      unhold: { action: 'unhold', needRemark: true },
+      submitToFinance: { action: 'submitToFinance' },
       // Financial → Save Changes for Confirmed Payment — Admin / Super Admin only.
-      saveFinancialChanges: { action: 'saveFinancialChanges', needAdmin: true },
+      saveFinancialChanges: { action: 'saveFinancialChanges' },
     };
     const config = configs[action];
     if (!config) throw new AppError('Invalid bulk action', 400, 'VALIDATION_ERROR');
-    if (config.needAdmin && !req.permissions.has(PERMISSIONS.ALL)) {
-      throw new AppError('Only administrators can delete camps', 403, 'FORBIDDEN');
-    }
-    if (
-      config.needApprove &&
-      !req.permissions.has(PERMISSIONS.ALL) &&
-      !req.permissions.has(PERMISSIONS.CAMPS_APPROVE)
-    ) {
+    if (!canPerformCampAction(req.user, config.action || action)) {
+      if (config.action === 'delete') {
+        throw new AppError('Only Super Admin can delete camps', 403, 'FORBIDDEN');
+      }
+      if (config.action === 'hold' || config.action === 'unhold') {
+        throw new AppError('Only Admin or Super Admin can Hold or Unhold payments', 403, 'FORBIDDEN');
+      }
+      if (config.action === 'saveFinancialChanges') {
+        throw new AppError(
+          'Only Admin or Super Admin can Save Changes on Payment Confirmed camps',
+          403,
+          'FORBIDDEN',
+        );
+      }
       throw new AppError('Insufficient permissions for this bulk action', 403, 'FORBIDDEN');
-    }
-    if (
-      config.needFinanceWrite &&
-      !req.permissions.has(PERMISSIONS.ALL) &&
-      !req.permissions.has(PERMISSIONS.FINANCE_WRITE)
-    ) {
-      throw new AppError('Insufficient permissions for this finance bulk action', 403, 'FORBIDDEN');
-    }
-    if (
-      config.needRequest &&
-      !req.permissions.has(PERMISSIONS.ALL) &&
-      !req.permissions.has(PERMISSIONS.CAMPS_REQUEST) &&
-      !req.permissions.has(PERMISSIONS.CAMPS_APPROVE)
-    ) {
-      throw new AppError('Insufficient permissions to submit camps to Finance One', 403, 'FORBIDDEN');
-    }
-    if (config.action === 'saveFinancialChanges' && !isCampAdmin(req)) {
-      throw new AppError(
-        'Only Admin or Super Admin can Save Changes on Payment Confirmed camps',
-        403,
-        'FORBIDDEN',
-      );
     }
 
     const paymentRemark = trimStr(
@@ -1595,7 +1591,6 @@ router.post(
           continue;
         }
         if (config.action === 'submitToFinance') {
-          assertAdminIfPaymentConfirmed(camp, req);
           if (camp.lifecycleStage !== 'financial') {
             throw new Error('Submit to Finance One is only allowed in Financial');
           }
@@ -1767,7 +1762,7 @@ router.post(
 
 router.get(
   '/camps/recovery/inventory',
-  requireAdmin,
+  requireCampRecover,
   asyncHandler(async (req, res) => {
     const format = String(req.query.format || '').toLowerCase();
     const mode = String(req.query.mode || '').toLowerCase();
@@ -1789,7 +1784,7 @@ router.get(
 
 router.post(
   '/camps/restore-batch',
-  requireAdmin,
+  requireCampRecover,
   asyncHandler(async (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
     const reason = trimStr(req.body?.reason || req.body?.restoreReason);
@@ -1831,7 +1826,7 @@ router.post(
 
 router.post(
   '/camps/restore-batch/:batchId/rollback',
-  requireAdmin,
+  requireCampRecover,
   asyncHandler(async (req, res) => {
     const a = actor(req);
     const reason = trimStr(req.body?.reason) || `rollback:${req.params.batchId}`;
@@ -1845,7 +1840,7 @@ router.post(
 
 router.post(
   '/camps/recovery/rehydrate',
-  requireAdmin,
+  requireCampRecover,
   asyncHandler(async (req, res) => {
     const apply = req.body?.apply === true || req.body?.apply === '1';
     const dryRun = !apply || req.body?.dryRun === true;
@@ -1870,7 +1865,7 @@ router.post(
 
 router.post(
   '/camps/:id/restore',
-  requireAdmin,
+  requireCampRecover,
   asyncHandler(async (req, res) => {
     const reason = trimStr(req.body?.reason || req.body?.restoreReason);
     if (!reason) {
@@ -1910,14 +1905,14 @@ router.get(
   canRead,
   asyncHandler(async (req, res) => {
     const allowDeleted =
-      isCampAdmin(req) &&
+      canRecoverCamps(req.user) &&
       (req.query.deleted === '1' ||
         req.query.deleted === 'true' ||
         req.query.includeDeleted === '1' ||
         req.query.includeDeleted === 'true');
     const camp = await loadCampForUser(req, req.params.id, { allowDeleted });
     if (camp.isDeleted === true) {
-      // Trash inspect: read-only enrichment, no lifecycle promotions.
+      // Trash inspect: Super Admin only (gated via allowDeleted / canRecoverCamps).
       return res.json({ data: await enrichCamp(camp) });
     }
     let campChanged = false;
@@ -2360,6 +2355,13 @@ router.put(
 
     // Normalize dirty title-cased stages from older saves before edit checks.
     camp.lifecycleStage = normalizeLifecycleStage(camp.lifecycleStage, 'request');
+    if (!canEditCampRecord(req.user, camp)) {
+      throw new AppError(
+        'Cancelled camps are locked. Only Admin or Super Admin can override.',
+        403,
+        'FORBIDDEN',
+      );
+    }
     assertAdminIfPaymentConfirmed(camp, req);
     const stage = normalizeLifecycleStage(
       trimStr(req.body.editingStage)
@@ -2369,12 +2371,15 @@ router.put(
     );
     const admin = isCampAdmin(req);
     const fullStageEdit = canEditLifecycleStage(camp, stage, { isAdmin: admin });
-    const cancelledOtherPayoutsOnly = !fullStageEdit && canSaveCancelledOtherPayouts(camp, stage);
+    // Cancelled Other Payouts: Admin+ only (Users are locked out of Cancelled).
+    const cancelledOtherPayoutsOnly = admin
+      && !fullStageEdit
+      && canSaveCancelledOtherPayouts(camp, stage);
     if (!fullStageEdit && !cancelledOtherPayoutsOnly) {
       throw new AppError(`Cannot edit ${stage} stage for this camp`, 400, 'VALIDATION_ERROR');
     }
 
-    // Other Payouts-only path: every user may update otherExpenses on Cancelled by Tylo/Client.
+    // Other Payouts-only path: Admin may update otherExpenses on Cancelled by Tylo/Client.
     // Narrow the body so assignment/execution/revenue fields cannot ride along.
     const requestBody = cancelledOtherPayoutsOnly
       ? {
@@ -2665,9 +2670,10 @@ router.post(
   asyncHandler(async (req, res) => {
     const camp = await loadCampForUser(req, req.params.id);
     camp.lifecycleStage = normalizeLifecycleStage(camp.lifecycleStage, 'request');
-    assertAdminIfPaymentConfirmed(camp, req);
-    if (!canEditLifecycleStage(camp, 'financial', { isAdmin: isCampAdmin(req) })) {
-      throw new AppError('Financial stage is not editable for this camp', 400, 'VALIDATION_ERROR');
+    // Submit to Finance One is allowed for all Camp One roles after Confirm Payment.
+    // Payment Confirmed still locks ordinary Financial edits for Users.
+    if (normalizeLifecycleStage(camp.lifecycleStage, 'request') !== 'financial') {
+      throw new AppError('Submit to Finance One is only allowed in Financial', 400, 'VALIDATION_ERROR');
     }
     if (camp.submittedToFinanceAt) {
       throw new AppError('This camp payout was already submitted to Finance One', 400, 'ALREADY_SUBMITTED');
@@ -3063,7 +3069,7 @@ router.post(
 
 router.post(
   '/camps/:id/confirm-payment',
-  canFinanceWrite,
+  requireCampConfirmPayment,
   asyncHandler(async (req, res) => {
     const camp = await loadCampForUser(req, req.params.id);
     const before = camp.toObject();
@@ -3081,7 +3087,7 @@ router.post(
 
 router.post(
   '/camps/:id/hold',
-  canFinanceWrite,
+  requireCampHold,
   asyncHandler(async (req, res) => {
     const camp = await loadCampForUser(req, req.params.id);
     assertAdminIfPaymentConfirmed(camp, req);
@@ -3101,7 +3107,7 @@ router.post(
 
 router.post(
   '/camps/:id/release-hold',
-  canFinanceWrite,
+  requireCampUnhold,
   asyncHandler(async (req, res) => {
     const camp = await loadCampForUser(req, req.params.id);
     const remark = trimStr(

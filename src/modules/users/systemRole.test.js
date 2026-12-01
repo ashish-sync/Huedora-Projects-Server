@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   normalizeSystemRole,
+  planViewerRbacToSystemUser,
   resolveSystemRole,
   systemRoleFromDesignation,
 } from './systemRole.js';
@@ -36,6 +37,27 @@ assert.equal(
 assert.equal(
   resolveSystemRole({ systemRole: '', designation: 'Business Head' }),
   'Super Admin'
+);
+
+assert.equal(
+  planViewerRbacToSystemUser({ systemRole: '', roleIds: [{ name: 'Viewer' }] }),
+  'User',
+);
+assert.equal(
+  planViewerRbacToSystemUser({ systemRole: 'Admin', roleIds: [{ name: 'Viewer' }] }),
+  '',
+);
+assert.equal(
+  planViewerRbacToSystemUser({ systemRole: 'Super Admin', roleIds: [{ name: 'Viewer' }] }),
+  '',
+);
+assert.equal(
+  planViewerRbacToSystemUser({ systemRole: '', roleIds: [{ name: 'Approver' }] }),
+  'User',
+);
+assert.equal(
+  planViewerRbacToSystemUser({ systemRole: 'User', roleIds: [{ name: 'Viewer' }] }),
+  '',
 );
 
 console.log('systemRole.test.js: ok');
