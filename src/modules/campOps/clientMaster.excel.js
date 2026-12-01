@@ -471,8 +471,10 @@ export function clientMasterToExcelRow(record, billing = {}, client = null) {
   const orders = resolvePurchaseOrders(record);
   const first = orders[0] || null;
   const bill = billing && typeof billing === 'object' ? billing : {};
+  // Prefer live Client Master brand name when client document is supplied.
+  const clientName = String(client?.name || record.clientName || '').trim();
   return [
-    record.clientName || '',
+    clientName,
     client?.code || record.clientCode || '',
     record.isActive === false ? 'Inactive' : 'Active',
     bill.address || '',

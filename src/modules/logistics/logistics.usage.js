@@ -51,6 +51,7 @@ export async function syncUsageFromCamps({ force = false } = {}) {
     const payload = {
       hcwId: String(camp.technicianContactId || camp.technicianNumber || '').trim(),
       hcwName: camp.technicianName || '',
+      clientId: camp.clientId || null,
       clientName: camp.clientName || camp.requesterName || '',
       processName: camp.process || '',
       inventoryType,
@@ -73,6 +74,7 @@ export async function syncUsageFromCamps({ force = false } = {}) {
       Object.assign(existing, {
         hcwId: payload.hcwId || existing.hcwId,
         hcwName: payload.hcwName || existing.hcwName,
+        clientId: payload.clientId || existing.clientId || null,
         clientName: payload.clientName || existing.clientName,
         processName: payload.processName,
         inventoryType: existing.inventoryType || payload.inventoryType,

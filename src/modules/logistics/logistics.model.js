@@ -438,6 +438,8 @@ export const LogisticsUsageEntry = defineCollection('logistics_usage_entries', {
   ...softDelete,
   hcwId: '',
   hcwName: '',
+  /** Permanent Client Master brand id when known (legacy rows may be name-only). */
+  clientId: null,
   clientName: '',
   processName: '',
   inventoryType: '',

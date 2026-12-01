@@ -199,6 +199,12 @@ export const CampOpsClient = defineCollection('camp_ops_clients', {
   name: '',
   code: '',
   /**
+   * Rename audit trail (operational). Signed/legal documents keep their
+   * original party names separately and are never rewritten from this history.
+   * Entry: { name, renamedTo, renamedAt, renamedById, renamedByEmail }
+   */
+  nameHistory: [],
+  /**
    * Company-level fixed details shared by all programs under this Client.
    * Billing/tax and Client One brand are canonical here (not per program).
    */

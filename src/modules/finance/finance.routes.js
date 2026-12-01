@@ -568,9 +568,14 @@ const listCampPayouts = asyncHandler(async (req, res) => {
     CampOpsCamp.find(filter).sort('-submittedToFinanceAt').skip(skip).limit(limit),
     CampOpsCamp.countDocuments(filter),
   ]);
-  const data = await enrichCampPayoutsWithPayee(
-    (Array.isArray(rows) ? rows : []).map(campPayoutSummary),
-  );
+  const summaries = (Array.isArray(rows) ? rows : []).map(campPayoutSummary);
+  try {
+    const { enrichRowsWithLiveClientNames } = await import('../campOps/clientMaster.liveResolve.js');
+    await enrichRowsWithLiveClientNames(summaries);
+  } catch {
+    // Live client overlay is best-effort for payout queues.
+  }
+  const data = await enrichCampPayoutsWithPayee(summaries);
   res.json(paginated(data, total, page, limit));
 });
 
@@ -578,6 +583,12 @@ const exportCampPayouts = asyncHandler(async (req, res) => {
   const filter = buildCampPayoutFilter(req.query);
   const camps = await CampOpsCamp.find(filter).sort('-submittedToFinanceAt');
   const enriched = await enrichCampsAssignedHcwForExport(camps);
+  try {
+    const { enrichRowsWithLiveClientNames } = await import('../campOps/clientMaster.liveResolve.js');
+    await enrichRowsWithLiveClientNames(enriched);
+  } catch {
+    // Live client overlay is best-effort for payout exports.
+  }
   sendExcel(
     res,
     campFinanceBulkExportFilename(),

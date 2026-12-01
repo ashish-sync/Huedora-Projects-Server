@@ -82,10 +82,11 @@ function trimStr(value) {
 }
 
 export function programmeKeysFromMaster(master = {}, client = null) {
+  const liveClientName = trimStr(client?.name) || trimStr(master.clientName);
   return {
     clientId: master.clientId || null,
-    clientName: trimStr(master.clientName),
-    displayName: trimStr(master.displayName) || trimStr(master.clientName),
+    clientName: liveClientName,
+    displayName: trimStr(master.displayName) || liveClientName,
     portalBrandImage: resolvePortalBrandImage(client, master),
     programName: trimStr(master.programName || master.drugTherapyName),
     campName: normalizeCampName(master.campName || 'BMD'),

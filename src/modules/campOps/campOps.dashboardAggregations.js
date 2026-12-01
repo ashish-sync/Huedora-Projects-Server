@@ -135,6 +135,24 @@ export function formatCampDashboardStats(bucket = {}, { clients = [], campaigns 
       .sort((a, b) => b.value - a.value)
       .slice(0, n);
 
+  // Prefer permanent clientId buckets labeled with live Client.name (rename-safe).
+  // Fall back to denormalized clientName for legacy name-only camps.
+  const liveNameById = new Map(
+    (clients || []).map((brand) => [String(brand._id), String(brand.name || '').trim()]),
+  );
+  const byClientLive = new Map();
+  for (const [clientId, count] of brandCounts.entries()) {
+    const label = liveNameById.get(clientId) || clientId;
+    if (!label || label === 'null' || label === 'undefined') continue;
+    byClientLive.set(label, (byClientLive.get(label) || 0) + count);
+  }
+  for (const [name, count] of clientNameCounts.entries()) {
+    if (!name) continue;
+    // Only add name-only leftovers that are not already covered by a live brand label.
+    if (byClientLive.has(name)) continue;
+    byClientLive.set(name, (byClientLive.get(name) || 0) + count);
+  }
+
   const total = Number(bucket.total?.[0]?.n) || 0;
   const overdueNotExecuted = Number(bucket.overdueApproved?.[0]?.n) || 0;
   const offHoursPending = Number(bucket.offHoursPending?.[0]?.n) || 0;
@@ -158,7 +176,7 @@ export function formatCampDashboardStats(bucket = {}, { clients = [], campaigns 
       },
     },
     charts: {
-      byClient: topFromMap(clientNameCounts, 10),
+      byClient: topFromMap(byClientLive, 10),
       byState: topFromMap(stateCounts, 10),
       byCampaignType: topFromMap(campaignTypeCounts, 50),
       monthlyTrends: [...monthlyMap.entries()]

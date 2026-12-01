@@ -257,6 +257,11 @@ import {
   parseAssignedUserEmails,
 } from './campOps.clientAccess.js';
 import {
+  appendClientNameHistory,
+  enrichRowsWithLiveClientNames,
+  propagateClientRename,
+} from './clientMaster.liveResolve.js';
+import {
   campMatchesProgramAssignment,
   syncAssignedUserEmailsForProgramScope,
   applyAssignedUserCampFilter,
@@ -383,6 +388,8 @@ async function enrichCamp(camp) {
     pricing = null;
   }
   const obj = withRequestReview(withCampLifecycle(withCampSchedule(camp), { pricing }));
+  // Live Client Master brand name by permanent clientId (legacy name-only rows unchanged).
+  await enrichRowsWithLiveClientNames([obj]);
   obj.inTimeSelfieUrl = resolveInTimeSelfieUrl(obj);
   obj.outTimeSelfieUrl = resolveOutTimeSelfieUrl(obj);
   const approvalBlockers = getRequestStageBlockers(obj);
@@ -506,7 +513,9 @@ async function paginateCampsInMemory(filter, { page, limit, skip }, predicate = 
     ]);
     const bucket = Array.isArray(facet) && facet[0] ? facet[0] : { data: [], total: [] };
     const total = Number(bucket.total?.[0]?.n) || 0;
-    const pageRows = (bucket.data || []).map((c) => enrichCampList(c));
+    const rawRows = bucket.data || [];
+    await enrichRowsWithLiveClientNames(rawRows);
+    const pageRows = rawRows.map((c) => enrichCampList(c));
     return paginated(pageRows, total, page, limit);
   }
 
@@ -518,7 +527,9 @@ async function paginateCampsInMemory(filter, { page, limit, skip }, predicate = 
 
   if (!predicate) {
     const total = matched.length;
-    const pageRows = matched.slice(skip, skip + limit).map((c) => enrichCampList(c));
+    const slice = matched.slice(skip, skip + limit);
+    await enrichRowsWithLiveClientNames(slice);
+    const pageRows = slice.map((c) => enrichCampList(c));
     return paginated(pageRows, total, page, limit);
   }
 
@@ -527,7 +538,9 @@ async function paginateCampsInMemory(filter, { page, limit, skip }, predicate = 
     if (predicate(camp)) filtered.push(camp);
   }
   const total = filtered.length;
-  const pageRows = filtered.slice(skip, skip + limit).map((c) => enrichCampList(c));
+  const slice = filtered.slice(skip, skip + limit);
+  await enrichRowsWithLiveClientNames(slice);
+  const pageRows = slice.map((c) => enrichCampList(c));
   return paginated(pageRows, total, page, limit);
 }
 
@@ -578,6 +591,7 @@ async function sendCampExportResponse(res, camps, columnKeys, format, meta = {})
   const columns = resolveExportColumns(columnKeys);
   const headers = campFullExportHeaders(columns);
   const enriched = await enrichCampsAssignedHcwForExport(camps);
+  await enrichRowsWithLiveClientNames(enriched);
   const rows = campFullExportRows(enriched, columns);
   const filename = format === 'csv' ? 'Camps_Export.csv' : 'Camps_Export.xlsx';
   if (meta.matchedCount != null) {
@@ -895,7 +909,16 @@ async function resolveClientFromBody(body, { allowCreate = false, syncBilling = 
   }
   const name = formatTextValue(body.clientName, 'clientName');
   if (!name) return null;
-  const existing = await CampOpsClient.findOne({ isDeleted: false, name });
+  let existing = await CampOpsClient.findOne({ isDeleted: false, name });
+  // Legacy / post-rename: match previous names without creating a duplicate client.
+  if (!existing) {
+    const { resolveClientIdFromLegacyName } = await import('./clientMaster.liveResolve.js');
+    const clients = await CampOpsClient.find({ isDeleted: false });
+    const legacyId = resolveClientIdFromLegacyName(name, clients);
+    if (legacyId) {
+      existing = clients.find((row) => String(row._id) === String(legacyId)) || null;
+    }
+  }
   if (existing) {
     if (syncBilling && applyClientBilling(existing, body)) await existing.save();
     return existing;
@@ -3226,6 +3249,7 @@ router.put(
     const client = await CampOpsClient.findOne({ _id: req.params.id, isDeleted: false });
     if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
     const before = client.toObject();
+    const previousName = trimStr(before.name);
     const name = req.body.name !== undefined ? trimStr(req.body.name) : client.name;
     const code =
       req.body.code !== undefined ? trimStr(req.body.code).toUpperCase() : client.code;
@@ -3239,16 +3263,50 @@ router.put(
     if (duplicate && String(duplicate._id) !== String(client._id)) {
       throw new AppError('Another client already uses this name or code', 409, 'CONFLICT');
     }
+    const renamed = previousName && name && previousName !== name;
+    if (renamed) {
+      appendClientNameHistory(client, {
+        previousName,
+        nextName: name,
+        actorId: actor(req).id,
+        actorEmail: actor(req).email,
+      });
+    }
     client.name = name;
     client.code = code;
     if (req.body.isActive !== undefined) client.isActive = req.body.isActive !== false;
     applyClientBilling(client, req.body);
     await client.save();
     await mirrorClientFixedFieldsToPrograms(client);
+    let renamePropagation = null;
+    if (renamed) {
+      // Operational caches only — signed agreements / issued finance snapshots stay frozen.
+      renamePropagation = await propagateClientRename({
+        clientId: client._id,
+        previousName,
+        nextName: name,
+      });
+      await audit(
+        req,
+        'camp_ops.client_rename',
+        'camp_ops_client',
+        client._id,
+        { name: previousName },
+        {
+          name,
+          previousName,
+          nextName: name,
+          renamedByEmail: actor(req).email,
+          renamedAt: new Date().toISOString(),
+          propagated: renamePropagation,
+        },
+      );
+    }
     await audit(req, 'camp_ops.client_update', 'camp_ops_client', client._id, before, client.toObject());
     const plain = client.toObject ? client.toObject() : { ...client };
     plain.portalBrandImage = signPortalBrandImage(plain.portalBrandImage);
     plain.billing = clientBillingView(client);
+    if (renamePropagation) plain.renamePropagation = renamePropagation;
     res.json({ data: plain });
   })
 );
@@ -3408,6 +3466,10 @@ function serializeClientMaster(row, client = null) {
   const rawBrand = resolvePortalBrandImage(client, row?.toObject ? row.toObject() : row);
   plain.portalBrandImage = signPortalBrandImage(rawBrand);
   const clientObj = client?.toObject ? client.toObject() : client;
+  // Prefer live Client.name over denormalized master.clientName.
+  if (clientObj?.name) {
+    plain.clientName = String(clientObj.name).trim();
+  }
   return {
     ...plain,
     clientCode: clientObj?.code || '',
@@ -3424,7 +3486,7 @@ function serializeClientMaster(row, client = null) {
   };
 }
 
-/** Persist Client billing/brand onto every program under that Client. */
+/** Persist Client billing/brand/name onto every program under that Client. */
 async function mirrorClientFixedFieldsToPrograms(client) {
   if (!client?._id) return 0;
   const programs = await CampOpsClientMaster.find({
@@ -3433,8 +3495,13 @@ async function mirrorClientFixedFieldsToPrograms(client) {
   });
   let updated = 0;
   const brand = client.portalBrandImage || null;
+  const liveName = String(client.name || '').trim();
   for (const program of programs) {
     let changed = mirrorClientBillingOntoMaster(program, client);
+    if (liveName && String(program.clientName || '').trim() !== liveName) {
+      program.clientName = liveName;
+      changed = true;
+    }
     const prevBrand = JSON.stringify(program.portalBrandImage || null);
     const nextBrand = JSON.stringify(brand);
     if (prevBrand !== nextBrand) {
@@ -4797,7 +4864,7 @@ router.put(
   '/client-masters/:id',
   canRequest,
   asyncHandler(async (req, res) => {
-    const row = await CampOpsClientMaster.findOne({ _id: req.params.id, isDeleted: false });
+    let row = await CampOpsClientMaster.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
     await assertClientMasterAccess(req.user, row);
     try {
@@ -4827,6 +4894,75 @@ router.put(
         client = { _id: row.clientId, name: row.clientName };
       }
     }
+
+    // Client Information fields are company-canonical. Saving them on a program must
+    // update CampOpsClient first; otherwise serialize overlays the stale live name and
+    // the section preview looks "not updated" after Save.
+    if (client?.save && (req.body.clientName !== undefined || req.body.clientCode !== undefined)) {
+      const previousName = trimStr(client.name);
+      const nextName = req.body.clientName !== undefined ? trimStr(req.body.clientName) : previousName;
+      const previousCode = trimStr(client.code).toUpperCase();
+      const nextCode = req.body.clientCode !== undefined
+        ? trimStr(req.body.clientCode).toUpperCase()
+        : previousCode;
+      if (!nextName) throw new AppError('Client name is required', 400, 'VALIDATION_ERROR');
+      if (!nextCode) throw new AppError('Client code is required', 400, 'VALIDATION_ERROR');
+
+      const duplicate = await CampOpsClient.findOne({
+        isDeleted: false,
+        $or: [{ name: nextName }, { code: nextCode }],
+      });
+      if (duplicate && String(duplicate._id) !== String(client._id)) {
+        throw new AppError('Another client already uses this name or code', 409, 'CONFLICT');
+      }
+
+      const renamed = previousName && nextName && previousName !== nextName;
+      if (renamed) {
+        appendClientNameHistory(client, {
+          previousName,
+          nextName,
+          actorId: actor(req).id,
+          actorEmail: actor(req).email,
+        });
+      }
+      client.name = nextName;
+      client.code = nextCode;
+      await client.save();
+      await mirrorClientFixedFieldsToPrograms(client);
+      if (renamed) {
+        const propagated = await propagateClientRename({
+          clientId: client._id,
+          previousName,
+          nextName,
+        });
+        await audit(
+          req,
+          'camp_ops.client_rename',
+          'camp_ops_client',
+          client._id,
+          { name: previousName },
+          {
+            name: nextName,
+            previousName,
+            nextName,
+            renamedByEmail: actor(req).email,
+            renamedAt: new Date().toISOString(),
+            source: 'client_master',
+            clientMasterId: row._id,
+            propagated,
+          },
+        );
+      }
+      // Mirror may have saved this program already — reload so later row.save() is not stale.
+      const refreshedAfterCompany = await CampOpsClientMaster.findOne({
+        _id: row._id,
+        isDeleted: false,
+      });
+      if (refreshedAfterCompany) {
+        row = refreshedAfterCompany;
+      }
+    }
+
     const payload = buildMasterPayload(req.body, client, row);
     // Explicit PO Based replace/clear may send empty purchaseOrders / blank PO scalars.
     // Those must use clearKeys so blank-preserve merge does not resurrect deleted POs.
