@@ -40,19 +40,37 @@ test('evaluateGpsAgainstCamp allows missing camp coords', () => {
 });
 
 test('applyGpsCaptureInTime sets In Time from the phone clock string', () => {
-  const camp = { inTime: '' };
+  const camp = { campDate: '2026-12-01', startTime: '09:00', inTime: '' };
   applyGpsCaptureInTime(camp, '9:02');
   assert.equal(camp.inTime, '09:02');
 });
 
+test('applyGpsCaptureInTime floors early capture to camp start on/after cutover', () => {
+  const camp = { campDate: '2026-12-01', startTime: '09:00', inTime: '' };
+  applyGpsCaptureInTime(camp, '08:15');
+  assert.equal(camp.inTime, '09:00');
+});
+
+test('applyGpsCaptureInTime does not floor early capture before cutover', () => {
+  const camp = { campDate: '2026-11-30', startTime: '09:00', inTime: '' };
+  applyGpsCaptureInTime(camp, '08:15');
+  assert.equal(camp.inTime, '08:15');
+});
+
+test('applyGpsCaptureInTime keeps late capture as the actual clock', () => {
+  const camp = { campDate: '2026-12-01', startTime: '09:00', inTime: '' };
+  applyGpsCaptureInTime(camp, '09:15');
+  assert.equal(camp.inTime, '09:15');
+});
+
 test('applyGpsCaptureInTime overwrites a previous In Time on recapture', () => {
-  const camp = { inTime: '08:15' };
+  const camp = { campDate: '2026-12-01', startTime: '09:00', inTime: '08:15' };
   applyGpsCaptureInTime(camp, '11:07');
   assert.equal(camp.inTime, '11:07');
 });
 
 test('applyGpsCaptureInTime ignores an empty or invalid clock', () => {
-  const camp = { inTime: '08:15' };
+  const camp = { campDate: '2026-12-01', startTime: '09:00', inTime: '08:15' };
   applyGpsCaptureInTime(camp, '');
   assert.equal(camp.inTime, '08:15');
   applyGpsCaptureInTime(camp, 'not-a-time');

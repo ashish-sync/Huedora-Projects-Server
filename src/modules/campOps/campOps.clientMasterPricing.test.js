@@ -97,8 +97,27 @@ test('cancelled by Tylo/Client chargeable uses cancelledCampUnit', () => {
   }
 });
 
-test('non-chargeable executed camp revenue is zero; OT still applies', () => {
+test('non-chargeable executed zeros all financial units including OT and travel on/after cutover', () => {
   const result = computeCampRevenueFromPricing({
+    campDate: '2026-12-01',
+    status: 'executed',
+    executionStatus: 'Camp Completed',
+    chargeableStatus: 'Non-Chargeable',
+    totalHours: 6,
+    durationHours: 4,
+    actualPatients: 80,
+    kmRoundTrip: 200,
+  }, pricing);
+  assert.equal(result.campRevenue, 0);
+  assert.equal(result.travelRevenue, 0);
+  assert.equal(result.overtimeRevenue, 0);
+  assert.equal(result.otherRevenue, 0);
+  assert.equal(result.totalRevenue, 0);
+});
+
+test('non-chargeable executed still allows OT before cutover', () => {
+  const result = computeCampRevenueFromPricing({
+    campDate: '2026-11-30',
     status: 'executed',
     executionStatus: 'Camp Completed',
     chargeableStatus: 'Non-Chargeable',
@@ -107,6 +126,35 @@ test('non-chargeable executed camp revenue is zero; OT still applies', () => {
   }, pricing);
   assert.equal(result.campRevenue, 0);
   assert.equal(result.overtimeRevenue, 800);
+});
+
+test('partial leaves camp revenue blank/manual on/after cutover', () => {
+  const result = computeCampRevenueFromPricing({
+    campDate: '2026-12-01',
+    status: 'executed',
+    executionStatus: 'Camp Completed',
+    chargeableStatus: 'Partial',
+    totalHours: 6,
+    durationHours: 4,
+    actualPatients: 60,
+    kmRoundTrip: 120,
+  }, pricing);
+  assert.equal(result.campRevenue, 0);
+  assert.equal(result.overtimeRevenue, 800);
+  assert.equal(result.travelRevenue, 100);
+  assert.equal(result.otherRevenue, 100);
+  assert.equal(result.totalRevenue, 1000);
+});
+
+test('partial before cutover still uses executed camp unit', () => {
+  const result = computeCampRevenueFromPricing({
+    campDate: '2026-11-30',
+    status: 'executed',
+    executionStatus: 'Camp Completed',
+    chargeableStatus: 'Partial',
+    totalHours: 4,
+  }, pricing);
+  assert.equal(result.campRevenue, 5000);
 });
 
 test('cancelled non-chargeable always zeros all financial units', () => {
@@ -136,6 +184,28 @@ test('seedCampRevenueFromPricing fills empty executed chargeable from Client Mas
   seedCampRevenueFromPricing(camp, pricing);
   assert.equal(camp.campRevenue, 5000);
   assert.equal(camp.totalRevenue, 5000);
+});
+
+test('seedCampRevenueFromPricing backfills Camp/Travel/OT when only Other Revenue was seeded', () => {
+  const camp = {
+    campDate: '2026-12-02',
+    status: 'executed',
+    executionStatus: 'Camp Completed',
+    chargeableStatus: 'Chargeable',
+    totalHours: 6,
+    actualPatients: 60,
+    kmRoundTrip: 120,
+    campRevenue: 0,
+    travelRevenue: 0,
+    overtimeRevenue: 0,
+    otherRevenue: 100, // already seeded from patient excess
+  };
+  seedCampRevenueFromPricing(camp, pricing);
+  assert.equal(camp.campRevenue, 5000);
+  assert.equal(camp.travelRevenue, 100);
+  assert.equal(camp.overtimeRevenue, 800); // (6 − 4) × 400
+  assert.equal(camp.otherRevenue, 100);
+  assert.equal(camp.totalRevenue, 6000);
 });
 
 test('seedCampRevenueFromPricing forces zero for cancelled non-chargeable even if stored', () => {
@@ -272,6 +342,33 @@ test('lifecyclePayloadFromBody snapshots Client Master duration onto new and exi
   );
   assert.equal(updated.clientMasterCampDuration, '4:00');
   assert.equal(updated.extraHours, 2);
+});
+
+test('lifecyclePayloadFromBody floors manual In Time to camp start on/after cutover', () => {
+  const early = lifecyclePayloadFromBody(
+    { campDate: '2026-12-01', startTime: '09:00', inTime: '08:15', outTime: '15:00' },
+    null,
+    { pricing },
+  );
+  assert.equal(early.inTime, '09:00');
+  assert.equal(early.extraHours, 2);
+
+  const late = lifecyclePayloadFromBody(
+    { campDate: '2026-12-01', startTime: '09:00', inTime: '09:15', outTime: '15:15' },
+    null,
+    { pricing },
+  );
+  assert.equal(late.inTime, '09:15');
+  assert.equal(late.extraHours, 2);
+});
+
+test('lifecyclePayloadFromBody keeps early In Time before cutover', () => {
+  const early = lifecyclePayloadFromBody(
+    { campDate: '2026-11-30', startTime: '09:00', inTime: '08:15', outTime: '15:00' },
+    null,
+    { pricing },
+  );
+  assert.equal(early.inTime, '08:15');
 });
 
 test('computeLifecycleDerived extra hours uses Client Master duration, not scheduled slot', () => {

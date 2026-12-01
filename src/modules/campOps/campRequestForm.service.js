@@ -1,5 +1,6 @@
 import { createHmac } from 'crypto';
 import { AppError } from '../../utils/helpers.js';
+import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { env } from '../../config/env.js';
 import { getDoctorNameFormatError } from '../../utils/textFormat.js';
 import { GeoCity, GeoDistrict, GeoPinCode, GeoState } from '../geo/geo.model.js';
@@ -304,7 +305,8 @@ function assertPublicAdvanceBooking(body = {}) {
 
 export function programRequestFormUrl(token) {
   const path = `/c/${token}`;
-  const origin = String(env.clientOrigin || '').replace(/\/$/, '');
+  // CLIENT_ORIGIN may be a comma-separated CORS allowlist — never interpolate the raw list.
+  const origin = primaryClientOrigin();
   return {
     path,
     url: origin ? `${origin}${path}` : path,

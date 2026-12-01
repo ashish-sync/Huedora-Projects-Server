@@ -1,22 +1,25 @@
 /**
  * Client Master pricing units → Camp One / Financial stage revenue auto-calc.
  *
- * Financial Stage camp units (Client Master):
- *   Executed Chargeable → executedCampUnit
- *   Cancelled Chargeable → cancelledCampUnit
- *   Cancelled Non-Chargeable → always 0 financial units (all revenue parts)
+ * Camp Revenue:
+ *   Non-Chargeable → all revenue parts 0
+ *   Partial → Camp Revenue blank/manual (not auto-filled from units)
+ *   Chargeable + Executed → executedCampUnit
+ *   Chargeable + Cancelled by Tylo/Client → cancelledCampUnit
  *
- * Overtime Revenue (executed / chargeable paths only):
+ * Overtime Revenue:
  *   max(0, Total Hours − Camp Duration) × OT Unit
- *   Total Hours = In→Out; Camp Duration = Client Master campDuration (fallback: camp durationHours)
  *
- * Other Revenue (excess over minimums):
+ * Travel Revenue:
+ *   max(0, kmRoundTrip − minKms) × kmsUnit
+ *
+ * Other Revenue (default; manually overridable):
  *   max(0, patientsScreened − minPatients) × extPatientUnit
- *   + max(0, kmRoundTrip − minKms) × kmsUnit
  */
 
 import { CampOpsClientMaster } from './campOps.model.js';
 import { normalizeCampName } from './campOps.constants.js';
+import { isOnOrAfterCampOpsRulesCutover } from './campOps.rulesCutover.js';
 
 function trimStr(value) {
   return String(value ?? '').trim();
@@ -56,12 +59,29 @@ export function parseCampDurationToHours(value) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Decimal hours → Program Config style clock (`4`, `4.5` → `4:00`, `4:30`). */
+export function formatHoursAsCampDuration(hours) {
+  const value = num(hours, NaN);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const totalMins = Math.round(value * 60);
+  const hh = Math.floor(totalMins / 60);
+  const mm = totalMins % 60;
+  return `${hh}:${String(mm).padStart(2, '0')}`;
+}
+
 /**
- * OT Hours = Total Hours − Client Master Camp Duration.
- * Falls back to the camp's scheduled durationHours only when Client Master duration is missing.
+ * Extra Hours = Total Hours − Program Configuration Camp Duration.
+ * On/after cutover: never use scheduled durationHours.
+ * Before cutover: fall back to durationHours when Program Config duration is missing.
  */
-export function computeOvertimeHours(totalHours, { campDuration = '', durationHours = 0 } = {}) {
-  const billedHours = parseCampDurationToHours(campDuration) || num(durationHours, 0);
+export function computeOvertimeHours(totalHours, {
+  campDuration = '',
+  durationHours = 0,
+  campDate = null,
+} = {}) {
+  const useLegacyDurationFallback = !isOnOrAfterCampOpsRulesCutover(campDate);
+  const billedHours = parseCampDurationToHours(campDuration)
+    || (useLegacyDurationFallback ? num(durationHours, 0) : 0);
   const hours = num(totalHours, NaN);
   if (!Number.isFinite(hours) || billedHours <= 0) return 0;
   return Math.max(0, Math.round((hours - billedHours) * 100) / 100);
@@ -70,7 +90,7 @@ export function computeOvertimeHours(totalHours, { campDuration = '', durationHo
 /**
  * True when overtime $ still matches the old Extra hours formula
  * (Total Hours − scheduled durationHours) × OT Unit. Those rows were stored
- * before Client Master camp duration drove Extra hours.
+ * before Program Configuration camp duration drove Extra hours.
  */
 export function looksLikeStaleScheduledOvertime(camp = {}, pricing = null) {
   const otUnit = num(pricing?.otUnit);
@@ -79,10 +99,14 @@ export function looksLikeStaleScheduledOvertime(camp = {}, pricing = null) {
   if (!(stored > 0)) return false;
   const hours = num(camp.totalHours, NaN);
   if (!Number.isFinite(hours)) return false;
-  const staleHours = computeOvertimeHours(hours, { durationHours: camp.durationHours });
+  const staleHours = computeOvertimeHours(hours, {
+    campDuration: formatHoursAsCampDuration(camp.durationHours),
+    campDate: camp.campDate,
+  });
   const billedHours = computeOvertimeHours(hours, {
     campDuration: pricing.campDuration || camp.clientMasterCampDuration,
     durationHours: camp.durationHours,
+    campDate: camp.campDate,
   });
   if (!(staleHours > 0) || staleHours === billedHours) return false;
   return stored === roundMoney(staleHours * otUnit);
@@ -189,11 +213,20 @@ export function isCampCancelledForRevenue(camp = {}) {
   return false;
 }
 
+export function isCampNonChargeable(camp = {}) {
+  return /^non[-\s]?chargeable$/i.test(trimStr(camp.chargeableStatus));
+}
+
+export function isCampPartialChargeable(camp = {}) {
+  return /^partial$/i.test(trimStr(camp.chargeableStatus));
+}
+
+/** Chargeable or Partial (anything billable). Non-Chargeable / blank → false. */
 export function isCampChargeable(camp = {}) {
   const value = trimStr(camp.chargeableStatus);
   if (!value) return false;
-  if (/^non[-\s]?chargeable$/i.test(value)) return false;
-  return true; // Chargeable or Partial
+  if (isCampNonChargeable(camp)) return false;
+  return true;
 }
 
 /**
@@ -220,25 +253,32 @@ export function computeCampRevenueFromPricing(camp = {}, pricing = null) {
   if (!pricing) return empty;
 
   const cancelled = isCampCancelledForRevenue(camp);
-  const chargeable = isCampChargeable(camp);
+  const partial = isCampPartialChargeable(camp);
+  const afterCutover = isOnOrAfterCampOpsRulesCutover(camp);
 
-  // Cancelled Non-Chargeable → always 0 financial units.
-  if (cancelled && !chargeable) {
+  // On/after cutover: Non-Chargeable → everything zero.
+  // Before cutover: only Cancelled + Non-Chargeable zeros everything.
+  if (isCampNonChargeable(camp) && (afterCutover || cancelled)) {
     return empty;
   }
 
+  // Partial (on/after cutover) → Camp Revenue blank/manual.
+  // Before cutover Partial follows Chargeable unit path.
   let campRevenue = 0;
-  if (!chargeable) {
-    campRevenue = 0;
-  } else if (cancelled) {
-    campRevenue = num(pricing.cancelledCampUnit);
-  } else if (isCampExecutedForRevenue(camp)) {
-    campRevenue = num(pricing.executedCampUnit);
+  if (!(partial && afterCutover)) {
+    if (isCampNonChargeable(camp)) {
+      campRevenue = 0;
+    } else if (cancelled) {
+      campRevenue = num(pricing.cancelledCampUnit);
+    } else if (isCampExecutedForRevenue(camp)) {
+      campRevenue = num(pricing.executedCampUnit);
+    }
   }
 
   const overtimeHours = computeOvertimeHours(camp.totalHours, {
     campDuration: pricing.campDuration || camp.clientMasterCampDuration,
     durationHours: camp.durationHours,
+    campDate: camp.campDate,
   });
   const overtimeRevenue = roundMoney(overtimeHours * num(pricing.otUnit));
 
@@ -255,6 +295,7 @@ export function computeCampRevenueFromPricing(camp = {}, pricing = null) {
     Math.max(0, kmRoundTrip - num(pricing.minimumKmsCovered)) * num(pricing.kmsUnit),
   );
   const travelRevenue = otherRevenueDistance;
+  // Other Revenue default = patient excess × Ext. Patient Unit (manually overridable).
   const otherRevenue = otherRevenuePatients;
   const totalRevenue = roundMoney(campRevenue + travelRevenue + overtimeRevenue + otherRevenue);
 
@@ -270,15 +311,15 @@ export function computeCampRevenueFromPricing(camp = {}, pricing = null) {
 }
 
 /**
- * Seed Financial-stage revenue from Client Master when empty (or force-zero Cancelled Non-Chargeable).
- * Does not overwrite non-zero manual revenue except Cancelled Non-Chargeable → all zeros.
+ * Seed Financial-stage revenue from Client Master when empty
+ * (or force-zero Non-Chargeable). Partial never auto-fills Camp Revenue.
  */
 export function seedCampRevenueFromPricing(camp, pricing) {
   if (!camp || !pricing) return camp;
 
+  const afterCutover = isOnOrAfterCampOpsRulesCutover(camp);
   const cancelled = isCampCancelledForRevenue(camp);
-  const chargeable = isCampChargeable(camp);
-  if (cancelled && !chargeable) {
+  if (isCampNonChargeable(camp) && (afterCutover || cancelled)) {
     camp.campRevenue = 0;
     camp.travelRevenue = 0;
     camp.overtimeRevenue = 0;
@@ -287,15 +328,20 @@ export function seedCampRevenueFromPricing(camp, pricing) {
     return camp;
   }
 
-  const revenueEmpty = ['campRevenue', 'travelRevenue', 'overtimeRevenue', 'otherRevenue']
-    .every((key) => num(camp[key]) === 0);
-  if (!revenueEmpty) return camp;
+  const partial = isCampPartialChargeable(camp) && afterCutover;
+  const seedKeys = partial
+    ? ['travelRevenue', 'overtimeRevenue', 'otherRevenue']
+    : ['campRevenue', 'travelRevenue', 'overtimeRevenue', 'otherRevenue'];
+  // Fill only still-empty parts. A prior Other Revenue seed must not block Camp/Travel/OT.
+  const needsFill = seedKeys.some((key) => num(camp[key]) === 0);
+  if (!needsFill) return camp;
 
   const computed = computeCampRevenueFromPricing(camp, pricing);
-  camp.campRevenue = computed.campRevenue;
-  camp.travelRevenue = computed.travelRevenue;
-  camp.overtimeRevenue = computed.overtimeRevenue;
-  camp.otherRevenue = computed.otherRevenue;
-  camp.totalRevenue = computed.totalRevenue;
+  for (const key of seedKeys) {
+    if (num(camp[key]) === 0) camp[key] = computed[key];
+  }
+  camp.totalRevenue = roundMoney(
+    num(camp.campRevenue) + num(camp.travelRevenue) + num(camp.overtimeRevenue) + num(camp.otherRevenue),
+  );
   return camp;
 }

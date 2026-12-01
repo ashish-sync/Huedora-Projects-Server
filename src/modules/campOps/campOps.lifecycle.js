@@ -4,6 +4,7 @@ import {
   computeDurationHours,
   getCampStartDateTime,
   getCampEndDateTime,
+  resolveCapturedInTime,
 } from './campOps.helpers.js';
 import { localTodayIso } from './campDatePolicy.js';
 import {
@@ -497,6 +498,7 @@ export function computeLifecycleDerived(camp = {}, { pricing = null } = {}) {
   const extraHours = computeOvertimeHours(totalHours, {
     campDuration: pricing?.campDuration || camp.clientMasterCampDuration,
     durationHours: camp.durationHours,
+    campDate: camp.campDate,
   });
 
   const autoRevenue = pricing
@@ -663,7 +665,13 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     cancellationReason: pickStr('cancellationReason', pickStr('remarks')),
     chargeableStatus,
     anyEscalation,
-    inTime: pickStr('inTime'),
+    inTime: (() => {
+      const raw = pickStr('inTime');
+      if (!raw) return raw;
+      const start = pickStr('startTime') || existing?.startTime || '';
+      const campDate = pickStr('campDate') || existing?.campDate || '';
+      return resolveCapturedInTime(raw, start, campDate || existing) || raw;
+    })(),
     inTimeSelfieUrl:
       body.inTimeSelfieUrl !== undefined
         ? pickStr('inTimeSelfieUrl')
@@ -771,8 +779,6 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     .some((key) => body[key] !== undefined && body[key] !== '');
   const bodyTouchedPayout = ['campAmount', 'travelling', 'overtimeExpense', 'otherExpenses']
     .some((key) => body[key] !== undefined && body[key] !== '');
-  const revenueEmpty = ['campRevenue', 'travelRevenue', 'overtimeRevenue', 'otherRevenue']
-    .every((key) => num(next[key] ?? existing?.[key]) === 0);
   const mergedForChargeable = { ...existing, ...body, ...next };
   // Cancelled Non-Chargeable → always 0 financial units (Financial module rule).
   if (
@@ -785,11 +791,20 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     next.travelRevenue = 0;
     next.overtimeRevenue = 0;
     next.otherRevenue = 0;
-  } else if (pricing && derived.revenueAutoCalculated && !bodyTouchedRevenue && revenueEmpty) {
-    next.campRevenue = derived.formulaCampRevenue;
-    next.travelRevenue = derived.formulaTravelRevenue;
-    next.overtimeRevenue = derived.formulaOvertimeRevenue;
-    next.otherRevenue = derived.formulaOtherRevenue;
+  } else if (pricing && derived.revenueAutoCalculated && !bodyTouchedRevenue) {
+    // Fill still-empty parts from formula (do not require all four to be zero).
+    if (num(next.campRevenue ?? existing?.campRevenue) === 0) {
+      next.campRevenue = derived.formulaCampRevenue;
+    }
+    if (num(next.travelRevenue ?? existing?.travelRevenue) === 0) {
+      next.travelRevenue = derived.formulaTravelRevenue;
+    }
+    if (num(next.overtimeRevenue ?? existing?.overtimeRevenue) === 0) {
+      next.overtimeRevenue = derived.formulaOvertimeRevenue;
+    }
+    if (num(next.otherRevenue ?? existing?.otherRevenue) === 0) {
+      next.otherRevenue = derived.formulaOtherRevenue;
+    }
   }
 
   if (body.totalRevenue !== undefined && body.totalRevenue !== '') {
@@ -905,6 +920,12 @@ export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = nul
 
   if (pricing?.campDuration) {
     camp.clientMasterCampDuration = localTrim(pricing.campDuration);
+  }
+
+  // In Time never earlier than camp start on/after cutover (Activity Form + manual).
+  if (localTrim(camp.inTime)) {
+    const clampedIn = resolveCapturedInTime(camp.inTime, camp.startTime, camp);
+    if (clampedIn) camp.inTime = clampedIn;
   }
 
   const derived = computeLifecycleDerived(camp, { pricing });

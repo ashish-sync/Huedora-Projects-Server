@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
 import { AppError } from '../../utils/helpers.js';
-import { env } from '../../config/env.js';
+import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { assignPreservingExisting } from '../../store/dataIntegrity.js';
 import {
   CampOpsCamp,
@@ -11,7 +11,10 @@ import {
   isAssignedForExecutionAdvance,
   normalizeExecutionDocType,
 } from './campOps.lifecycle.js';
-import { getCampStartDateTime } from './campOps.helpers.js';
+import {
+  getCampStartDateTime,
+  resolveCapturedInTime,
+} from './campOps.helpers.js';
 import { normalizeTimeOfDay } from '../../utils/dateFormat.js';
 import {
   getConsumablesCompletionBlockers,
@@ -139,6 +142,7 @@ export function publicExecutionContext(invite, camp, mappedConsumables = []) {
       campId: camp.campId,
       campDate: camp.campDate,
       campDateLabel: formatCampDateLabel(camp.campDate),
+      startTime: camp.startTime || '',
       doctorName: camp.doctorName || '',
       clinicName: camp.clinicName || camp.hospitalName || '',
       clinicAddress: camp.campAddress || '',
@@ -276,9 +280,11 @@ export async function assertInviteEditable(invite, camp) {
   }
 }
 
-/** In Time on the Activity Form follows the HCW phone clock at GPS selfie capture. */
+export { resolveCapturedInTime } from './campOps.helpers.js';
+
+/** In Time on the Activity Form follows GPS selfie capture; floored at start on/after cutover. */
 export function applyGpsCaptureInTime(camp, inTime) {
-  const clock = normalizeTimeOfDay(inTime);
+  const clock = resolveCapturedInTime(inTime, camp?.startTime, camp);
   if (!clock || !camp) return camp;
   camp.inTime = clock;
   return camp;
@@ -293,7 +299,10 @@ export function applyGpsCaptureOutTime(camp, outTime) {
 
 export function applyExecutorDraft(camp, body = {}) {
   const patch = {};
-  if (body.inTime !== undefined) patch.inTime = String(body.inTime || '').trim();
+  if (body.inTime !== undefined) {
+    const resolved = resolveCapturedInTime(body.inTime, camp?.startTime, camp);
+    patch.inTime = resolved || String(body.inTime || '').trim();
+  }
   if (body.outTime !== undefined) patch.outTime = String(body.outTime || '').trim();
   if (body.patientsScreened !== undefined || body.actualPatients !== undefined || body.patientsCount !== undefined) {
     const raw = body.patientsScreened ?? body.actualPatients ?? body.patientsCount;
@@ -436,8 +445,9 @@ export async function createOrRefreshExecutionInvite(camp, actor = {}) {
   }
 
   // Prefer short /e/:token for WhatsApp/share copy; /camp-execute/:token still works.
+  // CLIENT_ORIGIN may be a comma-separated CORS allowlist — never interpolate the raw list.
   const path = `/e/${token}`;
-  const origin = String(env.clientOrigin || '').replace(/\/$/, '');
+  const origin = primaryClientOrigin();
   const url = origin ? `${origin}${path}` : path;
   return { invite, token, url, path, expiresAt: invite.expiresAt };
 }
