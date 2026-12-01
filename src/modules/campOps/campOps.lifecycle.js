@@ -316,6 +316,7 @@ export function assertExecutionStageSave(camp = {}) {
 }
 
 export const CHARGEABLE_STATUSES = ['Chargeable', 'Non-Chargeable', 'Partial'];
+export const ANY_ESCALATION_OPTIONS = ['Yes', 'No'];
 
 export const QUALITY_RATINGS = ['Good', 'Average', 'Poor'];
 
@@ -595,6 +596,10 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     ? pickStr('chargeableStatus')
     : existing?.chargeableStatus || '';
 
+  const anyEscalation = ANY_ESCALATION_OPTIONS.includes(pickStr('anyEscalation'))
+    ? pickStr('anyEscalation')
+    : existing?.anyEscalation || '';
+
   const attire = ATTIRE_CHECK_OPTIONS.includes(pickStr('attire'))
     ? pickStr('attire')
     : existing?.attire || '';
@@ -640,6 +645,7 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     executionStatus,
     cancellationReason: pickStr('cancellationReason', pickStr('remarks')),
     chargeableStatus,
+    anyEscalation,
     inTime: pickStr('inTime'),
     inTimeSelfieUrl:
       body.inTimeSelfieUrl !== undefined

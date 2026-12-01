@@ -702,6 +702,7 @@ async function auditCampCreates(req, camps = [], extras = {}) {
 
 const EXECUTION_CAPTURE_FIELDS = [
   'chargeableStatus',
+  'anyEscalation',
   'inTime',
   'outTime',
   'kmRoundTrip',
@@ -718,6 +719,7 @@ function cloneExecutionDocuments(docs = []) {
 function snapshotExecutionCapture(camp = {}, actorInfo = {}) {
   return {
     chargeableStatus: trimStr(camp.chargeableStatus),
+    anyEscalation: trimStr(camp.anyEscalation),
     inTime: trimStr(camp.inTime),
     outTime: trimStr(camp.outTime),
     kmRoundTrip: camp.kmRoundTrip === '' || camp.kmRoundTrip == null ? null : Number(camp.kmRoundTrip),
@@ -2406,7 +2408,7 @@ router.put(
       allowExplicitExecutionStatus: admin && fullStageEdit,
     });
     const executionOnlyKeys = [
-      'executionStatus', 'chargeableStatus', 'inTime', 'outTime', 'kmRoundTrip',
+      'executionStatus', 'chargeableStatus', 'anyEscalation', 'inTime', 'outTime', 'kmRoundTrip',
       'kmRoundTripSource', 'kmRoundTripManualReason', 'kmRoundTripEstimateStatus', 'kmRoundTripEstimateKey',
       'punctuality',
       'attire', 'labCoat', 'patientsCount', 'rxCount', 'cancellationReason', 'actualPatients',
@@ -2589,12 +2591,12 @@ router.put(
         // Auto-advance Execution → Financial when every required field (incl. consumables) is complete on Save.
         const readyForFinance = isExecutionReadyForFinance(camp, mappedConsumables);
         if (readyForFinance || markCompleteIntent) {
-          try {
-            applyMarkCompleteTransition(camp, mappedConsumables);
-          } catch (err) {
+        try {
+          applyMarkCompleteTransition(camp, mappedConsumables);
+        } catch (err) {
             // Incomplete ordinary saves stay on Execution. Explicit markComplete still returns blockers.
             if (markCompleteIntent || readyForFinance) {
-              const blockers = getMarkCompleteBlockers(camp, mappedConsumables);
+          const blockers = getMarkCompleteBlockers(camp, mappedConsumables);
               throw new AppError(
                 blockers[0] || err.message || 'Cannot move camp to Finance & Settlement',
                 400,

@@ -73,6 +73,7 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   closureSubReason: '',
   closureSubReasonLabel: '',
   chargeableStatus: '',
+  anyEscalation: '',
   inTime: '',
   inTimeSelfieUrl: '',
   outTime: '',
@@ -113,6 +114,7 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   },
   executionCaptured: {
     chargeableStatus: '',
+    anyEscalation: '',
     inTime: '',
     outTime: '',
     kmRoundTrip: null,

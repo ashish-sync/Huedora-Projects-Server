@@ -51,6 +51,7 @@ const LIST_KEEP = new Set([
   'fieldPersonPhone',
   'contactPersons',
   'chargeableStatus',
+  'anyEscalation',
   'inTime',
   'attire',
   'paymentSubmitStatus',

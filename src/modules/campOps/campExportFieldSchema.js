@@ -93,6 +93,7 @@ export const CAMP_EXPORT_SECTIONS = [
     columns: [
       { key: 'executionStatus', label: 'Execution Status' },
       { key: 'chargeableStatus', label: 'Chargeable Status' },
+      { key: 'anyEscalation', label: 'Any Escalation?' },
       { key: 'inTime', label: 'In Time' },
       { key: 'outTime', label: 'Out Time' },
       { key: 'totalHours', label: 'Total Hours (HH:MM)' },
@@ -194,6 +195,7 @@ export const CAMP_EXPORT_SAMPLE_ROW = {
   hcwServiceProviderName: '',
   executionStatus: 'Camp Completed',
   chargeableStatus: 'Chargeable',
+  anyEscalation: 'No',
   inTime: '11:05',
   outTime: '15:10',
   totalHours: '04:05',
