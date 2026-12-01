@@ -244,17 +244,28 @@ async function distinctContactGeoLabels(filter, field) {
 }
 
 router.get(
+  '/meta',
+  asyncHandler(async (_req, res) => {
+    const { buildContactsMeta } = await import('./contacts.meta.js');
+    res.json({ data: buildContactsMeta() });
+  })
+);
+
+router.get(
   '/meta/picklists',
   asyncHandler(async (_req, res) => {
+    const { buildContactsMeta } = await import('./contacts.meta.js');
+    const meta = buildContactsMeta();
     res.json({
       data: {
-        contactCategories: CONTACT_CATEGORIES,
-        resourceTypes: RESOURCE_TYPES,
-        hcwResourceTypes: HCW_RESOURCE_TYPES,
-        professions: PROFESSIONS,
-        clientProfessions: CLIENT_PROFESSIONS,
-        vendorProfessions: VENDOR_PROFESSIONS,
-        supplyCategories: SUPPLY_CATEGORIES,
+        contactCategories: meta.contactCategories,
+        resourceTypes: meta.resourceTypes,
+        hcwResourceTypes: meta.hcwResourceTypes,
+        professions: meta.professions,
+        clientProfessions: meta.clientProfessions,
+        vendorProfessions: meta.vendorProfessions,
+        healthcareWorkerProfessions: meta.healthcareWorkerProfessions,
+        supplyCategories: meta.supplyCategories,
       },
     });
   })

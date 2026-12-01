@@ -36,8 +36,26 @@ import { uploadDir } from '../../config/paths.js';
 import { rejectUnsafeUploadedFiles } from '../../utils/rejectUnsafeUpload.js';
 import { ensureLocalUpload, pipeUploadToResponse } from '../../storage/serveUpload.js';
 import { buildStoredUploadFileName } from '../../storage/uploadKeys.js';
+import {
+  DEFAULT_DOCUMENT_TYPE,
+  DOCUMENT_TYPES,
+  normalizeDocumentType,
+  resolveTemplateDocumentType,
+} from './documentTypes.js';
 
 const templateRoot = uploadDir('templates');
+
+function requireDocumentType(value, field = 'documentType') {
+  const normalized = normalizeDocumentType(value);
+  if (!normalized) {
+    throw new AppError(
+      `${field} must be one of: ${DOCUMENT_TYPES.join(', ')}`,
+      400,
+      'VALIDATION_ERROR'
+    );
+  }
+  return normalized;
+}
 const previewRoot = uploadDir('previews');
 ensureDir(templateRoot);
 ensureDir(previewRoot);
@@ -235,7 +253,11 @@ router.post(
       processRow: async ({ record: row }) => {
         const name = cellValue(row, ['Name of the template', 'Name', 'name']);
         if (!name) return { skipped: true };
-        const documentType = cellValue(row, ['Document type', 'Document Type', 'documentType']) || 'LEASE';
+        const documentType = resolveTemplateDocumentType({
+          documentType: cellValue(row, ['Document type', 'Document Type', 'documentType']),
+          agreementType: cellValue(row, ['Agreement type', 'agreementType']),
+          fallback: DEFAULT_DOCUMENT_TYPE,
+        });
         const signingRaw = cellValue(row, ['Signing', 'Signing Mode', 'signingType']).toUpperCase();
         const signingType = signingRaw.includes('NON') ? 'NON_SIGNING' : 'SIGNING';
         const bodyHtml = `Document: ${name}\n\nEdit this template body and add placeholders as needed.`;
@@ -411,10 +433,15 @@ router.post(
     const bodyHtml = req.body.bodyHtml || '';
     if (!bodyHtml) throw new AppError('bodyHtml required for text templates', 400, 'VALIDATION_ERROR');
     const placeholders = extractPlaceholdersFromText(bodyHtml);
+    const rawType = req.body.documentType || req.body.agreementType;
+    const type = rawType
+      ? requireDocumentType(rawType)
+      : DEFAULT_DOCUMENT_TYPE;
     const tpl = await DocumentTemplate.create({
       name: req.body.name,
       category: req.body.category || 'AGREEMENT',
-      agreementType: req.body.agreementType || 'LEASE',
+      agreementType: type,
+      documentType: type,
       description: req.body.description || '',
       bodyHtml,
       sourceType: 'TEXT',
@@ -482,7 +509,9 @@ router.post(
       throw new AppError('Template name is required', 400, 'VALIDATION_ERROR');
     }
 
-    const documentType = req.body.documentType || req.body.agreementType || 'LEASE';
+    const documentType = requireDocumentType(
+      req.body.documentType || req.body.agreementType || DEFAULT_DOCUMENT_TYPE
+    );
     const signingType =
       req.body.signingType === 'NON_SIGNING' || req.body.signingType === 'non_signing'
         ? 'NON_SIGNING'
@@ -519,7 +548,8 @@ router.post(
     const tpl = await DocumentTemplate.create({
       name,
       category: req.body.category || 'AGREEMENT',
-      agreementType: documentType === 'TEMPORARY_OWNERSHIP' ? 'TEMPORARY_OWNERSHIP' : 'LEASE',
+      // DOC-01: keep agreementType === documentType (no LETTER/OTHER → LEASE coercion)
+      agreementType: documentType,
       documentType,
       signingType,
       defaultSenderSignatureId,
@@ -744,8 +774,15 @@ router.patch(
   asyncHandler(async (req, res) => {
     const tpl = await DocumentTemplate.findOne({ _id: req.params.id, isDeleted: false });
     if (!tpl) throw new AppError('Template not found', 404);
-    for (const key of ['name', 'description', 'bodyHtml', 'category', 'agreementType', 'isActive']) {
+    for (const key of ['name', 'description', 'bodyHtml', 'category', 'isActive']) {
       if (req.body[key] !== undefined) tpl[key] = req.body[key];
+    }
+    if (req.body.documentType !== undefined || req.body.agreementType !== undefined) {
+      const type = requireDocumentType(
+        req.body.documentType !== undefined ? req.body.documentType : req.body.agreementType
+      );
+      tpl.documentType = type;
+      tpl.agreementType = type;
     }
     if (req.body.bodyHtml !== undefined && tpl.sourceType !== 'DOCX') {
       tpl.placeholders = extractPlaceholdersFromText(req.body.bodyHtml);

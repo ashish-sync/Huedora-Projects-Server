@@ -24,6 +24,14 @@ router.use(authenticate);
 router.use(requirePermission(PERMISSIONS.NOTIFICATIONS_READ));
 
 router.get(
+  '/meta',
+  asyncHandler(async (_req, res) => {
+    const { buildNotificationMeta } = await import('./notification.meta.js');
+    res.json({ data: buildNotificationMeta() });
+  })
+);
+
+router.get(
   '/',
   asyncHandler(async (req, res) => {
     const { page, limit } = parsePagination(req.query, { maxLimit: 100 });

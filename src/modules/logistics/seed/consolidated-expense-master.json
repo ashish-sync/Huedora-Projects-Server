@@ -152,7 +152,8 @@
     },
     {
       "Expense Category": "Healthcare Operations",
-      "Sub Category": "Camp Operations & Home Visits"
+      "Sub Category": "Camp Operations & Home Visits",
+      "Code": "COHV"
     },
     {
       "Expense Category": "General & Miscellaneous",

@@ -106,6 +106,15 @@ const canRead = requirePermission(
   PERMISSIONS.MOVEMENTS_READ,
   ...ALL_TYPE_MANAGE_PERMISSIONS
 );
+
+router.get(
+  '/meta',
+  canRead,
+  asyncHandler(async (_req, res) => {
+    const { buildAssetRequestsMeta } = await import('./assetRequests.meta.js');
+    res.json({ data: buildAssetRequestsMeta() });
+  })
+);
 const canRequest = requirePermission(
   PERMISSIONS.ASSET_REQUESTS_REQUEST,
   PERMISSIONS.REPAIRS_WRITE,

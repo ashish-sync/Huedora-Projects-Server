@@ -53,24 +53,25 @@ export const VENDOR_BILL_ACTIVE_STATUSES = new Set([
   'partially_paid',
 ]);
 
+/** Allowed AP status edges (FIN-04). SSOT for assertVendorBillTransition + meta. */
+export const VENDOR_BILL_ALLOWED_TRANSITIONS = Object.freeze({
+  draft: ['submitted', 'cancelled'],
+  submitted: ['under_verification', 'cancelled'],
+  under_verification: ['verified', 'draft', 'cancelled'],
+  verified: ['approved', 'rejected', 'cancelled'],
+  approved: ['partially_paid', 'paid', 'cancelled'],
+  rejected: ['draft', 'submitted', 'cancelled'],
+  partially_paid: ['paid', 'cancelled'],
+  paid: [],
+  cancelled: [],
+});
+
 export function assertVendorBillTransition(fromStatus, toStatus) {
   const from = normalizeVendorBillStatus(fromStatus);
   const to = normalizeVendorBillStatus(toStatus);
   if (from === to) return;
 
-  const allowed = {
-    draft: ['submitted', 'cancelled'],
-    submitted: ['under_verification', 'cancelled'],
-    under_verification: ['verified', 'draft', 'cancelled'],
-    verified: ['approved', 'rejected', 'cancelled'],
-    approved: ['partially_paid', 'paid', 'cancelled'],
-    rejected: ['draft', 'submitted', 'cancelled'],
-    partially_paid: ['paid', 'cancelled'],
-    paid: [],
-    cancelled: [],
-  };
-
-  if (!(allowed[from] || []).includes(to)) {
+  if (!(VENDOR_BILL_ALLOWED_TRANSITIONS[from] || []).includes(to)) {
     const err = new Error(`Cannot move vendor bill from ${from} to ${to}`);
     err.code = 'VALIDATION_ERROR';
     err.status = 400;

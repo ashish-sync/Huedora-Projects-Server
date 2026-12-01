@@ -1,6 +1,7 @@
 import { ROLE_PERMISSIONS } from '../../config/constants.js';
+import { shouldApplyDesignationRoleIds } from './seedRoles.js';
 
-/** Keep in sync with ROLE_PERMISSIONS['Camp Coordinator'] (seed overwrites this role). */
+/** Template permissions for Camp Coordinator — seed creates the role if missing; never overwrites. */
 export const CAMP_COORDINATOR_PERMISSIONS = [...ROLE_PERMISSIONS['Camp Coordinator']];
 
 const CAMP_COORDINATOR_TEMPLATE = {
@@ -58,24 +59,24 @@ export async function resolveDesignationRoleIds(designation, Role) {
   return [...new Set(ids)];
 }
 
-/** Align users with designation-based access bundles (e.g. Healthcare Camp Coordinator). */
+/**
+ * Assign designation template roleIds only when the user has none (RBAC-07 / W0.6).
+ * Never reset custom Access Control role bundles on boot.
+ */
 export async function applyDesignationAccessRoles(User, Role) {
   const users = await User.find({ isDeleted: false });
   let updated = 0;
   for (const user of users) {
     if (!hasDesignationAccessTemplate(user.designation)) continue;
+    if (!shouldApplyDesignationRoleIds(user.roleIds)) continue;
     const ids = await resolveDesignationRoleIds(user.designation, Role);
     if (!ids?.length) continue;
-    const current = [...new Set((user.roleIds || []).map((id) => String(id?._id || id)).filter(Boolean))].sort();
-    const next = [...ids].sort();
-    if (current.join('|') !== next.join('|')) {
-      user.roleIds = ids;
-      await user.save();
-      updated += 1;
-    }
+    user.roleIds = ids;
+    await user.save();
+    updated += 1;
   }
   if (updated) {
-    console.log(`[roles] Applied designation access for ${updated} user(s)`);
+    console.log(`[roles] Applied designation access for ${updated} user(s) with empty roleIds`);
   }
   return updated;
 }

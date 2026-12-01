@@ -75,16 +75,8 @@ router.get(
   '/meta',
   canRead,
   asyncHandler(async (_req, res) => {
-    res.json({
-      data: {
-        expenseCategories: EXPENSE_CATEGORIES,
-        expenseStatuses: EXPENSE_STATUSES,
-        invoiceStatuses: INVOICE_STATUSES,
-        paymentModes: PAYMENT_MODES,
-        documentNumberStandards: DOCUMENT_NUMBER_STANDARDS,
-        documentNumberFormat: 'PREFIXFY/MM/SEQ',
-      },
-    });
+    const { buildFinanceMeta } = await import('./finance.meta.js');
+    res.json({ data: buildFinanceMeta() });
   })
 );
 

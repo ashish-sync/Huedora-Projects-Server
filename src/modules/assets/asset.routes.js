@@ -83,6 +83,19 @@ const canManageDocs = requirePermission(
   PERMISSIONS.ASSETS_WRITE
 );
 
+router.get(
+  '/meta',
+  requirePermission(
+    PERMISSIONS.ASSETS_READ,
+    PERMISSIONS.AGREEMENTS_READ,
+    PERMISSIONS.AGREEMENTS_WRITE
+  ),
+  asyncHandler(async (_req, res) => {
+    const { buildAssetsMeta } = await import('./assets.meta.js');
+    res.json({ data: buildAssetsMeta() });
+  })
+);
+
 const PURCHASE_RE = /^(0[1-9]|1[0-2])\/\d{4}$/;
 
 function normalizePurchaseMonth(raw) {

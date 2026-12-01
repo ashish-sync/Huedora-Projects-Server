@@ -10,6 +10,14 @@ export const CAMP_CLOSURE_TYPES = [
   'Cancelled by Tylo',
 ];
 
+/** Stage → allowed closure types (CAMP-005). SSOT for getAvailableClosureTypes + meta. */
+export const CLOSURE_TYPES_BY_STAGE = Object.freeze({
+  request: ['Refused'],
+  assignment: ['Refused'],
+  execution: ['Cancelled by Tylo', 'Cancelled by Client'],
+  financial: [],
+});
+
 export const CAMP_CLOSURE_TAXONOMY = {
   'Cancelled by Client': {
     'Client Decision': [
@@ -89,15 +97,7 @@ export { clearCampHcwAssignment } from './hcwAssignmentGap.js';
 
 export function getAvailableClosureTypes(camp = {}) {
   const stage = String(camp.lifecycleStage || 'request').trim();
-
-  if (stage === 'financial') return [];
-
-  if (stage === 'execution') {
-    return ['Cancelled by Tylo', 'Cancelled by Client'];
-  }
-
-  // Assignment and Request: Refuse only (cancellation is Execution-only).
-  return ['Refused'];
+  return [...(CLOSURE_TYPES_BY_STAGE[stage] || CLOSURE_TYPES_BY_STAGE.request)];
 }
 
 export function getClosureReasonCategories(closureType, camp = {}) {

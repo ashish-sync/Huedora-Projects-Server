@@ -194,6 +194,8 @@ export const LogisticsExpenseSubCategory = defineCollection('logistics_expense_s
   ...softDelete,
   categoryId: null,
   categoryName: '',
+  /** Stable code for programmatic lookup (e.g. COHV for Camp finance). Optional on legacy rows. */
+  code: '',
   name: '',
   isSystem: false,
   isActive: true,

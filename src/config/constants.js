@@ -76,6 +76,8 @@ export const PERMISSIONS = {
   FINANCE_VERIFY: 'finance:verify',
   FINANCE_APPROVE: 'finance:approve',
   FINANCE_PAY: 'finance:pay',
+  /** Return camp from Payout Queue → Camp One Financial (CAMP-010 capability). */
+  FINANCE_PAYOUT_RETURN: 'finance:payout-return',
 };
 
 /** Read-only access across TYLO One modules. */

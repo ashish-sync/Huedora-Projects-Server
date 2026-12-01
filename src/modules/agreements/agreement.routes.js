@@ -66,6 +66,15 @@ const upload = multer({
 const router = Router();
 router.use(authenticate);
 
+router.get(
+  '/meta',
+  requirePermission(PERMISSIONS.AGREEMENTS_READ, PERMISSIONS.AGREEMENTS_WRITE),
+  asyncHandler(async (_req, res) => {
+    const { buildAgreementsMeta } = await import('./agreements.meta.js');
+    res.json({ data: buildAgreementsMeta() });
+  })
+);
+
 const canReadAgreements = requirePermission(
   PERMISSIONS.AGREEMENTS_READ,
   PERMISSIONS.AGREEMENTS_WRITE,

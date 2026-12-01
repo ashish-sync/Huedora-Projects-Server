@@ -11,6 +11,7 @@ export const ACCESS_ACTIONS = [
   { id: 'verify', label: 'Verify' },
   { id: 'approve', label: 'Approve' },
   { id: 'pay', label: 'Pay' },
+  { id: 'payoutReturn', label: 'Payout Return' },
   /** Request One type-scoped processing teams */
   { id: 'manageService', label: 'Asset Management' },
   { id: 'manageLogistics', label: 'Supply Chain' },
@@ -144,6 +145,7 @@ export const MODULE_ACCESS_CATALOG = [
       verify: [PERMISSIONS.FINANCE_VERIFY],
       approve: [PERMISSIONS.FINANCE_APPROVE],
       pay: [PERMISSIONS.FINANCE_PAY],
+      payoutReturn: [PERMISSIONS.FINANCE_PAYOUT_RETURN],
     }),
   },
   {

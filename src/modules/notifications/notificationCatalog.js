@@ -30,6 +30,7 @@ export const NOTIFICATION_TTL_ARCHIVE_REASON = 'notification_ttl_fyi_7d';
 export const NOTIFICATION_APPROVAL_TTL_REASON = 'notification_ttl_approval_14d_read';
 
 /** @type {Record<string, { priority: string, module: string }>} */
+/** Event type → priority/module registry (NOTIF-01). Exported via listEventMeta for W5 meta. */
 const EVENT_META = {
   // Camp One review queue is FYI / Updates — not reporting-manager Approvals.
   CAMP_REVIEW: { priority: NOTIFICATION_PRIORITIES.INFORMATIONAL, module: 'camp' },
@@ -82,6 +83,18 @@ const EVENT_META = {
   CALENDAR_DECLINED: { priority: NOTIFICATION_PRIORITIES.IMPORTANT, module: 'calendar' },
   CALENDAR_SUGGESTED: { priority: NOTIFICATION_PRIORITIES.IMPORTANT, module: 'calendar' },
 };
+
+/** Frozen copy of EVENT_META for /notifications/meta (behaviour-identical). */
+export function listEventMeta() {
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(EVENT_META).map(([type, meta]) => [
+        type,
+        Object.freeze({ priority: meta.priority, module: meta.module }),
+      ])
+    )
+  );
+}
 
 export function resolveEventMeta(type, overrides = {}) {
   const key = String(type || '').trim();

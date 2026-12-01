@@ -74,13 +74,23 @@ test('Lead Technology designation can return (en-dash)', () => {
   );
 });
 
-test('Zohra by email or name can return', () => {
+test('CAMP-010: email / name alone cannot return (no person allowlist)', () => {
   assert.equal(
     canReturnCampFromPayoutQueue({ email: 'zohra@tylocare.com' }, new Set(['finance:write'])),
-    true,
+    false,
   );
   assert.equal(
     canReturnCampFromPayoutQueue({ fullName: 'Zohra Sawant' }, new Set(['finance:write'])),
+    false,
+  );
+});
+
+test('finance:payout-return capability can return', () => {
+  assert.equal(
+    canReturnCampFromPayoutQueue(
+      { email: 'anyone@tylo.local', designation: 'Camp Coordinator' },
+      new Set(['finance:payout-return']),
+    ),
     true,
   );
 });

@@ -62,6 +62,7 @@ import {
   OUTWARD_IN_PROGRESS_FILTER_VALUES,
   OUTWARD_PACKED_DISPATCH_STATUS,
   OUTWARD_POD_BOOKED_STATUS,
+  GOODS_ISSUE_PIPELINE_STAGES,
   UOM_LEGACY_CODE_ALIASES,
 } from './logistics.constants.js';
 import {
@@ -1555,6 +1556,9 @@ router.get(
           defaultWarehouseName: DEFAULT_WAREHOUSE_NAME,
           outwardDispatchStatuses: OUTWARD_DISPATCH_STATUSES,
           outwardDeliveryOutcomes: OUTWARD_DELIVERY_OUTCOMES,
+          outwardTerminalDispatchStatuses: OUTWARD_TERMINAL_DISPATCH_STATUSES,
+          outwardInProgressFilterValues: OUTWARD_IN_PROGRESS_FILTER_VALUES,
+          goodsIssuePipelineStages: GOODS_ISSUE_PIPELINE_STAGES,
           goodsIssueKinds: ['Fresh Dispatch', 'Inter Transfer', 'Recall / Pickup'],
         },
       },

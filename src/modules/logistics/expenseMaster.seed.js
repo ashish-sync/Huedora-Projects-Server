@@ -69,6 +69,7 @@ export async function ensureExpenseMasterSeed() {
   for (const row of subCategories) {
     const categoryName = trim(row['Expense Category']);
     const subName = trim(row['Sub Category'] || row['Expense Sub-Category']);
+    const subCode = trim(row.Code || row.code).toUpperCase();
     if (!categoryName || !subName) continue;
     const cat = categoryByName.get(categoryName.toLowerCase());
     if (!cat) continue;
@@ -81,10 +82,15 @@ export async function ensureExpenseMasterSeed() {
       await LogisticsExpenseSubCategory.create({
         categoryId: cat._id,
         categoryName: cat.name,
+        code: subCode,
         name: subName,
         isSystem: true,
         isActive: true,
       });
+    } else if (subCode && !trim(existing.code)) {
+      // FIN-15: backfill stable code only — never overwrite user-edited name
+      existing.code = subCode;
+      await existing.save();
     }
   }
 

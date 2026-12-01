@@ -66,17 +66,13 @@ import {
   CampOpsExportTemplate,
   CampOpsExecutionInvite,
 } from './campOps.model.js';
-import { LogisticsProduct, LogisticsUom, LogisticsExpenseSubCategory } from '../logistics/logistics.model.js';
+import { LogisticsProduct, LogisticsUom } from '../logistics/logistics.model.js';
 import { FormMaster } from '../forms/form.model.js';
 import { Contact } from '../contacts/contact.model.js';
 import { getHcwFinanceBlockers } from '../contacts/hcwFinanceReadiness.js';
 import { campAmountForAssignedHcw, resolveCampPayoutPayeeContact } from '../contacts/campPayoutPayee.js';
 import { formatTextValue, getDoctorNameFormatError } from '../../utils/textFormat.js';
-import {
-  CAMP_FINANCE_EXPENSE_CATEGORY,
-  CAMP_FINANCE_EXPENSE_SUB_CATEGORY,
-  campFinanceExpenseDefaults,
-} from './campFinanceExpense.js';
+import { resolveCampFinanceExpenseMaster } from './campFinanceExpense.js';
 import {
   trimStr,
   formatCampTextPayload,
@@ -186,6 +182,7 @@ import {
   applyReleaseHoldTransition,
   getMarkCompleteBlockers,
 } from './campOps.workflow.js';
+import { buildCampOpsMeta } from './campOps.meta.js';
 import {
   normalizeMappedConsumables,
   resolveMappedConsumablesForCamp,
@@ -985,6 +982,18 @@ function campPayloadFromBody(body, existing = null, client = null, options = {})
 }
 
 /* -------------------------------------------------------------------------- */
+/* Camp One workflow meta (W1 — read-only SSOT for stages/closure/calendars)  */
+/* -------------------------------------------------------------------------- */
+
+router.get(
+  '/meta',
+  canRead,
+  asyncHandler(async (_req, res) => {
+    res.json({ data: buildCampOpsMeta() });
+  }),
+);
+
+/* -------------------------------------------------------------------------- */
 /* Consumables options (Product Master → Consumable)                          */
 /* -------------------------------------------------------------------------- */
 
@@ -1627,16 +1636,10 @@ router.post(
           camp.submittedToFinanceById = a.id;
           camp.submittedToFinanceByEmail = a.email;
           camp.lifecycleStage = 'financial';
-          const expenseDefaults = campFinanceExpenseDefaults();
-          camp.expenseCategory = expenseDefaults.expenseCategory;
-          camp.expenseSubCategory = expenseDefaults.expenseSubCategory;
-          const expenseSub = await LogisticsExpenseSubCategory.findOne({
-            isDeleted: false,
-            isActive: true,
-            name: CAMP_FINANCE_EXPENSE_SUB_CATEGORY,
-            categoryName: CAMP_FINANCE_EXPENSE_CATEGORY,
-          });
-          camp.expenseSubCategoryId = expenseSub?._id || null;
+          const expenseResolved = await resolveCampFinanceExpenseMaster();
+          camp.expenseCategory = expenseResolved.expenseCategory;
+          camp.expenseSubCategory = expenseResolved.expenseSubCategory;
+          camp.expenseSubCategoryId = expenseResolved.expenseSubCategoryId;
         }
         syncExecutionCaptureProvenance(camp, before, a);
         await camp.save();
@@ -2725,16 +2728,10 @@ router.post(
     camp.submittedToFinanceByEmail = a.email;
     camp.lifecycleStage = 'financial';
 
-    const expenseDefaults = campFinanceExpenseDefaults();
-    camp.expenseCategory = expenseDefaults.expenseCategory;
-    camp.expenseSubCategory = expenseDefaults.expenseSubCategory;
-    const expenseSub = await LogisticsExpenseSubCategory.findOne({
-      isDeleted: false,
-      isActive: true,
-      name: CAMP_FINANCE_EXPENSE_SUB_CATEGORY,
-      categoryName: CAMP_FINANCE_EXPENSE_CATEGORY,
-    });
-    camp.expenseSubCategoryId = expenseSub?._id || null;
+    const expenseResolved = await resolveCampFinanceExpenseMaster();
+    camp.expenseCategory = expenseResolved.expenseCategory;
+    camp.expenseSubCategory = expenseResolved.expenseSubCategory;
+    camp.expenseSubCategoryId = expenseResolved.expenseSubCategoryId;
 
     await camp.save();
     await audit(req, 'camp_ops.submit_to_finance', 'camp_ops_camp', camp._id, before, camp.toObject());

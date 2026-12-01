@@ -28,6 +28,38 @@ async function seedUser(suffix) {
   });
 }
 
+test('buzz Chhupa Rustam: anonymous post hides author identity', async () => {
+  const stamp = Date.now();
+  const alice = await seedUser(`cr_${stamp}`);
+  const bob = await seedUser(`crb_${stamp}`);
+  const aliceId = String(alice._id);
+  const bobId = String(bob._id);
+
+  try {
+    const post = await createPost(aliceId, {
+      type: 'post',
+      body: 'Secret tip',
+      isAnonymous: true,
+    });
+    assert.equal(post.isAnonymous, true);
+    assert.equal(post.isMine, true);
+    assert.equal(post.author?.fullName, 'Chhupa Rustam');
+    assert.equal(post.author?.id, aliceId);
+
+    const asBob = await getPost(post.id, bobId);
+    assert.equal(asBob.isAnonymous, true);
+    assert.equal(asBob.isMine, false);
+    assert.equal(asBob.author?.fullName, 'Chhupa Rustam');
+    assert.equal(asBob.author?.id || '', '');
+  } finally {
+    const posts = await BuzzPost.find({ authorId: { $in: [aliceId, bobId] } });
+    for (const row of posts) {
+      row.isDeleted = true;
+      await row.save();
+    }
+  }
+});
+
 test('buzz feed: create post, like, comment, view', async () => {
   const stamp = Date.now();
   const alice = await seedUser(`a_${stamp}`);
@@ -45,10 +77,14 @@ test('buzz feed: create post, like, comment, view', async () => {
     const liked = await toggleLike(post.id, bobId);
     assert.equal(liked.likeCount, 1);
     assert.equal(liked.likedByMe, true);
+    assert.equal(liked.likedBy?.length, 1);
+    assert.equal(liked.likedBy[0]?.id, bobId);
+    assert.ok(String(liked.likedBy[0]?.fullName || '').trim());
 
     const unliked = await toggleLike(post.id, bobId);
     assert.equal(unliked.likeCount, 0);
     assert.equal(unliked.likedByMe, false);
+    assert.equal(unliked.likedBy?.length || 0, 0);
 
     const { comment, post: afterComment } = await addComment(post.id, bobId, 'Nice update');
     assert.equal(comment.body, 'Nice update');

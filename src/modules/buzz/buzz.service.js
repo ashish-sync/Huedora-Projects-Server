@@ -15,6 +15,23 @@ const MAX_IMAGES = 4;
 const FEED_DEFAULT = 30;
 const FEED_MAX = 50;
 const IMAGE_MIME = /^image\/(jpeg|jpg|png|gif|webp)$/i;
+/** Public display name for anonymous Buzz posts/polls. */
+export const CHHUPA_RUSTAM_NAME = 'Chhupa Rustam';
+
+function truthyFlag(value) {
+  if (value === true || value === 1) return true;
+  const raw = String(value ?? '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+}
+
+function chhupaRustamAuthor(ownerId = '') {
+  return {
+    id: asId(ownerId),
+    fullName: CHHUPA_RUSTAM_NAME,
+    designation: '',
+    isAnonymous: true,
+  };
+}
 
 export function asId(value) {
   return String(value || '').trim();
@@ -159,20 +176,38 @@ function pollResults(post, viewerId) {
   };
 }
 
-export function serializePost(post, { author = null, viewerId = '' } = {}) {
+function fallbackPerson(id) {
+  return { id: asId(id), fullName: 'Colleague', designation: '' };
+}
+
+export function serializePost(post, { author = null, viewerId = '', likers = null } = {}) {
   if (!post) return null;
-  const likedBy = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
+  const likedIds = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
   const viewedBy = Array.isArray(post.viewedBy) ? post.viewedBy.map(asId).filter(Boolean) : [];
   const type = String(post.type || 'post');
+  const likedByPeople = Array.isArray(likers)
+    ? likers.filter(Boolean)
+    : likedIds.map((id) => fallbackPerson(id));
+  const ownerId = asId(post.authorId);
+  const viewer = asId(viewerId);
+  const isMine = Boolean(viewer && ownerId && viewer === ownerId);
+  // Announcements stay attributed; only posts/polls can be Chhupa Rustam.
+  const isAnonymous = post.isAnonymous === true && (type === 'post' || type === 'poll');
+  const resolvedAuthor = isAnonymous
+    ? chhupaRustamAuthor(isMine ? ownerId : '')
+    : (author || (ownerId ? { id: ownerId, fullName: 'Colleague', designation: '' } : null));
   const base = {
     id: asId(post._id),
     type,
     title: String(post.title || '').trim(),
     body: String(post.body || ''),
-    author: author || (post.authorId ? { id: asId(post.authorId), fullName: 'Colleague', designation: '' } : null),
+    author: resolvedAuthor,
+    isAnonymous,
+    isMine,
     attachments: normalizeAttachments(post.attachments),
-    likeCount: likedBy.length,
-    likedByMe: Boolean(viewerId && likedBy.includes(viewerId)),
+    likeCount: likedIds.length,
+    likedByMe: Boolean(viewer && likedIds.includes(viewer)),
+    likedBy: likedByPeople,
     commentCount: Math.max(0, Number(post.commentCount) || 0),
     viewCount: viewedBy.length,
     createdAt: post.createdAt || null,
@@ -182,6 +217,17 @@ export function serializePost(post, { author = null, viewerId = '' } = {}) {
     base.poll = pollResults(post, viewerId);
   }
   return base;
+}
+
+async function serializePostDetailed(post, viewerId) {
+  const likedIds = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
+  const authorMap = await loadAuthorMap([post.authorId, ...likedIds]);
+  const likers = likedIds.map((id) => authorMap.get(id) || fallbackPerson(id));
+  return serializePost(post, {
+    author: authorMap.get(asId(post.authorId)),
+    viewerId: asId(viewerId),
+    likers,
+  });
 }
 
 export function serializeComment(comment, { author = null } = {}) {
@@ -240,6 +286,11 @@ export async function createPost(authorId, payload = {}, actor = null) {
 
   const body = String(payload.body || '').trim().slice(0, MAX_BODY);
   const title = String(payload.title || '').trim().slice(0, MAX_TITLE);
+  const wantsAnonymous = truthyFlag(
+    payload.isAnonymous ?? payload.anonymous ?? payload.chhupaRustam,
+  );
+  // Chhupa Rustam is only for posts and polls (not company announcements).
+  const isAnonymous = wantsAnonymous && (type === 'post' || type === 'poll');
 
   if (type === 'poll') {
     const pollOptions = normalizePollOptions(payload.pollOptions || payload.options);
@@ -268,6 +319,7 @@ export async function createPost(authorId, payload = {}, actor = null) {
       pollAllowMultiple,
       pollClosesAt,
       attachments: [],
+      isAnonymous,
       likedBy: [],
       viewedBy: [],
       commentCount: 0,
@@ -292,6 +344,7 @@ export async function createPost(authorId, payload = {}, actor = null) {
     pollAllowMultiple: false,
     pollClosesAt: null,
     attachments,
+    isAnonymous: type === 'announcement' ? false : isAnonymous,
     likedBy: [],
     viewedBy: [],
     commentCount: 0,
@@ -314,8 +367,7 @@ export async function getPost(postId, viewerId, { recordView = false } = {}) {
     }
   }
 
-  const authorMap = await loadAuthorMap([post.authorId]);
-  return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: selfId });
+  return serializePostDetailed(post, selfId);
 }
 
 export async function toggleLike(postId, userId) {
@@ -328,8 +380,7 @@ export async function toggleLike(postId, userId) {
   post.likedBy = likedBy;
   // Empty arrays are blank-preserved on upsert unless clearKeys is set.
   await post.save(likedBy.length ? undefined : { clearKeys: ['likedBy'] });
-  const authorMap = await loadAuthorMap([post.authorId]);
-  return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: selfId });
+  return serializePostDetailed(post, selfId);
 }
 
 export async function votePoll(postId, userId, choice = {}) {
@@ -371,8 +422,7 @@ export async function votePoll(postId, userId, choice = {}) {
   }
   post.pollVotes = votes;
   await post.save(votes.length ? undefined : { clearKeys: ['pollVotes'] });
-  const authorMap = await loadAuthorMap([post.authorId]);
-  return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: selfId });
+  return serializePostDetailed(post, selfId);
 }
 
 export async function listComments(postId, viewerId) {
@@ -405,10 +455,7 @@ export async function addComment(postId, authorId, bodyText) {
   const authorMap = await loadAuthorMap([selfId]);
   return {
     comment: serializeComment(comment, { author: authorMap.get(selfId) }),
-    post: serializePost(post, {
-      author: (await loadAuthorMap([post.authorId])).get(asId(post.authorId)),
-      viewerId: selfId,
-    }),
+    post: await serializePostDetailed(post, selfId),
   };
 }
 

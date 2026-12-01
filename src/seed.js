@@ -8,6 +8,7 @@ import { consolidateLegacyRoles, dedupeActiveUsersByEmail, roleDescription } fro
 import { applyDesignationAccessRoles } from './modules/users/designationAccess.js';
 import { applyDesignationRenames } from './modules/users/designationRename.js';
 import { applySystemRolesFromDesignation } from './modules/users/systemRole.js';
+import { planSystemRoleSeed } from './modules/users/seedRoles.js';
 import { DocumentTemplate } from './modules/templates/template.model.js';
 import { Contact } from './modules/contacts/contact.model.js';
 import { ensureLogisticsSeed } from './modules/logistics/logistics.seed.js';
@@ -74,65 +75,24 @@ function canBootstrapAdmin() {
 }
 
 export async function ensureSeed() {
-  // Create built-in roles once. Never overwrite permissions on restart -
-  // admins customize access in Roles & Permissions and those edits must stick.
+  // RBAC-08 / W0.6: create-missing system roles only.
+  // Never overwrite Editor / Approver / Camp Coordinator (or other) permission
+  // arrays — Access Control edits must stick across restarts.
   for (const [name, permissions] of Object.entries(ROLE_PERMISSIONS)) {
     const existing = await Role.findOne({ name });
-    if (!existing) {
+    const plan = planSystemRoleSeed(existing, name, permissions);
+    if (!plan) continue;
+    if (plan.create) {
       await Role.create({
-        name,
-        permissions,
+        ...plan.create,
         description: roleDescription(name),
-        isSystem: true,
-        isDeleted: false,
       });
       continue;
     }
-    let dirty = false;
-    if (existing.isDeleted) {
-      existing.isDeleted = false;
-      dirty = true;
+    if (plan.patch) {
+      Object.assign(existing, plan.patch);
+      await existing.save();
     }
-    if (existing.isSystem !== true) {
-      existing.isSystem = true;
-      dirty = true;
-    }
-    // Admin must always retain full access
-    if (name === 'Admin') {
-      const perms = Array.isArray(existing.permissions) ? existing.permissions : [];
-      if (!perms.includes('*')) {
-        existing.permissions = ['*'];
-        dirty = true;
-      }
-    }
-    // Merge new Finance SoD keys into Editor/Approver without wiping custom grants
-    if (name === 'Editor' || name === 'Approver') {
-      const requiredFinance = (ROLE_PERMISSIONS[name] || []).filter((p) =>
-        String(p).startsWith('finance:')
-      );
-      const current = new Set(existing.permissions || []);
-      let added = false;
-      for (const p of requiredFinance) {
-        if (!current.has(p)) {
-          current.add(p);
-          added = true;
-        }
-      }
-      if (added) {
-        existing.permissions = [...current];
-        dirty = true;
-      }
-    }
-    // Camp Coordinator is a fixed designation bundle — keep permissions in sync
-    if (name === 'Camp Coordinator') {
-      const expected = [...ROLE_PERMISSIONS['Camp Coordinator']].sort().join('|');
-      const current = [...(existing.permissions || [])].sort().join('|');
-      if (expected !== current) {
-        existing.permissions = ROLE_PERMISSIONS['Camp Coordinator'];
-        dirty = true;
-      }
-    }
-    if (dirty) await existing.save();
   }
 
   await consolidateLegacyRoles();

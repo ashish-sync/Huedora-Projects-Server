@@ -2030,13 +2030,8 @@ router.get(
   '/commercial-meta',
   canRead,
   asyncHandler(async (_req, res) => {
-    res.json({
-      data: {
-        commercialStatuses: COMMERCIAL_DOC_STATUSES,
-        documentNumberStandards: DOCUMENT_NUMBER_STANDARDS,
-        documentNumberFormat: 'PREFIXFY/MM/SEQ',
-      },
-    });
+    const { buildCommercialMeta } = await import('./financeCommercial.meta.js');
+    res.json({ data: buildCommercialMeta() });
   })
 );
 

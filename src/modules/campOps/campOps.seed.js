@@ -10,8 +10,10 @@ import {
 import { generateCampId, captureSubmissionTracking } from './campOps.helpers.js';
 import { repairExecutedCampLifecycleStages } from './campOps.lifecycle.js';
 import { resolveZoneNameForState } from '../geo/geo.zones.js';
-import { campFinanceExpenseDefaults } from './campFinanceExpense.js';
-import { LogisticsExpenseSubCategory } from '../logistics/logistics.model.js';
+import {
+  campFinanceExpenseDefaults,
+  resolveCampFinanceExpenseMaster,
+} from './campFinanceExpense.js';
 
 export const CAMP_ONE_DEMO = {
   adminEmail: 'campadmin@tylo.local',
@@ -870,16 +872,12 @@ export async function ensureCampOpsSeed() {
   const hcw = hcws.tech;
   await retireLegacyDemoCamps();
 
-  const expenseDefaults = campFinanceExpenseDefaults();
-  const expenseSub = await LogisticsExpenseSubCategory.findOne({
-    isDeleted: false,
-    isActive: true,
-    name: expenseDefaults.expenseSubCategory,
-    categoryName: expenseDefaults.expenseCategory,
-  });
+  const expenseResolved = await resolveCampFinanceExpenseMaster();
   const expenseFields = {
-    ...expenseDefaults,
-    expenseSubCategoryId: expenseSub?._id || null,
+    ...campFinanceExpenseDefaults(),
+    expenseCategory: expenseResolved.expenseCategory,
+    expenseSubCategory: expenseResolved.expenseSubCategory,
+    expenseSubCategoryId: expenseResolved.expenseSubCategoryId,
   };
 
   const today = new Date().toISOString().slice(0, 10);
