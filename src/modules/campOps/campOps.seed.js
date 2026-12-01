@@ -496,6 +496,7 @@ async function ensureDemoCamp({ key, client, overrides = {} }) {
     }
   };
   resetUnlessOverridden('cancelledBy');
+  resetUnlessOverridden('cancelledAt', null);
   resetUnlessOverridden('assignmentRefusalReason');
   resetUnlessOverridden('cancellationReason');
   resetUnlessOverridden('closureReasonCode');

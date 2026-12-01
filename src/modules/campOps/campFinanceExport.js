@@ -31,6 +31,8 @@ export const CAMP_FINANCE_EXPORT_COLUMNS = [
   { key: 'hcwName', label: 'HCW Name' },
   { key: 'hcwContact', label: 'HCW Contact' },
   { key: 'hcwCategory', label: 'HCW Category' },
+  { key: 'hcwResourceType', label: 'HCW Resource Type' },
+  { key: 'hcwServiceProviderName', label: 'Service Provider' },
   { key: 'expenseCategory', label: 'Expense Category' },
   { key: 'expenseSubCategory', label: 'Expense Sub-Category' },
   { key: 'inTime', label: 'In Time' },

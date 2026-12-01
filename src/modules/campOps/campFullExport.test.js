@@ -24,6 +24,27 @@ describe('campFullExport date/time standards', () => {
     assert.equal(row.timeFrameRange, '11:00 AM – 06:00 PM');
   });
 
+  it('exports cancellation party as Tylo/Client with date-time stamp', () => {
+    const cancelled = prepareCampForFullExport({
+      campDate: '2026-08-15',
+      status: 'cancelled',
+      cancelledBy: 'khw',
+      cancelledAt: '2026-08-18T14:30:00.000Z',
+      assignmentRefusalReason: 'Cancelled by Tylo',
+    });
+    assert.equal(cancelled.cancelledByLabel, 'Tylo');
+    assert.match(String(cancelled.cancelledAt), /^18-08-2026/);
+
+    const byClient = prepareCampForFullExport({
+      campDate: '2026-08-15',
+      status: 'cancelled',
+      cancelledBy: 'brand',
+      cancelledAt: '2026-08-19T09:05:00.000Z',
+    });
+    assert.equal(byClient.cancelledByLabel, 'Client');
+    assert.match(String(byClient.cancelledAt), /^19-08-2026/);
+  });
+
   it('maps soft-delete fields for Excel Deleted columns', () => {
     const live = prepareCampForFullExport({
       campDate: '2026-08-15',

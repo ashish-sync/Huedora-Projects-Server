@@ -32,8 +32,8 @@ const FINANCE_PAYMENT_LABELS = {
 };
 
 const CANCELLED_BY_LABELS = {
-  brand: 'Brand',
-  khw: 'KHW',
+  brand: 'Client',
+  khw: 'Tylo',
 };
 
 export const CAMP_FULL_EXPORT_COLUMNS = getCampExportColumns();
@@ -107,6 +107,7 @@ export function prepareCampForFullExport(camp = {}) {
     outTime: formatExportTime(enriched.outTime),
     timeFrameRange: formatTimeFrameRange(enriched.startTime, enriched.endTime),
     cancelledByLabel: CANCELLED_BY_LABELS[enriched.cancelledBy] || enriched.cancelledBy || '',
+    cancelledAt: formatExportDate(enriched.cancelledAt),
     patientsCount: enriched.patientsCount ?? enriched.actualPatients ?? 0,
     paymentSubmitStatus: PAYMENT_SUBMIT_LABELS[enriched.paymentSubmitStatus]
       || enriched.paymentSubmitStatus

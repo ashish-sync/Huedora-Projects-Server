@@ -158,6 +158,8 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   financePaymentIdempotencyKey: '',
   status: 'pending_review',
   cancelledBy: '',
+  /** ISO timestamp when the camp was cancelled (Tylo or Client). */
+  cancelledAt: null,
   remarks: '',
   createdById: null,
   createdByEmail: '',

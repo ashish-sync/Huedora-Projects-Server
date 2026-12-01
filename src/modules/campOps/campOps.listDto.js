@@ -64,6 +64,7 @@ const LIST_KEEP = new Set([
   'alertLevel',
   'alertReason',
   'cancelledBy',
+  'cancelledAt',
   'cancelReason',
   'cancelSource',
   'closureReason',

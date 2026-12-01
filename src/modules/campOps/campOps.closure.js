@@ -274,6 +274,7 @@ export function applyCampClosure(camp, {
 
   camp.status = 'cancelled';
   camp.cancelledBy = resolved.closureType === 'Cancelled by Client' ? 'brand' : 'khw';
+  camp.cancelledAt = new Date().toISOString();
 
   // Closure Type = Execution Status. These cancels advance to Finance & Settlement.
   if (

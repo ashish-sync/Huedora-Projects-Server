@@ -1,6 +1,6 @@
 import { Contact } from '../contacts/contact.model.js';
+import { isServiceProviderContact } from '../contacts/contact.constants.js';
 import {
-  embeddedServiceProviderEmployeeId,
   embeddedServiceProviderId,
   findEmbeddedProviderEmployee,
 } from '../contacts/campPayoutPayee.js';
@@ -13,52 +13,76 @@ function contactDisplayName(contact = {}) {
   return String(contact.name || '').trim();
 }
 
+function contactResourceType(contact = {}) {
+  return String(contact.resourceType || '').trim();
+}
+
+function emptyHcwDetails(camp = {}) {
+  return {
+    hcwName: String(camp?.hcwName || '').trim(),
+    hcwContact: String(camp?.hcwContact || '').trim(),
+    hcwCategory: String(camp?.hcwCategory || '').trim(),
+    hcwResourceType: '',
+    hcwServiceProviderName: '',
+  };
+}
+
 /**
  * Resolve live Contact Directory identity for an assigned camp HCW.
  * Used by exports so Change HCW updates appear even when denormalized
  * camp.hcwName / hcwContact lagged behind hcwContactId.
+ *
+ * Also resolves Resource Type and, when the HCW works under an agency,
+ * the Service Provider employer name.
  */
 export function assignedHcwDetailsFromContacts(camp = {}, contactsById = new Map()) {
   const assignmentId = String(camp?.hcwContactId || '').trim();
-  if (!assignmentId) {
-    return {
-      hcwName: String(camp?.hcwName || '').trim(),
-      hcwContact: String(camp?.hcwContact || '').trim(),
-      hcwCategory: String(camp?.hcwCategory || '').trim(),
-    };
-  }
+  if (!assignmentId) return emptyHcwDetails(camp);
 
   const embeddedProviderId = embeddedServiceProviderId(assignmentId);
   if (embeddedProviderId) {
     const provider = contactsById.get(embeddedProviderId) || null;
     const employee = findEmbeddedProviderEmployee(provider, assignmentId);
+    const providerName = contactDisplayName(provider);
     if (employee) {
       return {
         hcwName: contactDisplayName(employee) || String(camp?.hcwName || '').trim(),
         hcwContact: contactPhone(employee) || String(camp?.hcwContact || '').trim(),
         hcwCategory: String(camp?.hcwCategory || '').trim(),
+        hcwResourceType: 'Service Provider',
+        hcwServiceProviderName: providerName,
       };
     }
     return {
-      hcwName: contactDisplayName(provider) || String(camp?.hcwName || '').trim(),
+      hcwName: providerName || String(camp?.hcwName || '').trim(),
       hcwContact: contactPhone(provider) || String(camp?.hcwContact || '').trim(),
       hcwCategory: String(camp?.hcwCategory || '').trim(),
+      hcwResourceType: contactResourceType(provider) || 'Service Provider',
+      hcwServiceProviderName: providerName,
     };
   }
 
   const contact = contactsById.get(assignmentId) || null;
-  if (!contact) {
-    return {
-      hcwName: String(camp?.hcwName || '').trim(),
-      hcwContact: String(camp?.hcwContact || '').trim(),
-      hcwCategory: String(camp?.hcwCategory || '').trim(),
-    };
+  if (!contact) return emptyHcwDetails(camp);
+
+  const resourceType = contactResourceType(contact);
+  const linkedProviderId = String(contact.serviceProviderContactId || '').trim();
+  const linkedProvider = linkedProviderId ? (contactsById.get(linkedProviderId) || null) : null;
+
+  let serviceProviderName = '';
+  if (isServiceProviderContact(contact)) {
+    // Assigned party is the agency itself.
+    serviceProviderName = contactDisplayName(contact);
+  } else if (linkedProvider) {
+    serviceProviderName = contactDisplayName(linkedProvider);
   }
 
   return {
     hcwName: contactDisplayName(contact) || String(camp?.hcwName || '').trim(),
     hcwContact: contactPhone(contact) || String(camp?.hcwContact || '').trim(),
     hcwCategory: String(camp?.hcwCategory || '').trim(),
+    hcwResourceType: resourceType,
+    hcwServiceProviderName: serviceProviderName,
   };
 }
 
@@ -70,7 +94,7 @@ async function loadContactsByIds(ids = []) {
 }
 
 /**
- * Overlay live Contact Directory HCW name/phone onto camp rows for export/report.
+ * Overlay live Contact Directory HCW name/phone/resource onto camp rows for export.
  * Does not mutate Mongo — returns plain objects for spreadsheet builders.
  */
 export async function enrichCampsAssignedHcwForExport(camps = []) {
@@ -108,6 +132,8 @@ export async function enrichCampsAssignedHcwForExport(camps = []) {
       hcwName: live.hcwName,
       hcwContact: live.hcwContact,
       hcwCategory: live.hcwCategory || plain.hcwCategory || '',
+      hcwResourceType: live.hcwResourceType || '',
+      hcwServiceProviderName: live.hcwServiceProviderName || '',
     };
   });
 }

@@ -57,6 +57,7 @@ test('execution cancel by client advances to financial stage', () => {
   assert.equal(camp.executionStatus, 'Cancelled by Client');
   assert.equal(camp.lifecycleStage, 'financial');
   assert.equal(camp.cancelledBy, 'brand');
+  assert.match(String(camp.cancelledAt || ''), /^\d{4}-\d{2}-\d{2}T/);
 });
 
 test('assignment cancel by tylo is rejected (cancellation is Execution-only)', () => {
