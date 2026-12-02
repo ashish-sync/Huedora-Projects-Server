@@ -30,6 +30,18 @@ test('primaryClientOrigin returns only the first configured SPA origin', () => {
   assert.equal(primaryClientOrigin(''), '');
 });
 
+test('primaryClientOrigin prefers non-loopback when CLIENT_ORIGIN mixes localhost and QA', () => {
+  assert.equal(
+    primaryClientOrigin('http://localhost:3000, https://qa.example'),
+    'https://qa.example',
+  );
+  assert.equal(
+    primaryClientOrigin('http://127.0.0.1:5173,https://qa.tylo.systems'),
+    'https://qa.tylo.systems',
+  );
+  assert.equal(primaryClientOrigin('http://localhost:5173'), 'http://localhost:5173');
+});
+
 test('CORS middleware callback applies the configured aliases and rejects unknown browsers', () => {
   const evaluate = (origin) => {
     let result;

@@ -15,16 +15,24 @@ function isLoopbackHost(hostname) {
 }
 
 /**
- * First configured SPA origin from CLIENT_ORIGIN (single URL or
- * comma-separated list). Use this when minting absolute share links —
- * never interpolate the raw multi-origin env string into a URL.
+ * Public SPA origin from CLIENT_ORIGIN (single URL or comma-separated list).
+ * Prefer a non-loopback host so QA/Prod share links never pick a leftover
+ * localhost entry from a mixed allowlist. Use this when minting absolute
+ * share links — never interpolate the raw multi-origin env string into a URL.
  */
 export function primaryClientOrigin(clientOrigin = env.clientOrigin) {
-  const first = String(clientOrigin || '')
+  const all = String(clientOrigin || '')
     .split(',')
     .map(stripSlash)
-    .find(Boolean);
-  return first || '';
+    .filter(Boolean);
+  const publicOrigin = all.find((origin) => {
+    try {
+      return !isLoopbackHost(new URL(origin).hostname);
+    } catch {
+      return false;
+    }
+  });
+  return publicOrigin || all[0] || '';
 }
 
 /**
