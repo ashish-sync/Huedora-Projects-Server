@@ -3188,6 +3188,8 @@ router.get(
       const regex = new RegExp(escapeRegex(search), 'i');
       filter.$or = [{ name: regex }, { code: regex }];
     }
+    const billerOrgProfileId = trimStr(req.query.billerOrgProfileId);
+    if (billerOrgProfileId) filter.billerOrgProfileId = billerOrgProfileId;
     const [data, total] = await Promise.all([
       CampOpsClient.find(filter).sort('name').skip(skip).limit(limit),
       CampOpsClient.countDocuments(filter),
@@ -3228,10 +3230,12 @@ router.post(
       throw new AppError('Client with this name or code already exists', 409, 'CONFLICT');
     }
 
+    const billerOrgProfileId = await assertBillerOrgProfileId(req.body.billerOrgProfileId);
     const client = await CampOpsClient.create({
       name,
       code,
       isActive: req.body.isActive !== false,
+      billerOrgProfileId,
       ...extractClientBilling(req.body),
     });
     await audit(req, 'camp_ops.client_create', 'camp_ops_client', client._id, null, client.toObject());
@@ -3275,6 +3279,9 @@ router.put(
     client.name = name;
     client.code = code;
     if (req.body.isActive !== undefined) client.isActive = req.body.isActive !== false;
+    if (req.body.billerOrgProfileId !== undefined) {
+      client.billerOrgProfileId = await assertBillerOrgProfileId(req.body.billerOrgProfileId);
+    }
     applyClientBilling(client, req.body);
     await client.save();
     await mirrorClientFixedFieldsToPrograms(client);
@@ -3470,20 +3477,48 @@ function serializeClientMaster(row, client = null) {
   if (clientObj?.name) {
     plain.clientName = String(clientObj.name).trim();
   }
+  const billerOrgProfileId = String(
+    plain.billerOrgProfileId || clientObj?.billerOrgProfileId || '',
+  ).trim();
+  plain.billerOrgProfileId = billerOrgProfileId;
   return {
     ...plain,
     clientCode: clientObj?.code || '',
+    billerOrgProfileId,
     billing,
     client: clientObj
       ? {
           _id: clientObj._id,
           name: clientObj.name,
           code: clientObj.code,
+          billerOrgProfileId: String(clientObj.billerOrgProfileId || '').trim(),
           ...clientBillingView(clientObj),
           portalBrandImage: signPortalBrandImage(clientObj.portalBrandImage),
         }
       : null,
   };
+}
+
+async function assertBillerOrgProfileId(rawId) {
+  const id = trimStr(rawId);
+  if (!id) return '';
+  const { FinanceOrgProfile } = await import('../finance/finance.model.js');
+  const org = await FinanceOrgProfile.findOne({ _id: id });
+  if (!org) throw new AppError('Biller organisation not found', 400, 'VALIDATION_ERROR');
+  return String(org._id);
+}
+
+async function applyBillerOrgToClientAndPrograms(client, billerOrgProfileId) {
+  if (!client?.save) return;
+  const next = String(billerOrgProfileId || '').trim();
+  if (String(client.billerOrgProfileId || '').trim() !== next) {
+    client.billerOrgProfileId = next;
+    await client.save();
+  }
+  await CampOpsClientMaster.updateMany(
+    { clientId: String(client._id), isDeleted: false },
+    { $set: { billerOrgProfileId: next } },
+  );
 }
 
 /** Persist Client billing/brand/name onto every program under that Client. */
@@ -3496,10 +3531,15 @@ async function mirrorClientFixedFieldsToPrograms(client) {
   let updated = 0;
   const brand = client.portalBrandImage || null;
   const liveName = String(client.name || '').trim();
+  const billerOrgProfileId = String(client.billerOrgProfileId || '').trim();
   for (const program of programs) {
     let changed = mirrorClientBillingOntoMaster(program, client);
     if (liveName && String(program.clientName || '').trim() !== liveName) {
       program.clientName = liveName;
+      changed = true;
+    }
+    if (String(program.billerOrgProfileId || '').trim() !== billerOrgProfileId) {
+      program.billerOrgProfileId = billerOrgProfileId;
       changed = true;
     }
     const prevBrand = JSON.stringify(program.portalBrandImage || null);
@@ -4187,6 +4227,11 @@ function buildMasterPayload(body, client, existingRow = null) {
     clientId: client._id,
     clientName: client.name,
     isActive: body.isActive !== false,
+    billerOrgProfileId: trimStr(
+      body.billerOrgProfileId !== undefined
+        ? body.billerOrgProfileId
+        : (existingRow?.billerOrgProfileId || client?.billerOrgProfileId || ''),
+    ),
   };
   if (body.assignedUserEmails !== undefined) {
     payload.assignedUserEmails = parseAssignedUserEmails(body.assignedUserEmails);
@@ -4309,6 +4354,8 @@ router.get(
       const regex = new RegExp(escapeRegex(search), 'i');
       filter.$or = [{ clientName: regex }, { programName: regex }, { campName: regex }];
     }
+    const billerOrgProfileId = trimStr(req.query.billerOrgProfileId);
+    if (billerOrgProfileId) filter.billerOrgProfileId = billerOrgProfileId;
     const scopedFilter = await scopeEntityIdFilter(req, filter, 'clientId');
     const scoped = await resolveCampClientScope(req.user);
     let data;
@@ -4834,6 +4881,11 @@ router.post(
     // Billing & brand are Client-canonical — sync from program create payload onto the company.
     const client = await resolveClientFromBody(req.body, { allowCreate: true, syncBilling: true });
     if (!client) throw new AppError('Client is required', 400, 'VALIDATION_ERROR');
+    if (req.body.billerOrgProfileId !== undefined) {
+      const billerOrgProfileId = await assertBillerOrgProfileId(req.body.billerOrgProfileId);
+      await applyBillerOrgToClientAndPrograms(client, billerOrgProfileId);
+      req.body.billerOrgProfileId = billerOrgProfileId;
+    }
     const payload = buildMasterPayload(req.body, client);
     // Prefer company billing after sync; keep payload mirror in sync for uniqueness key.
     mirrorClientBillingOntoMaster(payload, client);
@@ -4961,6 +5013,17 @@ router.put(
       if (refreshedAfterCompany) {
         row = refreshedAfterCompany;
       }
+    }
+
+    if (req.body.billerOrgProfileId !== undefined && client?.save) {
+      const billerOrgProfileId = await assertBillerOrgProfileId(req.body.billerOrgProfileId);
+      await applyBillerOrgToClientAndPrograms(client, billerOrgProfileId);
+      req.body.billerOrgProfileId = billerOrgProfileId;
+      const refreshedAfterBiller = await CampOpsClientMaster.findOne({
+        _id: row._id,
+        isDeleted: false,
+      });
+      if (refreshedAfterBiller) row = refreshedAfterBiller;
     }
 
     const payload = buildMasterPayload(req.body, client, row);

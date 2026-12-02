@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomInt } from 'crypto';
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
@@ -54,6 +55,44 @@ export function mintClientOnePin(length = PIN_LENGTH) {
     pin += String(randomInt(0, 10));
   }
   return pin;
+}
+
+/** Client One member password — lighter than staff (12) but still usable. */
+export const CLIENT_ONE_PASSWORD_MIN_LENGTH = 8;
+
+export function normalizeClientOnePassword(raw) {
+  return String(raw || '');
+}
+
+export function assertClientOnePasswordShape(raw) {
+  const password = normalizeClientOnePassword(raw);
+  if (password.length < CLIENT_ONE_PASSWORD_MIN_LENGTH) {
+    throw new AppError(
+      `Password must be at least ${CLIENT_ONE_PASSWORD_MIN_LENGTH} characters`,
+      400,
+      'VALIDATION_ERROR',
+    );
+  }
+  if (password.length > 128) {
+    throw new AppError('Password is too long', 400, 'VALIDATION_ERROR');
+  }
+  return password;
+}
+
+export async function hashClientOnePassword(raw) {
+  const password = assertClientOnePasswordShape(raw);
+  return bcrypt.hash(password, 12);
+}
+
+export async function verifyClientOnePassword(raw, passwordHash) {
+  if (!passwordHash) return false;
+  const password = normalizeClientOnePassword(raw);
+  if (!password) return false;
+  try {
+    return await bcrypt.compare(password, String(passwordHash));
+  } catch {
+    return false;
+  }
 }
 
 export function resolveClientOnePinInput(requestedPin) {
@@ -310,11 +349,6 @@ export async function changeClientOnePin(access, { currentPin, newPin, member = 
   return { accessId: row.accessId, pin };
 }
 
-function isLocked(access) {
-  if (!access?.lockedUntil) return false;
-  const until = new Date(access.lockedUntil).getTime();
-  return Number.isFinite(until) && until > Date.now();
-}
 
 function isMemberLocked(member) {
   if (!member?.lockedUntil) return false;
@@ -333,76 +367,70 @@ async function registerFailedMemberPin(member) {
 }
 
 /**
- * Verify PIN for either a programme shared grant or a User Base member.
- * Legacy shared-PIN remains valid during migration.
- * @returns {{ access: object, member: object|null }}
+ * Verify Client One external login: mobile/email + 6-digit PIN or password.
+ * Optional accessId scopes the lookup to one programme grant.
+ * @returns {{ access: object, member: object }}
  */
-export async function verifyClientOnePin({ pin, accessId = '' } = {}) {
+export async function verifyClientOnePin({
+  pin,
+  password = '',
+  accessId = '',
+  identifier = '',
+  mobile = '',
+  email = '',
+} = {}) {
+  const {
+    findActiveMemberByLoginIdentifier,
+    normalizeClientOneLoginIdentifier,
+  } = await import('./clientOne.members.js');
+
+  const rawIdentifier = trimStr(identifier) || trimStr(mobile) || trimStr(email);
+  if (!normalizeClientOneLoginIdentifier(rawIdentifier)) {
+    throw new AppError('Enter your mobile number or email address', 400, 'VALIDATION_ERROR');
+  }
+
   const pinHash = hashClientOnePin(pin);
-  if (!pinHash) throw new AppError('Enter a valid PIN', 400, 'VALIDATION_ERROR');
-
-  // Prefer per-member PIN when it matches (scoped by accessId when provided).
-  const { findActiveMemberByPinHash } = await import('./clientOne.members.js');
-  const member = await findActiveMemberByPinHash(pinHash, { accessId });
-  if (member) {
-    if (isMemberLocked(member)) {
-      throw new AppError('Too many attempts. Try again later.', 429, 'PIN_LOCKED');
-    }
-    const access = await findActiveAccessForMaster(member.clientMasterId)
-      || (trimStr(accessId) ? await getAccessByAccessId(accessId) : null)
-      || (member.accessId ? await getAccessByAccessId(member.accessId) : null);
-    if (!access || access.isActive === false || access.revokedAt) {
-      throw new AppError('Programme access is not active', 403, 'ACCESS_INACTIVE');
-    }
-    if (access.expiresAt && new Date(access.expiresAt).getTime() < Date.now()) {
-      throw new AppError('This Client One access has expired', 403, 'ACCESS_EXPIRED');
-    }
-    member.failedAttempts = 0;
-    member.lockedUntil = null;
-    member.lastLoginAt = new Date().toISOString();
-    await member.save();
-    return { access, member };
+  const rawPassword = normalizeClientOnePassword(password);
+  const usingPassword = Boolean(rawPassword) && !pinHash;
+  const usingPin = Boolean(pinHash);
+  if (!usingPin && !usingPassword) {
+    throw new AppError('Enter your 6-digit PIN or password', 400, 'VALIDATION_ERROR');
   }
 
-  let access = null;
-  if (trimStr(accessId)) {
-    access = await getAccessByAccessId(accessId);
-    if (!access || access.pinHash !== pinHash) {
-      if (access) await registerFailedPin(access);
-      // Also bump member failures when accessId-scoped member pin was wrong
-      throw new AppError('Invalid PIN', 401, 'INVALID_PIN');
-    }
-  } else {
-    access = await ClientOneAccess.findOne({
-      pinHash,
-      isActive: true,
-      revokedAt: null,
-    });
-    if (!access) throw new AppError('Invalid PIN', 401, 'INVALID_PIN');
+  const member = await findActiveMemberByLoginIdentifier(rawIdentifier, { accessId });
+  if (!member) {
+    throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
   }
-
-  if (access.expiresAt && new Date(access.expiresAt).getTime() < Date.now()) {
-    throw new AppError('This Client One access has expired', 403, 'ACCESS_EXPIRED');
-  }
-  if (isLocked(access)) {
+  if (isMemberLocked(member)) {
     throw new AppError('Too many attempts. Try again later.', 429, 'PIN_LOCKED');
   }
 
-  access.failedAttempts = 0;
-  access.lockedUntil = null;
-  access.lastLoginAt = new Date().toISOString();
-  await access.save();
-  return { access, member: null };
-}
-
-async function registerFailedPin(access) {
-  const next = Number(access.failedAttempts || 0) + 1;
-  access.failedAttempts = next;
-  if (next >= MAX_FAILED) {
-    access.lockedUntil = new Date(Date.now() + LOCK_MS).toISOString();
-    access.failedAttempts = 0;
+  let ok = false;
+  if (usingPin) {
+    ok = member.pinHash === pinHash;
+  } else {
+    ok = await verifyClientOnePassword(rawPassword, member.passwordHash);
   }
-  await access.save();
+  if (!ok) {
+    await registerFailedMemberPin(member);
+    throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
+  }
+
+  const access = await findActiveAccessForMaster(member.clientMasterId)
+    || (trimStr(accessId) ? await getAccessByAccessId(accessId) : null)
+    || (member.accessId ? await getAccessByAccessId(member.accessId) : null);
+  if (!access || access.isActive === false || access.revokedAt) {
+    throw new AppError('Programme access is not active', 403, 'ACCESS_INACTIVE');
+  }
+  if (access.expiresAt && new Date(access.expiresAt).getTime() < Date.now()) {
+    throw new AppError('This Client One access has expired', 403, 'ACCESS_EXPIRED');
+  }
+
+  member.failedAttempts = 0;
+  member.lockedUntil = null;
+  member.lastLoginAt = new Date().toISOString();
+  await member.save();
+  return { access, member };
 }
 
 export function signClientOneSession(access, { preview = false, actor = null, master = null, member = null } = {}) {

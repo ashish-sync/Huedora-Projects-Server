@@ -18,6 +18,15 @@ import { assertClientOneFeature, normalizeClientOneFeatures } from './clientOne.
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { misToCsv } from './clientOne.portal.js';
 
+test('hashClientOnePassword hashes and verifies passwords', async () => {
+  const { hashClientOnePassword, verifyClientOnePassword, assertClientOnePasswordShape } = await import('./clientOne.service.js');
+  assert.throws(() => assertClientOnePasswordShape('short'), /at least 8/);
+  const hash = await hashClientOnePassword('secretpass');
+  assert.equal(typeof hash, 'string');
+  assert.equal(await verifyClientOnePassword('secretpass', hash), true);
+  assert.equal(await verifyClientOnePassword('wrongpass', hash), false);
+});
+
 test('hashClientOnePin is stable and rejects empty or non-6-digit values', () => {
   assert.equal(hashClientOnePin('123456'), hashClientOnePin('123456'));
   assert.notEqual(hashClientOnePin('123456'), hashClientOnePin('654321'));

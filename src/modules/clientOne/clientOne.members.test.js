@@ -5,9 +5,28 @@ import {
   applyMemberCampVisibility,
   buildMemberTree,
   importMembers,
+  normalizeClientOneLoginIdentifier,
   publicMemberDto,
   validateHierarchyPayload,
 } from './clientOne.members.js';
+
+test('normalizeClientOneLoginIdentifier accepts mobile or email', () => {
+  assert.deepEqual(normalizeClientOneLoginIdentifier('9876543210'), {
+    kind: 'mobile',
+    value: '9876543210',
+  });
+  assert.deepEqual(normalizeClientOneLoginIdentifier('+91 98765-43210'), {
+    kind: 'mobile',
+    value: '919876543210',
+  });
+  assert.deepEqual(normalizeClientOneLoginIdentifier('Ada@Acme.COM'), {
+    kind: 'email',
+    value: 'ada@acme.com',
+  });
+  assert.equal(normalizeClientOneLoginIdentifier('not-an-email'), null);
+  assert.equal(normalizeClientOneLoginIdentifier('12345'), null);
+  assert.equal(normalizeClientOneLoginIdentifier(''), null);
+});
 
 test('publicMemberDto never exposes pinHash', () => {
   const dto = publicMemberDto({

@@ -140,17 +140,19 @@ router.post(
   pinLimiter,
   asyncHandler(async (req, res) => {
     const pin = req.body?.pin;
+    const password = req.body?.password || '';
     const accessId = req.body?.accessId || '';
+    const identifier = req.body?.identifier || req.body?.mobile || req.body?.email || '';
     let verified;
     try {
-      verified = await verifyClientOnePin({ pin, accessId });
+      verified = await verifyClientOnePin({ pin, password, accessId, identifier });
     } catch (err) {
       await writeAudit({
         action: 'CLIENT_ONE.LOGIN_FAILURE',
         entityType: 'client_one_access',
         entityId: accessId || null,
         result: 'FAILURE',
-        message: err?.message || 'Invalid PIN',
+        message: err?.message || 'Invalid credentials',
         source: 'UI',
         actorType: 'USER',
         ip: req.ip,

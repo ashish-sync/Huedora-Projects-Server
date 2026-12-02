@@ -47,6 +47,8 @@ export const ClientOneMember = defineCollection('client_one_members', {
   /** Location / branch labels for Location level. */
   locations: [],
   pinHash: '',
+  /** Optional bcrypt password (alternative to 6-digit PIN at login). */
+  passwordHash: '',
   /** active | inactive */
   status: 'active',
   failedAttempts: 0,

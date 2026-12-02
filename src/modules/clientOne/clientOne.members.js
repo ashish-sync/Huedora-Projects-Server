@@ -1,6 +1,7 @@
 import { AppError } from '../../utils/helpers.js';
 import { ClientOneAccess, ClientOneMember } from './clientOne.model.js';
 import {
+  hashClientOnePassword,
   hashClientOnePin,
   mintClientOnePin,
   normalizeClientOnePin,
@@ -98,6 +99,7 @@ export function publicMemberDto(row, { includePin = false, pin = null } = {}) {
     regions: Array.isArray(row.regions) ? row.regions.slice() : [],
     locations: Array.isArray(row.locations) ? row.locations.slice() : [],
     status: row.status === 'inactive' ? 'inactive' : 'active',
+    hasPassword: Boolean(row.passwordHash),
     lastLoginAt: row.lastLoginAt || null,
     createdAt: row.createdAt || null,
     updatedAt: row.updatedAt || null,
@@ -390,6 +392,9 @@ export async function createMember(access, session, body = {}) {
   const { pin, pinHash } = await mintUniqueMemberPin({
     excludeAccessId: access._id,
   });
+  const passwordHash = trimStr(body.password)
+    ? await hashClientOnePassword(body.password)
+    : '';
 
   const now = new Date().toISOString();
   const created = await ClientOneMember.create({
@@ -405,6 +410,7 @@ export async function createMember(access, session, body = {}) {
     regions: scoped.regions,
     locations: scoped.locations,
     pinHash,
+    passwordHash,
     status: body.status === 'inactive' ? 'inactive' : 'active',
     failedAttempts: 0,
     lockedUntil: null,
@@ -522,6 +528,11 @@ export async function updateMember(access, session, memberId, body = {}) {
     row.mobile = mobile;
   }
   if (body.email != null) row.email = trimStr(body.email).toLowerCase();
+  if (body.password != null) {
+    const raw = trimStr(body.password);
+    row.passwordHash = raw ? await hashClientOnePassword(raw) : '';
+  }
+  if (body.clearPassword === true) row.passwordHash = '';
   if (body.designation != null) row.designation = nextDesignation;
   if (body.status != null) {
     row.status = body.status === 'inactive' ? 'inactive' : 'active';
@@ -599,6 +610,55 @@ export async function findActiveMemberByPinHash(pinHash, { accessId = '' } = {})
     if (!access) return null;
     filter.clientMasterId = access.clientMasterId;
   }
+  return ClientOneMember.findOne(filter);
+}
+
+/**
+ * Normalize a Client One login identifier to either an email or mobile digits.
+ * @returns {{ kind: 'email'|'mobile', value: string }|null}
+ */
+export function normalizeClientOneLoginIdentifier(raw) {
+  const text = trimStr(raw);
+  if (!text) return null;
+  if (text.includes('@')) {
+    const email = text.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+    return { kind: 'email', value: email };
+  }
+  const mobile = normalizeMobile(text);
+  if (mobile.length < 10) return null;
+  return { kind: 'mobile', value: mobile };
+}
+
+/**
+ * Resolve an active User Base member by mobile or email (optional accessId scope).
+ */
+export async function findActiveMemberByLoginIdentifier(rawIdentifier, { accessId = '' } = {}) {
+  const id = normalizeClientOneLoginIdentifier(rawIdentifier);
+  if (!id) return null;
+
+  const filter = { status: 'active' };
+  if (trimStr(accessId)) {
+    const access = await ClientOneAccess.findOne({
+      accessId: trimStr(accessId),
+      isActive: true,
+      revokedAt: null,
+    });
+    if (!access) return null;
+    filter.clientMasterId = access.clientMasterId;
+  }
+
+  if (id.kind === 'email') {
+    filter.email = id.value;
+    return ClientOneMember.findOne(filter);
+  }
+
+  // Match full normalized mobile, or the last 10 digits (common +91 / 0-prefix forms).
+  const mobile = id.value;
+  const last10 = mobile.length > 10 ? mobile.slice(-10) : mobile;
+  filter.$or = mobile === last10
+    ? [{ mobile }]
+    : [{ mobile }, { mobile: last10 }];
   return ClientOneMember.findOne(filter);
 }
 

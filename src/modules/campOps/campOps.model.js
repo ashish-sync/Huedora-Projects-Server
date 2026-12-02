@@ -221,6 +221,11 @@ export const CampOpsClient = defineCollection('camp_ops_clients', {
    * Shape: { id, fileName, storedName, mimeType, fileSize, url, uploadedAt }
    */
   portalBrandImage: null,
+  /**
+   * Finance One Organisation Master id used when creating bills for this client.
+   * Cascades to programs under the client when saved on the company.
+   */
+  billerOrgProfileId: '',
   isActive: true,
 });
 
@@ -230,6 +235,11 @@ export const CampOpsClientMaster = defineCollection('camp_ops_client_masters', {
   clientName: '',
   programName: '',
   displayName: '',
+  /**
+   * Finance One Organisation Master id for bill recipient filtering.
+   * Also mirrored onto the parent CampOpsClient when saved on a program.
+   */
+  billerOrgProfileId: '',
   /**
    * Mirrored from parent Client for API/backward compatibility.
    * Canonical brand lives on CampOpsClient.portalBrandImage.
