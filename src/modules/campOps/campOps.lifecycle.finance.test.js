@@ -51,7 +51,7 @@ test('legacy cancelled camps match closure from assignment refusal reason', () =
   assert.equal(canEditLifecycleStage(camp, 'financial', { isAdmin: true }), true);
 });
 
-test('cancelled camps locked for Users; Admin can edit reached stages', () => {
+test('cancelled camps lock full stage edit for Users; Other Payouts stays open until Confirm', () => {
   const camp = {
     status: 'cancelled',
     lifecycleStage: 'financial',
@@ -60,6 +60,7 @@ test('cancelled camps locked for Users; Admin can edit reached stages', () => {
   assert.equal(canEditLifecycleStage(camp, 'financial'), false);
   assert.equal(canEditLifecycleStage(camp, 'execution'), false);
   assert.equal(canEditLifecycleStage(camp, 'assignment'), false);
+  assert.equal(canSaveCancelledOtherPayouts(camp, 'financial'), true);
   assert.equal(canEditLifecycleStage(camp, 'financial', { isAdmin: true }), true);
   assert.equal(canEditLifecycleStage(camp, 'request', { isAdmin: true }), true);
   assert.equal(canEditLifecycleStage(camp, 'assignment', { isAdmin: true }), true);

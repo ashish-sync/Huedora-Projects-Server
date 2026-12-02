@@ -134,7 +134,8 @@ export function canSetHistoricalCampDates(user = {}) {
 }
 
 /**
- * Cancelled camps are locked for Users. Admin/Super Admin may override.
+ * Full-record Cancelled edit is Admin/Super Admin only.
+ * Users still save Other Payouts via canSaveCancelledOtherPayouts on PUT.
  * Rejected camps stay editable at Request for correction/resubmission.
  */
 export function canEditCampRecord(user = {}, camp = {}) {

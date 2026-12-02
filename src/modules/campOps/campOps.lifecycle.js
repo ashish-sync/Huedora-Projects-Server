@@ -1114,7 +1114,7 @@ export async function promoteDueAssignedCampsToExecution(CampModel = null, now =
 
 /**
  * Other Payouts on Cancelled by Tylo / Client (until Payment Confirmed).
- * Callers must also require Admin / Super Admin — Users cannot edit Cancelled camps.
+ * Any Tylo One user may use this narrow path; full-record Cancelled edit stays Admin+.
  */
 export function canSaveCancelledOtherPayouts(camp, stage = 'financial') {
   const status = localTrim(camp?.status);

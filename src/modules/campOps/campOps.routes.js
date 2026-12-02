@@ -2378,13 +2378,6 @@ router.put(
 
     // Normalize dirty title-cased stages from older saves before edit checks.
     camp.lifecycleStage = normalizeLifecycleStage(camp.lifecycleStage, 'request');
-    if (!canEditCampRecord(req.user, camp)) {
-      throw new AppError(
-        'Cancelled camps are locked. Only Admin or Super Admin can override.',
-        403,
-        'FORBIDDEN',
-      );
-    }
     assertAdminIfPaymentConfirmed(camp, req);
     const stage = normalizeLifecycleStage(
       trimStr(req.body.editingStage)
@@ -2394,15 +2387,22 @@ router.put(
     );
     const admin = isCampAdmin(req);
     const fullStageEdit = canEditLifecycleStage(camp, stage, { isAdmin: admin });
-    // Cancelled Other Payouts: Admin+ only (Users are locked out of Cancelled).
-    const cancelledOtherPayoutsOnly = admin
-      && !fullStageEdit
+    // Cancelled by Tylo/Client: any Tylo One user may save Other Payouts until Payment Confirmed.
+    // Full-record edit stays Admin / Super Admin only via canEditCampRecord.
+    const cancelledOtherPayoutsOnly = !fullStageEdit
       && canSaveCancelledOtherPayouts(camp, stage);
+    if (!canEditCampRecord(req.user, camp) && !cancelledOtherPayoutsOnly) {
+      throw new AppError(
+        'Cancelled camps are locked. Only Admin or Super Admin can override full edit; Users may still update Other Payouts until Payment Confirmed.',
+        403,
+        'FORBIDDEN',
+      );
+    }
     if (!fullStageEdit && !cancelledOtherPayoutsOnly) {
       throw new AppError(`Cannot edit ${stage} stage for this camp`, 400, 'VALIDATION_ERROR');
     }
 
-    // Other Payouts-only path: Admin may update otherExpenses on Cancelled by Tylo/Client.
+    // Other Payouts-only path: update otherExpenses on Cancelled by Tylo/Client.
     // Narrow the body so assignment/execution/revenue fields cannot ride along.
     const requestBody = cancelledOtherPayoutsOnly
       ? {
