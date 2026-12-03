@@ -57,8 +57,8 @@ const MODULE_MATCHERS = {
   'request-one': { action: /^(ASSET_REQUEST\.|REPAIR\.|CampRequest\.)/i, entity: /asset_request|repair/i },
   'movement-one': { action: /^Logistics/i, entity: /logistics/i },
   'master-one': {
-    action: /^(CONTACT\.|GEO|SIGNATURE_MASTER\.|DOCUMENT_TEMPLATE\.|PICKLIST\.|HCW\.)/i,
-    entity: /contact|geo|signature|template|picklist|hcw/i,
+    action: /^(CONTACT\.|GEO|SIGNATURE_MASTER\.|DOCUMENT_TEMPLATE\.|PICKLIST\.|HCW\.|REROUTER\.|FORM_MASTER\.)/i,
+    entity: /contact|geo|signature|template|picklist|hcw|reroute|form_master|formmaster/i,
   },
   'access': { action: /^(USER\.(CREATE|UPDATE|DELETE|DEACTIV)|ROLE\.|SYSTEM\.)/i, entity: /user|role/i },
   'automations': { action: /^(JOB\.|SWEEP\.|RETENTION\.|RM\.|NOTIFY\.|purge)/i, entity: /job|sweep|retention/i },
@@ -78,6 +78,7 @@ export const SENSITIVE_ACTIONS = new Set([
   'SIGNATURE.DELETE',
   'TEMPLATE.DELETE',
   'FORM.DELETE',
+  'REROUTER.DELETE',
   'ASSET_REQUEST.DELETE',
   'DEVICE.DELETE',
   'DOCUMENT.DELETE',
@@ -172,6 +173,11 @@ const ACTION_TITLES = {
   'LogisticsInOutEntry.UPDATE': 'Updated a stock movement',
   'LogisticsInOutEntry.DISPATCH': 'Dispatched inventory',
   'LogisticsInOutEntry.REVERSE': 'Reversed a stock movement',
+  'REROUTER.CREATE': 'Created a URL redirect',
+  'REROUTER.UPDATE': 'Updated a URL redirect',
+  'REROUTER.ENABLE': 'Enabled a URL redirect',
+  'REROUTER.DISABLE': 'Disabled a URL redirect',
+  'REROUTER.DELETE': 'Deleted a URL redirect',
 };
 
 const VERB_PAST = {

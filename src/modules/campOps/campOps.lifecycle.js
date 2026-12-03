@@ -1123,8 +1123,8 @@ export function canSaveCancelledOtherPayouts(camp, stage = 'financial') {
   if (target !== 'financial') return false;
   if (isPaymentConfirmedCamp(camp)) return false;
   if (!isExecutionCancellationForFinance(camp)) return false;
-  const reached = normalizeLifecycleStage(camp?.lifecycleStage, 'request');
-  return reached === 'financial' || hasReachedLifecycleStage(reached, 'execution');
+  // Allow legacy cancelled rows whose lifecycleStage never reached financial/execution.
+  return true;
 }
 
 /** True once Confirm Payment / Validation Completed has locked the camp for non-admins. */
