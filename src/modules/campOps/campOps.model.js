@@ -192,6 +192,17 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   emailSubject: '',
   emailRawBody: '',
   isActive: true,
+  /** Device Scheduling — canonical geography for bookable camps. */
+  hqId: null,
+  cityId: '',
+  /** hcw_and_device | hcw_only | device_only | neither */
+  serviceModelCanonical: '',
+  /** mapped | blocked_unmapped */
+  serviceModelMappingStatus: '',
+  /** not_required | pending | partial | complete | blocked_config */
+  deviceAllocationStatus: 'not_required',
+  /** Snapshot of programme device requirements at booking time. */
+  deviceRequirementsSnapshot: [],
 });
 
 export const CampOpsClient = defineCollection('camp_ops_clients', {
@@ -263,7 +274,8 @@ export const CampOpsClientMaster = defineCollection('camp_ops_client_masters', {
   spocName: '',
   spocNumber: '',
   spocEmail: '',
-  requestTimeline: '',
+  /** Program-specific booking notice (UI: Booking Notice). Default aligns with public form advance booking. */
+  requestTimeline: 'Minimum 18 working hours',
   assignedUserEmails: [],
   campTerms: 'none',
   campTermsFiles: [],

@@ -1542,6 +1542,8 @@ router.post(
         if (config.action === 'approve') {
           const blockers = getRequestStageBlockers(camp);
           if (blockers.length) throw new Error(blockers[0]);
+          const { assertCampApproveDeviceReady } = await import('../deviceSchedule/campDeviceCoordinator.js');
+          await assertCampApproveDeviceReady(camp);
           camp.approvedById = a.id;
           camp.approvedByEmail = a.email;
           applyConfirmTransition(camp);
@@ -1554,8 +1556,22 @@ router.post(
           applyRequestReviewTransition(camp, 'reject', { reason: rejectionReason });
           clearCampHcwAssignment(camp);
           camp.lifecycleStage = 'request';
+          const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
+          await finalizeCampTerminalWithDeviceRelease({
+            campPlain: camp.toObject(),
+            reason: 'camp_rejected',
+            terminalStatus: 'released',
+            actor: req.user,
+            requestId: req.id,
+          });
+          const reloaded = await CampOpsCamp.findOne({ _id: camp._id, isDeleted: false });
+          if (reloaded) Object.assign(camp, reloaded.toObject());
+          results.success.push({ id: camp._id, campId: camp.campId });
+          continue;
         }
         if (config.action === 'execute') {
+          const { assertCampOperationalDeviceReady } = await import('../deviceSchedule/campDeviceCoordinator.js');
+          await assertCampOperationalDeviceReady(camp);
           applyAutoPlannedToExecuted(camp);
           const mappedConsumables = await resolveMappedConsumablesForCamp(camp.clientId, {
             campaignType: camp.campaignType,
@@ -2561,6 +2577,27 @@ router.put(
       } catch (err) {
         throw new AppError(err.message || 'Invalid assignment', 400, 'VALIDATION_ERROR');
       }
+      if (camp.status === 'rejected') {
+        const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
+        await finalizeCampTerminalWithDeviceRelease({
+          campPlain: camp.toObject(),
+          reason: 'camp_assignment_refused',
+          terminalStatus: 'released',
+          actor: req.user,
+          requestId: req.id,
+        });
+        const reloaded = await CampOpsCamp.findOne({ _id: camp._id, isDeleted: false });
+        if (reloaded) Object.assign(camp, reloaded.toObject());
+        await audit(req, 'camp_ops.update', 'camp_ops_camp', camp._id, before, camp.toObject());
+        return res.json({ data: await enrichCamp(camp) });
+      }
+      if (
+        normalizeLifecycleStage(before.lifecycleStage, 'request') !== 'execution'
+        && normalizeLifecycleStage(camp.lifecycleStage, 'request') === 'execution'
+      ) {
+        const { assertCampOperationalDeviceReady } = await import('../deviceSchedule/campDeviceCoordinator.js');
+        await assertCampOperationalDeviceReady(camp);
+      }
     }
 
     // Same HCW, same date: recommend ≥ 30m after previous camp ends (soft warning).
@@ -2620,8 +2657,15 @@ router.put(
         const readyForFinance = isExecutionReadyForFinance(camp, mappedConsumables);
         if (readyForFinance || markCompleteIntent) {
         try {
+          const { assertCampOperationalDeviceReady } = await import('../deviceSchedule/campDeviceCoordinator.js');
+          await assertCampOperationalDeviceReady(camp);
           applyMarkCompleteTransition(camp, mappedConsumables);
         } catch (err) {
+            if (err?.code === 'MANDATORY_ALLOCATION_INCOMPLETE' || err?.code === 'CONFIG_REQUIRED') {
+              throw err instanceof AppError
+                ? err
+                : new AppError(err.message, 400, err.code);
+            }
             // Incomplete ordinary saves stay on Execution. Explicit markComplete still returns blockers.
             if (markCompleteIntent || readyForFinance) {
           const blockers = getMarkCompleteBlockers(camp, mappedConsumables);
@@ -2648,6 +2692,14 @@ router.put(
 
     await applyCampBusinessLogicToDocument(camp, pricing);
 
+    // Need-basis device snapshot — no-op unless client/programme mapping is configured.
+    try {
+      const { syncCampDeviceRequirementSnapshot } = await import('../deviceSchedule/clientMapping.js');
+      await syncCampDeviceRequirementSnapshot(camp);
+    } catch (snapErr) {
+      console.warn('[device-schedule] camp update snapshot skipped:', snapErr?.message || snapErr);
+    }
+
     syncExecutionCaptureProvenance(camp, before, actor(req));
     // Duplicate check only when the five-field identity fingerprint actually changes.
     // Cosmetic re-posts (9:00 vs 09:00) and locked non-request stages share the same fingerprint.
@@ -2667,9 +2719,33 @@ router.put(
     } else {
       attachDuplicateKey(camp, { client: resolvedClient });
     }
+    const scheduleKeys = ['campDate', 'startTime', 'endTime', 'hqId', 'cityId'];
+    const scheduleChanged = scheduleKeys.some(
+      (key) => String(before[key] ?? '') !== String(camp[key] ?? ''),
+    );
     try {
-      await camp.save();
+      if (scheduleChanged) {
+        const { applyCampScheduleChangeAtomically } = await import('../deviceSchedule/campDeviceCoordinator.js');
+        const outcome = await applyCampScheduleChangeAtomically({
+          beforeCamp: before,
+          afterCampPlain: camp.toObject(),
+          actor: req.user,
+          requestId: req.id,
+        });
+        if (outcome.changed && outcome.camp) {
+          Object.assign(camp, outcome.camp);
+        } else {
+          await camp.save();
+        }
+      } else {
+        await camp.save();
+      }
     } catch (err) {
+      if (err?.code === 'DEVICE_RESCHEDULE_FAILED' || err?.code === 'SCHEDULE_TX_REQUIRED') {
+        throw err instanceof AppError
+          ? err
+          : new AppError(err.message || 'Device reschedule failed', 409, err.code);
+      }
       if (isMongoDuplicateKeyError(err)) {
         throw new AppError(DUPLICATE_CAMP_MESSAGE, 409, 'DUPLICATE_CAMP');
       }
@@ -2808,6 +2884,8 @@ async function transitionCamp(req, res, nextStatus, action) {
     if (blockers.length) {
       throw new AppError(blockers[0], 400, 'VALIDATION_ERROR');
     }
+    const { assertCampApproveDeviceReady } = await import('../deviceSchedule/campDeviceCoordinator.js');
+    await assertCampApproveDeviceReady(camp);
     camp.approvedById = a.id;
     camp.approvedByEmail = a.email;
     applyConfirmTransition(camp);
@@ -2822,9 +2900,24 @@ async function transitionCamp(req, res, nextStatus, action) {
     applyRequestReviewTransition(camp, 'reject', { reason: rejectionReason });
     clearCampHcwAssignment(camp);
     camp.lifecycleStage = 'request';
+    const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
+    await finalizeCampTerminalWithDeviceRelease({
+      campPlain: camp.toObject(),
+      reason: 'camp_rejected',
+      terminalStatus: 'released',
+      actor: req.user,
+      requestId: req.id,
+    });
+    const reloadedReject = await CampOpsCamp.findOne({ _id: camp._id, isDeleted: false });
+    if (reloadedReject) Object.assign(camp, reloadedReject.toObject());
+    await audit(req, `camp_ops.${action}`, 'camp_ops_camp', camp._id, before, camp.toObject());
+    await notifyCampWorkflow({ camp, action: 'reject', actorId: a.id });
+    return res.json({ data: await enrichCamp(camp) });
   }
   if (nextStatus === 'executed') {
     // Compat: POST /execute performs Mark Complete when ready; otherwise Planned→Executed.
+    const { assertCampOperationalDeviceReady } = await import('../deviceSchedule/campDeviceCoordinator.js');
+    await assertCampOperationalDeviceReady(camp);
     applyAutoPlannedToExecuted(camp);
     const mappedConsumables = await resolveMappedConsumablesForCamp(camp.clientId, {
       campaignType: camp.campaignType,
@@ -3063,7 +3156,18 @@ router.post(
       });
       await applyCampBusinessLogicToDocument(camp, pricing);
     }
-    await camp.save();
+    {
+      const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
+      await finalizeCampTerminalWithDeviceRelease({
+        campPlain: camp.toObject(),
+        reason: 'camp_closed',
+        terminalStatus: 'cancelled',
+        actor: req.user,
+        requestId: req.id,
+      });
+      const reloadedClose = await CampOpsCamp.findOne({ _id: camp._id, isDeleted: false });
+      if (reloadedClose) Object.assign(camp, reloadedClose.toObject());
+    }
     await audit(req, 'camp_ops.close', 'camp_ops_camp', camp._id, before, camp.toObject());
     const closedAs = normalizeClosureType(closureType);
     if (closedAs === 'Refused' || camp.status === 'rejected') {
@@ -4845,10 +4949,15 @@ router.patch(
     if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
     await assertClientIdAccess(req.user, row.clientId);
     await assertClientMasterAccess(req.user, row);
-    const updated = await updateClientOneAccessFeatures(row._id, req.body?.features || {});
+    const updated = await updateClientOneAccessFeatures(row._id, req.body?.features || {}, {
+      deviceGeoGrants: req.body?.deviceGeoGrants,
+      campBookers: req.body?.campBookers,
+    });
     await audit(req, 'CLIENT_ONE.ACCESS_CONFIG', 'client_one_access', updated._id, null, {
       accessId: updated.accessId,
       features: updated.features,
+      campBookers: updated.campBookers || null,
+      deviceGeoGrants: updated.deviceGeoGrants || [],
     });
     res.json({ data: publicAccessSummary(updated) });
   }),
@@ -5078,6 +5187,24 @@ router.put(
     if (req.body.assignedUserEmails !== undefined) {
       await syncAssignedUserEmailsForProgramScope(row, row.assignedUserEmails);
     }
+
+    // Keep Client One SPOC login identity aligned with SPOC & Communication.
+    const spocChanged = ['spocName', 'spocNumber', 'spocEmail'].some(
+      (key) => String(before[key] || '') !== String(row[key] || ''),
+    );
+    if (spocChanged) {
+      try {
+        const { findActiveAccessForMaster } = await import('../clientOne/clientOne.service.js');
+        const { ensureSpocMemberForAccess } = await import('../clientOne/clientOne.members.js');
+        const access = await findActiveAccessForMaster(row._id);
+        if (access) {
+          await ensureSpocMemberForAccess(access, row, { pinHash: access.pinHash || '' });
+        }
+      } catch {
+        /* non-blocking — portal login still works after Rotate PIN / Generate PIN */
+      }
+    }
+
     await audit(req, 'camp_ops.client_master_update', 'camp_ops_client_master', row._id, before, row.toObject());
     res.json({ data: serializeClientMaster(row, client) });
   })

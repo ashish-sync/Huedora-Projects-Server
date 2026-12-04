@@ -19,4 +19,12 @@ export const DeviceMaster = defineCollection('device_masters', {
   quantity: 1,
   /** Product Master link (LogisticsProduct) */
   productId: null,
+  /** Device Scheduling defaults (serial may override). */
+  schedule: {
+    maxCampsPerDay: 2,
+    operatingHours: { start: '09:00', end: '19:00' },
+    minDurationMinutes: 60,
+    turnaroundMinutes: 30,
+    allocationStrategy: 'geo_lru_serial',
+  },
 });

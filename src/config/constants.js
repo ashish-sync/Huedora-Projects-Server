@@ -78,6 +78,15 @@ export const PERMISSIONS = {
   FINANCE_PAY: 'finance:pay',
   /** Return camp from Payout Queue → Camp One Financial (CAMP-010 capability). */
   FINANCE_PAYOUT_RETURN: 'finance:payout-return',
+  /** Device Scheduling & Availability Engine */
+  DEVICE_SCHEDULE_READ: 'device-schedule:read',
+  DEVICE_SCHEDULE_BOOK: 'device-schedule:book',
+  DEVICE_SCHEDULE_MANAGE: 'device-schedule:manage',
+  DEVICE_SCHEDULE_TRANSFER: 'device-schedule:transfer',
+  DEVICE_SCHEDULE_BLOCK: 'device-schedule:block',
+  DEVICE_SCHEDULE_OVERRIDE: 'device-schedule:override',
+  DEVICE_SCHEDULE_VERIFY_LOCATION: 'device-schedule:verify-location',
+  HQ_MASTER: 'hq:master',
 };
 
 /** Read-only access across TYLO One modules. */
@@ -94,6 +103,7 @@ export const VIEW_ALL_MODULES = [
   PERMISSIONS.DASHBOARDS_READ,
   PERMISSIONS.NOTIFICATIONS_READ,
   PERMISSIONS.MASTERS_READ,
+  PERMISSIONS.DEVICE_SCHEDULE_READ,
 ];
 
 /** Five standard roles — keep this list small for easier user management. */
@@ -126,6 +136,12 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.LOGISTICS_MASTER,
     PERMISSIONS.FINANCE_WRITE,
     PERMISSIONS.FINANCE_PAY,
+    PERMISSIONS.DEVICE_SCHEDULE_BOOK,
+    PERMISSIONS.DEVICE_SCHEDULE_MANAGE,
+    PERMISSIONS.DEVICE_SCHEDULE_TRANSFER,
+    PERMISSIONS.DEVICE_SCHEDULE_BLOCK,
+    PERMISSIONS.DEVICE_SCHEDULE_VERIFY_LOCATION,
+    PERMISSIONS.HQ_MASTER,
   ],
   Approver: [
     ...VIEW_ALL_MODULES,

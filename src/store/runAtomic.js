@@ -23,8 +23,12 @@ function withGlobalAtomicLock(fn) {
  *   upserts?: Array<{ collection: string, docs: object[] }>,
  *   result?: any
  * }>} prepare
+ * @param {{ requireTransaction?: boolean }} [options]
+ *   When requireTransaction is true, never silently fall back to non-transactional
+ *   writes (used by Device Scheduling in production).
  */
-export async function runAtomic(prepare) {
+export async function runAtomic(prepare, options = {}) {
+  const requireTransaction = options.requireTransaction === true;
   const mode = getPersistenceMode();
 
   if (mode === 'mongo') {
@@ -34,7 +38,15 @@ export async function runAtomic(prepare) {
     // detect a write conflict (and many legacy callers do not accept a session
     // for their read). Serialize this process's complete prepare+commit cycle.
     // Mongo transactions still protect the multi-collection commit itself.
-    return withGlobalAtomicLock(() => runMongoAtomic(prepare));
+    return withGlobalAtomicLock(() => runMongoAtomic(prepare, { requireTransaction }));
+  }
+
+  if (requireTransaction) {
+    const err = new Error(
+      'Device scheduling requires MongoDB transactions; file persistence cannot guarantee multi-document atomicity',
+    );
+    err.code = 'SCHEDULE_TX_REQUIRED';
+    throw err;
   }
 
   return withGlobalAtomicLock(async () => {
@@ -68,9 +80,16 @@ export async function runAtomic(prepare) {
   });
 }
 
-async function runMongoAtomic(prepare) {
+async function runMongoAtomic(prepare, { requireTransaction = false } = {}) {
   const db = getMongoDb();
   if (!db?.client) {
+    if (requireTransaction) {
+      const err = new Error(
+        'Device scheduling requires a MongoDB client session for transactions',
+      );
+      err.code = 'SCHEDULE_TX_REQUIRED';
+      throw err;
+    }
     const plan = await prepare({ mode: 'mongo', session: null });
     await applyUpserts(plan?.upserts || [], null);
     return plan?.result;
@@ -85,9 +104,16 @@ async function runMongoAtomic(prepare) {
     });
     return result;
   } catch (err) {
-    // Standalone / memory Mongo without replica-set transactions. The caller
-    // is already protected by the outer in-process lock.
+    // Standalone / memory Mongo without replica-set transactions.
     if (/Transaction numbers|replica set|transactions are not supported/i.test(String(err?.message || ''))) {
+      if (requireTransaction) {
+        const txErr = new Error(
+          'Device scheduling requires genuine MongoDB replica-set transactions',
+        );
+        txErr.code = 'SCHEDULE_TX_REQUIRED';
+        txErr.cause = err;
+        throw txErr;
+      }
       const plan = await prepare({ mode: 'mongo', session: null });
       await applyUpserts(plan?.upserts || [], null);
       return plan?.result;

@@ -27,6 +27,7 @@
     "check:cutover-sunset": "node scripts/check-camp-ops-cutover-sunset.mjs",
     "remove:cutover": "node ../scripts/remove-camp-ops-cutover.mjs",
     "test:camp-ops": "npm run check:cutover-sunset && node --test src/modules/campOps/*.test.js",
+    "test:device-schedule": "node --test src/modules/deviceSchedule/*.test.js",
     "geo:build": "node scripts/buildIndiaGeoSeed.js",
     "geo:build-cities": "node scripts/buildTyloCitySeed.js",
     "geo:reseed": "node scripts/reseed-geo.js",

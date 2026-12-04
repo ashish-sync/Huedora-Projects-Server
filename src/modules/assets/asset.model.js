@@ -16,4 +16,20 @@ export const Asset = defineCollection('assets', {
   openMovementId: null,
   openRepairId: null,
   openMaintenanceId: null,
+  /** Device Scheduling — operational geography (not warehouse). */
+  operationalHqId: null,
+  assignedCityId: null,
+  /**
+   * Device booking allocation (per serial).
+   * shared | dedicated | general — see deviceBooking.constants.js
+   * Default general = unrestricted until Shared/Dedicated is assigned.
+   */
+  bookingAllocationType: 'general',
+  /** CampOpsClient ids allowed to book this serial (shared multi / dedicated single). */
+  bookingClientIds: [],
+  /** Monotonic fencing for lock/reservation CAS. */
+  scheduleVersion: 0,
+  currentLocationVerificationId: null,
+  /** Optional per-serial schedule overrides (null = inherit Device Master). */
+  scheduleOverrides: null,
 });

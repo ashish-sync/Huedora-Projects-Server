@@ -121,6 +121,17 @@ export async function createAsset(payload, actor) {
     nextPayload.serialNumber = normalizeSerialNumber(nextPayload.serialNumber) || undefined;
   }
 
+  // Optional Device Scheduling geo — validated only when either field is present.
+  if (nextPayload.operationalHqId != null || nextPayload.assignedCityId != null) {
+    const { assertOperationalHqCityPair } = await import('../deviceSchedule/hqCityAssert.js');
+    const geo = await assertOperationalHqCityPair({
+      hqId: nextPayload.operationalHqId,
+      cityId: nextPayload.assignedCityId,
+    });
+    nextPayload.operationalHqId = geo.hqId;
+    nextPayload.assignedCityId = geo.cityId;
+  }
+
   const assetTag = nextPayload.assetTag || (await nextSequence('assetTag', 'AST'));
   const qrCode = nextPayload.qrCode || `TYLO-${assetTag.replace(/^AST-/, '')}`;
   const asset = await Asset.create({

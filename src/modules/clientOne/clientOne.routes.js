@@ -9,7 +9,7 @@ import { multerStoredUploadFileNameWithPurpose } from '../../storage/uploadKeys.
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import { GeoCity, GeoState } from '../geo/geo.model.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
-import { assertClientOneFeature } from './clientOne.features.js';
+import { assertCanBookCamps, assertClientOneFeature } from './clientOne.features.js';
 import {
   buildCampScopeFilter,
   computeClientOneKpis,
@@ -591,6 +591,24 @@ router.get(
   }),
 );
 
+/* ── Client HQ (portal read for User Base mapping) ──────────── */
+
+router.get(
+  '/client-hqs',
+  requireClientOneSession,
+  requireFeature('campRequestLink'),
+  asyncHandler(async (req, res) => {
+    const { listClientHqs } = await import('./clientHq.service.js');
+    const clientId = req.clientOne.access?.clientId;
+    if (!clientId) {
+      res.json({ data: [] });
+      return;
+    }
+    const data = await listClientHqs(clientId, { includeInactive: false });
+    res.json({ data });
+  }),
+);
+
 /* ── User Base members (organogram) ─────────────────────────── */
 
 router.get(
@@ -773,6 +791,16 @@ router.get(
 );
 
 router.get(
+  '/geo/pin/:pin',
+  requireClientOneSession,
+  asyncHandler(async (req, res) => {
+    const { lookupProgramFormPin } = await import('../campOps/campRequestForm.service.js');
+    const result = await lookupProgramFormPin(req.params.pin);
+    res.json(result);
+  }),
+);
+
+router.get(
   '/geo/cities',
   requireClientOneSession,
   asyncHandler(async (req, res) => {
@@ -820,6 +848,228 @@ router.get(
         stateName: c.stateName || '',
       })),
     });
+  }),
+);
+
+/* ── Device booking (Client One) ─────────────────────────────── */
+
+function resolveMemberClientHqIds(req) {
+  const fromMember = Array.isArray(req.clientOne.member?.clientHqIds)
+    ? req.clientOne.member.clientHqIds.map(String).filter(Boolean)
+    : [];
+  if (fromMember.length) return fromMember;
+  // Programme SPOC / preview: use all Client HQs for the company.
+  return null;
+}
+
+router.get(
+  '/device-booking/requirements',
+  requireClientOneSession,
+  requireFeature('deviceBooking'),
+  asyncHandler(async (req, res) => {
+    const { listProgrammeDeviceRequirements } = await import(
+      '../deviceSchedule/clientMapping.js'
+    );
+    const { DeviceMaster } = await import('../devices/device.model.js');
+    const masterId = req.clientOne.access?.clientMasterId;
+    const rows = masterId ? await listProgrammeDeviceRequirements(masterId) : [];
+    const enriched = [];
+    for (const row of rows || []) {
+      const type = await DeviceMaster.findOne({ _id: row.deviceMasterId, isDeleted: false });
+      enriched.push({
+        deviceMasterId: String(row.deviceMasterId),
+        qty: Math.max(1, Number(row.qty) || 1),
+        mandatory: row.mandatory !== false,
+        deviceName: type?.name || '',
+      });
+    }
+    res.json({ data: enriched });
+  }),
+);
+
+router.get(
+  '/device-booking/availability/calendar',
+  requireClientOneSession,
+  requireFeature('deviceBooking'),
+  asyncHandler(async (req, res) => {
+    const { getTypeAvailabilityCalendar } = await import(
+      '../deviceBooking/deviceBooking.availability.js'
+    );
+    const { listClientHqs } = await import('./clientHq.service.js');
+    let clientHqIds = resolveMemberClientHqIds(req);
+    if (!clientHqIds) {
+      const all = await listClientHqs(req.clientOne.access.clientId, { includeInactive: false });
+      clientHqIds = all.map((row) => row.id);
+    }
+    if (!clientHqIds.length) {
+      throw new AppError(
+        'Map this user to a Client HQ before checking device availability',
+        400,
+        'CLIENT_HQ_REQUIRED',
+      );
+    }
+    const data = await getTypeAvailabilityCalendar({
+      clientId: req.clientOne.access.clientId,
+      clientHqIds,
+      deviceMasterId: req.query.deviceMasterId,
+      fromDate: req.query.fromDate,
+      toDate: req.query.toDate,
+      campCityId: req.query.campCityId || null,
+    });
+    res.json({ data });
+  }),
+);
+
+router.post(
+  '/device-booking/holds',
+  requireClientOneSession,
+  requireFeature('deviceBooking'),
+  asyncHandler(async (req, res) => {
+    assertCanBookCamps(req.clientOne.access, req.clientOne.member);
+    const { createSoftLockHold } = await import('../deviceBooking/deviceBooking.allocate.js');
+    const { listClientHqs } = await import('./clientHq.service.js');
+    const { listProgrammeDeviceRequirements } = await import(
+      '../deviceSchedule/clientMapping.js'
+    );
+    let clientHqIds = resolveMemberClientHqIds(req);
+    if (!clientHqIds) {
+      const all = await listClientHqs(req.clientOne.access.clientId, { includeInactive: false });
+      clientHqIds = all.map((row) => row.id);
+    }
+    if (!clientHqIds.length) {
+      throw new AppError(
+        'Map this user to a Client HQ before booking devices',
+        400,
+        'CLIENT_HQ_REQUIRED',
+      );
+    }
+
+    let requirements = Array.isArray(req.body?.requirements) ? req.body.requirements : null;
+    if (!requirements?.length) {
+      const rows = await listProgrammeDeviceRequirements(req.clientOne.access.clientMasterId);
+      requirements = (rows || []).map((row) => ({
+        deviceMasterId: String(row.deviceMasterId),
+        quantity: Math.max(1, Number(row.qty) || 1),
+      }));
+    }
+    if (!requirements.length) {
+      throw new AppError(
+        'No programme device requirements configured. Ask Tylo ops to set type + qty on Program Config.',
+        400,
+        'NO_REQUIREMENTS',
+      );
+    }
+
+    const data = await createSoftLockHold({
+      clientId: req.clientOne.access.clientId,
+      clientHqIds,
+      campDate: req.body?.campDate,
+      startTime: req.body?.startTime,
+      endTime: req.body?.endTime,
+      campCityId: req.body?.campCityId || null,
+      requirements,
+      holderId: req.clientOne.member?._id || req.clientOne.access?._id || null,
+    });
+    await writeAudit({
+      action: 'CLIENT_ONE.DEVICE_BOOKING_HOLD',
+      entityType: 'DeviceBookingHold',
+      entityId: data.softLockToken,
+      after: {
+        campDate: data.campDate,
+        reservationCount: data.reservations?.length || 0,
+      },
+      source: 'UI',
+      actorType: 'USER',
+      actorEmail: req.clientOne.member?._id
+        ? `client-one-member:${req.clientOne.member._id}`
+        : `client-one:${req.clientOne.access.accessId}`,
+      ip: req.ip,
+      requestId: req.requestId,
+    });
+    res.status(201).json({ data });
+  }),
+);
+
+router.post(
+  '/device-booking/holds/:token/confirm',
+  requireClientOneSession,
+  requireFeature('deviceBooking'),
+  asyncHandler(async (req, res) => {
+    assertCanBookCamps(req.clientOne.access, req.clientOne.member);
+    const { confirmHoldAsCamp } = await import('../deviceBooking/deviceBooking.campBridge.js');
+    const data = await confirmHoldAsCamp({
+      softLockToken: req.params.token,
+      camp: {
+        clientId: req.clientOne.access.clientId,
+        clientMasterId: req.clientOne.access.clientMasterId,
+        campDate: req.body?.campDate,
+        startTime: req.body?.startTime,
+        endTime: req.body?.endTime,
+        cityId: req.body?.cityId || req.body?.campCityId,
+        city: req.body?.city,
+        state: req.body?.state,
+        stateId: req.body?.stateId,
+        district: req.body?.district,
+        districtId: req.body?.districtId,
+        zone: req.body?.zone,
+        pincode: req.body?.pincode || req.body?.pinCode,
+        campAddress: req.body?.campAddress,
+        googlePlaceId: req.body?.googlePlaceId,
+        latitude: req.body?.latitude,
+        longitude: req.body?.longitude,
+        addressManualEntry: req.body?.addressManualEntry,
+        doctorName: req.body?.doctorName,
+        doctorCode: req.body?.doctorCode,
+        speciality: req.body?.speciality,
+        contactPersonLevel: req.body?.contactPersonLevel,
+        fieldPersonName: req.body?.fieldPersonName || req.body?.contactPersonName,
+        fieldPersonPhone: req.body?.fieldPersonPhone || req.body?.contactPersonPhone,
+        contactPersons: req.body?.contactPersons,
+        hq: req.body?.hq,
+        expectedPatients: req.body?.expectedPatients,
+        campaignType: req.body?.campaignType || req.clientOne.access.campName,
+        campName: req.body?.campName || req.clientOne.access.campName,
+        remarks: req.body?.remarks,
+      },
+      actor: {
+        _id: req.clientOne.member?._id || null,
+        email: req.clientOne.member?._id
+          ? `client-one-member:${req.clientOne.member._id}`
+          : `client-one:${req.clientOne.access.accessId}`,
+      },
+      requestId: req.requestId,
+    });
+    await writeAudit({
+      action: 'CLIENT_ONE.DEVICE_BOOKING_CONFIRM',
+      entityType: 'CampOpsCamp',
+      entityId: data.camp?.id,
+      after: {
+        campId: data.camp?.campId,
+        softLockToken: data.hold?.softLockToken,
+      },
+      source: 'UI',
+      actorType: 'USER',
+      actorEmail: req.clientOne.member?._id
+        ? `client-one-member:${req.clientOne.member._id}`
+        : `client-one:${req.clientOne.access.accessId}`,
+      ip: req.ip,
+      requestId: req.requestId,
+    });
+    res.json({ data });
+  }),
+);
+
+router.delete(
+  '/device-booking/holds/:token',
+  requireClientOneSession,
+  requireFeature('deviceBooking'),
+  asyncHandler(async (req, res) => {
+    const { releaseSoftLockHold } = await import('../deviceBooking/deviceBooking.allocate.js');
+    const data = await releaseSoftLockHold({
+      softLockToken: req.params.token,
+      reason: req.body?.reason || 'Client released soft lock',
+    });
+    res.json({ data });
   }),
 );
 

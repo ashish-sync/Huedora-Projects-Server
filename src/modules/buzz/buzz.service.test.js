@@ -140,10 +140,14 @@ test('buzz poll: create, vote, results', async () => {
     assert.equal(voted.poll.voterCount, 1);
     assert.equal(voted.poll.myOptionId, firstOpt);
     assert.equal(voted.poll.options[0].votes, 1);
+    assert.equal(voted.poll.options[0].voters?.length, 1);
+    assert.equal(voted.poll.options[0].voters[0].id, bobId);
 
     const switched = await votePoll(poll.id, bobId, { optionId: poll.poll.options[1].id });
     assert.equal(switched.poll.voterCount, 1);
     assert.equal(switched.poll.myOptionId, poll.poll.options[1].id);
+    assert.equal(switched.poll.options[0].voters?.length, 0);
+    assert.equal(switched.poll.options[1].voters?.[0]?.id, bobId);
   } finally {
     const posts = await BuzzPost.find({ authorId: { $in: [aliceId, bobId] } });
     for (const row of posts) await BuzzPost.deleteOne({ _id: row._id });

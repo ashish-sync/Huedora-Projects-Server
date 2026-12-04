@@ -98,6 +98,7 @@ export function publicMemberDto(row, { includePin = false, pin = null } = {}) {
     parentId: row.parentId ? String(row.parentId) : null,
     regions: Array.isArray(row.regions) ? row.regions.slice() : [],
     locations: Array.isArray(row.locations) ? row.locations.slice() : [],
+    clientHqIds: Array.isArray(row.clientHqIds) ? row.clientHqIds.map(String) : [],
     status: row.status === 'inactive' ? 'inactive' : 'active',
     hasPassword: Boolean(row.passwordHash),
     lastLoginAt: row.lastLoginAt || null,
@@ -397,6 +398,11 @@ export async function createMember(access, session, body = {}) {
     : '';
 
   const now = new Date().toISOString();
+  const clientHqIds = await resolveClientHqIdsForClient(
+    access.clientId,
+    body.clientHqIds,
+  );
+
   const created = await ClientOneMember.create({
     clientMasterId: access.clientMasterId,
     clientId: access.clientId,
@@ -409,6 +415,7 @@ export async function createMember(access, session, body = {}) {
     parentId: scoped.parentId,
     regions: scoped.regions,
     locations: scoped.locations,
+    clientHqIds,
     pinHash,
     passwordHash,
     status: body.status === 'inactive' ? 'inactive' : 'active',
@@ -574,9 +581,36 @@ export async function updateMember(access, session, memberId, body = {}) {
     row.locations = scoped.locations;
   }
 
+  if (body.clientHqIds !== undefined) {
+    row.clientHqIds = await resolveClientHqIdsForClient(access.clientId, body.clientHqIds);
+  }
+
   row.updatedAt = new Date().toISOString();
   await row.save();
   return publicMemberDto(row);
+}
+
+async function resolveClientHqIdsForClient(clientId, rawIds) {
+  if (rawIds == null) return [];
+  const requested = Array.isArray(rawIds)
+    ? rawIds.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  if (!requested.length) return [];
+  const { ClientHq } = await import('./clientHq.model.js');
+  const rows = await ClientHq.find({
+    clientId,
+    isDeleted: false,
+    isActive: true,
+  });
+  const allowed = new Set((rows || []).map((row) => String(row._id)));
+  const out = [];
+  for (const id of requested) {
+    if (!allowed.has(id)) {
+      throw new AppError('Client HQ is invalid for this client', 400, 'INVALID_CLIENT_HQ');
+    }
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 export async function rotateMemberPin(access, session, memberId) {
@@ -600,6 +634,157 @@ export async function rotateMemberPin(access, session, memberId) {
   row.updatedAt = new Date().toISOString();
   await row.save();
   return publicMemberDto(row, { includePin: true, pin });
+}
+
+function firstSpocEmail(raw) {
+  return String(raw || '')
+    .split(/[,;]+/)
+    .map((part) => part.trim().toLowerCase())
+    .find((part) => part.includes('@')) || '';
+}
+
+/**
+ * Upsert a Zonal User Base member from Client Master SPOC so portal login
+ * works with the same email/mobile + programme PIN without a separate invite.
+ */
+export async function ensureSpocMemberForAccess(access, master, { pinHash = '' } = {}) {
+  if (!access?._id || !master) return null;
+
+  const email = firstSpocEmail(master.spocEmail);
+  const mobile = normalizeMobile(master.spocNumber);
+  const fullName = trimStr(master.spocName) || trimStr(master.clientName) || 'Client SPOC';
+  if (!email && mobile.length < 10) return null;
+
+  const members = await ClientOneMember.find({
+    clientMasterId: access.clientMasterId,
+  });
+  let row = (members || []).find((m) => m.source === 'client_master_spoc')
+    || (email && (members || []).find((m) => trimStr(m.email).toLowerCase() === email))
+    || (mobile.length >= 10 && (members || []).find((m) => normalizeMobile(m.mobile) === mobile))
+    || null;
+
+  const now = new Date().toISOString();
+  if (row) {
+    row.fullName = fullName;
+    if (email) row.email = email;
+    if (mobile.length >= 10) row.mobile = mobile;
+    row.accessId = access.accessId || row.accessId || '';
+    row.clientId = access.clientId || row.clientId;
+    row.source = 'client_master_spoc';
+    row.status = 'active';
+    row.designation = row.designation || 'Zonal';
+    row.level = row.level || 'zonal';
+    row.parentId = null;
+    if (pinHash) {
+      await assertPinHashAvailable(pinHash, {
+        excludeMemberId: row._id,
+        excludeAccessId: access._id,
+      });
+      row.pinHash = pinHash;
+      row.failedAttempts = 0;
+      row.lockedUntil = null;
+    }
+    row.updatedAt = now;
+    await row.save();
+    return row;
+  }
+
+  if (mobile.length >= 10) {
+    const mobileClash = await ClientOneMember.findOne({
+      clientId: access.clientId,
+      mobile,
+    });
+    if (mobileClash && String(mobileClash.clientMasterId) !== String(access.clientMasterId)) {
+      throw new AppError('SPOC mobile is already used by another Client One programme', 409, 'MOBILE_IN_USE');
+    }
+    if (mobileClash) {
+      row = mobileClash;
+      row.fullName = fullName;
+      if (email) row.email = email;
+      row.accessId = access.accessId || '';
+      row.source = 'client_master_spoc';
+      row.status = 'active';
+      if (pinHash) {
+        await assertPinHashAvailable(pinHash, {
+          excludeMemberId: row._id,
+          excludeAccessId: access._id,
+        });
+        row.pinHash = pinHash;
+        row.failedAttempts = 0;
+        row.lockedUntil = null;
+      }
+      row.updatedAt = now;
+      await row.save();
+      return row;
+    }
+  }
+
+  if (pinHash) {
+    await assertPinHashAvailable(pinHash, { excludeAccessId: access._id });
+  } else {
+    const minted = await mintUniqueMemberPin({ excludeAccessId: access._id });
+    pinHash = minted.pinHash;
+  }
+
+  return ClientOneMember.create({
+    clientMasterId: access.clientMasterId,
+    clientId: access.clientId,
+    accessId: access.accessId,
+    fullName,
+    mobile: mobile.length >= 10 ? mobile : '',
+    email,
+    designation: 'Zonal',
+    level: 'zonal',
+    parentId: null,
+    regions: [],
+    locations: [],
+    pinHash,
+    passwordHash: '',
+    status: 'active',
+    failedAttempts: 0,
+    lockedUntil: null,
+    lastLoginAt: null,
+    source: 'client_master_spoc',
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+/**
+ * Find active Client One access whose Client Master SPOC matches the login identifier,
+ * then verify the programme PIN hash.
+ */
+export async function findAccessBySpocIdentifierAndPinHash(rawIdentifier, pinHash) {
+  if (!pinHash) return null;
+  const id = normalizeClientOneLoginIdentifier(rawIdentifier);
+  if (!id) return null;
+
+  const { CampOpsClientMaster } = await import('../campOps/campOps.model.js');
+  const masters = await CampOpsClientMaster.find({ isDeleted: false });
+  const matched = (masters || []).filter((master) => {
+    if (id.kind === 'email') {
+      const emails = String(master.spocEmail || '')
+        .split(/[,;]+/)
+        .map((part) => part.trim().toLowerCase())
+        .filter(Boolean);
+      return emails.includes(id.value);
+    }
+    const phone = normalizeMobile(master.spocNumber);
+    if (phone.length < 10) return false;
+    const last10 = id.value.length > 10 ? id.value.slice(-10) : id.value;
+    return phone === id.value || phone.slice(-10) === last10 || phone.endsWith(last10);
+  });
+
+  for (const master of matched) {
+    const access = await ClientOneAccess.findOne({
+      clientMasterId: master._id,
+      isActive: true,
+      revokedAt: null,
+    });
+    if (!access || access.pinHash !== pinHash) continue;
+    return { access, master };
+  }
+  return null;
 }
 
 export async function findActiveMemberByPinHash(pinHash, { accessId = '' } = {}) {

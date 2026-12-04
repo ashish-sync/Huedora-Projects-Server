@@ -362,7 +362,25 @@ export async function createCampEnsuringNoDuplicate(CampModel, doc, { client = n
         conflict.code = 'CAMP_ID_CONFLICT';
         throw conflict;
       }
-      return CampModel.create(doc);
+      const created = await CampModel.create(doc);
+      // Need-basis device snapshot — no-op when client mapping is not configured.
+      try {
+        const { syncCampDeviceRequirementSnapshot } = await import(
+          '../deviceSchedule/clientMapping.js'
+        );
+        await syncCampDeviceRequirementSnapshot(created);
+        if (
+          Array.isArray(created.deviceRequirementsSnapshot)
+          && (created.deviceRequirementsSnapshot.length
+            || created.serviceModelMappingStatus
+            || created.deviceAllocationStatus)
+        ) {
+          await created.save();
+        }
+      } catch (snapErr) {
+        console.warn('[device-schedule] camp snapshot skipped:', snapErr?.message || snapErr);
+      }
+      return created;
     };
 
     try {

@@ -27,7 +27,7 @@ export const CLIENT_MASTER_HEADERS = [
   'SPOC Name',
   'SPOC Number',
   'SPOC Email Address',
-  'Request Timeline',
+  'Booking Notice',
   'Assigned User Login Emails',
   'Executed Camp Unit',
   'Cancelled Camp Unit',
@@ -106,7 +106,7 @@ const IMPORT_ALIASES = {
   spocName: ['SPOC Name', 'spocName'],
   spocNumber: ['SPOC Number', 'spocNumber'],
   spocEmail: ['SPOC Email Address', 'SPOC Email', 'spocEmail'],
-  requestTimeline: ['Request Timeline', 'requestTimeline'],
+  requestTimeline: ['Booking Notice', 'Request Timeline', 'requestTimeline', 'bookingNotice'],
   assignedUserEmails: [
     'Assigned User Login Emails',
     'Assigned user login emails',
@@ -491,7 +491,7 @@ export function clientMasterToExcelRow(record, billing = {}, client = null) {
     record.spocName || '',
     record.spocNumber || '',
     record.spocEmail || '',
-    record.requestTimeline || '',
+    record.requestTimeline || 'Minimum 18 working hours',
     Array.isArray(record.assignedUserEmails)
       ? record.assignedUserEmails.join(', ')
       : (record.assignedUserEmails || ''),

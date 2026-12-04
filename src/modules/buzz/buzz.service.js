@@ -141,7 +141,7 @@ function isPollClosed(post, nowMs = Date.now()) {
   return Number.isFinite(closesAt) && nowMs >= closesAt;
 }
 
-function pollResults(post, viewerId) {
+function pollResults(post, viewerId, authorMap = null) {
   const options = Array.isArray(post.pollOptions) ? post.pollOptions : [];
   const votes = Array.isArray(post.pollVotes) ? post.pollVotes : [];
   const allowMultiple = post.pollAllowMultiple === true;
@@ -156,17 +156,33 @@ function pollResults(post, viewerId) {
   ];
   // Percent = share of voters who chose the option (multi can sum > 100%).
   const denom = voterCount || 0;
+  const personFor = (userId) => {
+    const id = asId(userId);
+    if (!id) return null;
+    return authorMap?.get(id) || fallbackPerson(id);
+  };
   return {
     allowMultiple,
     closesAt,
     isClosed: closed,
     options: options.map((opt) => {
-      const count = votes.filter((v) => asId(v.optionId) === asId(opt.id)).length;
+      const optionId = asId(opt.id);
+      const optionVotes = votes.filter((v) => asId(v.optionId) === optionId);
+      const seen = new Set();
+      const voters = [];
+      for (const vote of optionVotes) {
+        const uid = asId(vote.userId);
+        if (!uid || seen.has(uid)) continue;
+        seen.add(uid);
+        const person = personFor(uid);
+        if (person) voters.push(person);
+      }
       return {
-        id: asId(opt.id),
+        id: optionId,
         text: String(opt.text || ''),
-        votes: count,
-        percent: denom ? Math.round((count / denom) * 100) : 0,
+        votes: optionVotes.length,
+        percent: denom ? Math.round((optionVotes.length / denom) * 100) : 0,
+        voters,
       };
     }),
     totalVotes: votes.length,
@@ -180,14 +196,19 @@ function fallbackPerson(id) {
   return { id: asId(id), fullName: 'Colleague', designation: '' };
 }
 
-export function serializePost(post, { author = null, viewerId = '', likers = null } = {}) {
+export function serializePost(post, {
+  author = null,
+  viewerId = '',
+  likers = null,
+  authorMap = null,
+} = {}) {
   if (!post) return null;
   const likedIds = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
   const viewedBy = Array.isArray(post.viewedBy) ? post.viewedBy.map(asId).filter(Boolean) : [];
   const type = String(post.type || 'post');
   const likedByPeople = Array.isArray(likers)
     ? likers.filter(Boolean)
-    : likedIds.map((id) => fallbackPerson(id));
+    : likedIds.map((id) => authorMap?.get(id) || fallbackPerson(id));
   const ownerId = asId(post.authorId);
   const viewer = asId(viewerId);
   const isMine = Boolean(viewer && ownerId && viewer === ownerId);
@@ -195,7 +216,7 @@ export function serializePost(post, { author = null, viewerId = '', likers = nul
   const isAnonymous = post.isAnonymous === true && (type === 'post' || type === 'poll');
   const resolvedAuthor = isAnonymous
     ? chhupaRustamAuthor(isMine ? ownerId : '')
-    : (author || (ownerId ? { id: ownerId, fullName: 'Colleague', designation: '' } : null));
+    : (author || (ownerId ? (authorMap?.get(ownerId) || { id: ownerId, fullName: 'Colleague', designation: '' }) : null));
   const base = {
     id: asId(post._id),
     type,
@@ -214,19 +235,28 @@ export function serializePost(post, { author = null, viewerId = '', likers = nul
     updatedAt: post.updatedAt || null,
   };
   if (type === 'poll') {
-    base.poll = pollResults(post, viewerId);
+    base.poll = pollResults(post, viewerId, authorMap);
   }
   return base;
 }
 
+function collectPollVoterIds(post) {
+  if (String(post?.type || '') !== 'poll') return [];
+  return (Array.isArray(post.pollVotes) ? post.pollVotes : [])
+    .map((vote) => asId(vote.userId))
+    .filter(Boolean);
+}
+
 async function serializePostDetailed(post, viewerId) {
   const likedIds = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
-  const authorMap = await loadAuthorMap([post.authorId, ...likedIds]);
+  const voterIds = collectPollVoterIds(post);
+  const authorMap = await loadAuthorMap([post.authorId, ...likedIds, ...voterIds]);
   const likers = likedIds.map((id) => authorMap.get(id) || fallbackPerson(id));
   return serializePost(post, {
     author: authorMap.get(asId(post.authorId)),
     viewerId: asId(viewerId),
     likers,
+    authorMap,
   });
 }
 
@@ -265,10 +295,22 @@ export async function listFeed(viewerId, { page = 1, limit = FEED_DEFAULT } = {}
     BuzzPost.countDocuments(filter),
   ]);
 
-  const authorMap = await loadAuthorMap(rows.map((row) => row.authorId));
-  const data = rows.map((row) =>
-    serializePost(row, { author: authorMap.get(asId(row.authorId)), viewerId: selfId }),
-  );
+  const peopleIds = [];
+  for (const row of rows) {
+    peopleIds.push(row.authorId);
+    for (const likedId of Array.isArray(row.likedBy) ? row.likedBy : []) peopleIds.push(likedId);
+    for (const voterId of collectPollVoterIds(row)) peopleIds.push(voterId);
+  }
+  const authorMap = await loadAuthorMap(peopleIds);
+  const data = rows.map((row) => {
+    const likedIds = Array.isArray(row.likedBy) ? row.likedBy.map(asId).filter(Boolean) : [];
+    return serializePost(row, {
+      author: authorMap.get(asId(row.authorId)),
+      viewerId: selfId,
+      likers: likedIds.map((id) => authorMap.get(id) || fallbackPerson(id)),
+      authorMap,
+    });
+  });
   return { data, total, page: pageNum, limit: pageSize };
 }
 

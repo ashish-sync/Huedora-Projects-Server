@@ -243,7 +243,7 @@ async function ensureClientMaster(client) {
     campDuration: '3 Hours',
     spocName: 'SPOC Demo',
     spocNumber: '9998887776',
-    requestTimeline: '7 days',
+    requestTimeline: 'Minimum 18 working hours',
     isActive: true,
   });
 }

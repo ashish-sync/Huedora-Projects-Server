@@ -24,7 +24,11 @@ import {
   classifyPunctualityBucket,
 } from '../dashboards/campQuality.metrics.js';
 import { ClientOneAccess, ClientOneMember } from './clientOne.model.js';
-import { normalizeClientOneFeatures } from './clientOne.features.js';
+import {
+  canBookCamps,
+  normalizeCampBookers,
+  normalizeClientOneFeatures,
+} from './clientOne.features.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 
 const PIN_LENGTH = 6;
@@ -167,19 +171,76 @@ export function publicAccessSummary(row) {
     rotatedAt: row.rotatedAt || null,
     lastLoginAt: row.lastLoginAt || null,
     features: normalizeClientOneFeatures(row.features),
+    campBookers: normalizeCampBookers(row.campBookers),
+    deviceGeoGrants: Array.isArray(row.deviceGeoGrants) ? row.deviceGeoGrants : [],
     ...clientOnePublicUrls(row.accessId),
   };
 }
 
-export async function updateClientOneAccessFeatures(masterId, featuresPatch = {}) {
+export async function updateClientOneAccessFeatures(
+  masterId,
+  featuresPatch = {},
+  { deviceGeoGrants, campBookers } = {},
+) {
   const row = await findActiveAccessForMaster(masterId);
   if (!row) throw new AppError('Client One access is not active for this programme', 404, 'NOT_FOUND');
   row.features = normalizeClientOneFeatures({
     ...normalizeClientOneFeatures(row.features),
     ...featuresPatch,
   });
+  if (campBookers !== undefined) {
+    row.campBookers = normalizeCampBookers(campBookers);
+  }
+  if (deviceGeoGrants !== undefined) {
+    const next = Array.isArray(deviceGeoGrants) ? deviceGeoGrants : [];
+    const { assertClientAllowsHqCity, listClientDeviceGeoGrants } = await import(
+      '../deviceSchedule/clientMapping.js'
+    );
+    const clientGrants = await listClientDeviceGeoGrants(row.clientId);
+    // When client has authorised locations, programme restrictions may only narrow.
+    if (clientGrants?.length) {
+      for (const grant of next) {
+        const allowed = await assertClientAllowsHqCity(row.clientId, grant?.hqId, grant?.cityId);
+        if (!allowed.allowed) {
+          throw new AppError(
+            'Client One location restrictions can only narrow the client authorised HQ/City set',
+            409,
+            'CLIENT_ONE_GEO_NARROW_ONLY',
+          );
+        }
+      }
+    }
+    row.deviceGeoGrants = next.map((g) => ({
+      hqId: g.hqId,
+      cityId: g.cityId,
+      hqName: g.hqName || '',
+      cityName: g.cityName || '',
+    }));
+  }
   await row.save();
   return row;
+}
+
+/**
+ * Client One location check: inherit client grants by default; optional access
+ * deviceGeoGrants may only further narrow.
+ */
+export async function assertClientOneDeviceGeoAllowed(access, hqId, cityId) {
+  if (!access?.clientId || !hqId || !cityId) {
+    return { allowed: true, reason: 'NOT_APPLICABLE' };
+  }
+  const { assertClientAllowsHqCity } = await import('../deviceSchedule/clientMapping.js');
+  const clientGate = await assertClientAllowsHqCity(access.clientId, hqId, cityId);
+  if (!clientGate.allowed) return clientGate;
+  const narrow = Array.isArray(access.deviceGeoGrants) ? access.deviceGeoGrants : [];
+  if (!narrow.length) return { allowed: true, reason: 'INHERIT_CLIENT_GEO' };
+  const ok = narrow.some(
+    (row) => String(row.hqId) === String(hqId) && String(row.cityId) === String(cityId),
+  );
+  return {
+    allowed: ok,
+    reason: ok ? 'ACCESS_GEO_ALLOWED' : 'ACCESS_GEO_RESTRICTED',
+  };
 }
 
 export async function findActiveAccessForMaster(clientMasterId) {
@@ -227,6 +288,15 @@ export async function mintOrRotateClientOneAccess(master, actor = {}, { rotate =
       dirty = true;
     }
     if (dirty) await existing.save();
+    // Keep SPOC login identity in sync even when access already exists.
+    try {
+      const { ensureSpocMemberForAccess } = await import('./clientOne.members.js');
+      await ensureSpocMemberForAccess(existing, master, {
+        pinHash: existing.pinHash || '',
+      });
+    } catch {
+      /* SPOC incomplete — access still usable once User Base is set up */
+    }
     return {
       access: existing,
       pin: null,
@@ -270,6 +340,12 @@ export async function mintOrRotateClientOneAccess(master, actor = {}, { rotate =
     existing.isActive = true;
     existing.revokedAt = null;
     await existing.save();
+    try {
+      const { ensureSpocMemberForAccess } = await import('./clientOne.members.js');
+      await ensureSpocMemberForAccess(existing, master, { pinHash });
+    } catch {
+      /* SPOC incomplete */
+    }
     return {
       access: existing,
       pin,
@@ -293,6 +369,13 @@ export async function mintOrRotateClientOneAccess(master, actor = {}, { rotate =
     failedAttempts: 0,
     features: normalizeClientOneFeatures(null),
   });
+
+  try {
+    const { ensureSpocMemberForAccess } = await import('./clientOne.members.js');
+    await ensureSpocMemberForAccess(created, master, { pinHash });
+  } catch {
+    /* SPOC incomplete */
+  }
 
   return {
     access: created,
@@ -397,7 +480,24 @@ export async function verifyClientOnePin({
     throw new AppError('Enter your 6-digit PIN or password', 400, 'VALIDATION_ERROR');
   }
 
-  const member = await findActiveMemberByLoginIdentifier(rawIdentifier, { accessId });
+  let member = await findActiveMemberByLoginIdentifier(rawIdentifier, { accessId });
+
+  // Fallback: Client Master SPOC + programme PIN (same values ops set under SPOC & Communication).
+  if (!member && usingPin) {
+    const { findAccessBySpocIdentifierAndPinHash, ensureSpocMemberForAccess } = await import(
+      './clientOne.members.js'
+    );
+    const matched = await findAccessBySpocIdentifierAndPinHash(rawIdentifier, pinHash);
+    if (matched?.access) {
+      if (trimStr(accessId) && trimStr(matched.access.accessId) !== trimStr(accessId)) {
+        throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
+      }
+      member = await ensureSpocMemberForAccess(matched.access, matched.master, {
+        pinHash: matched.access.pinHash,
+      });
+    }
+  }
+
   if (!member) {
     throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
   }
@@ -405,9 +505,18 @@ export async function verifyClientOnePin({
     throw new AppError('Too many attempts. Try again later.', 429, 'PIN_LOCKED');
   }
 
+  let access = await findActiveAccessForMaster(member.clientMasterId)
+    || (trimStr(accessId) ? await getAccessByAccessId(accessId) : null)
+    || (member.accessId ? await getAccessByAccessId(member.accessId) : null);
+
   let ok = false;
   if (usingPin) {
     ok = member.pinHash === pinHash;
+    // Accept programme PIN for the SPOC/User Base member on this access.
+    if (!ok && access?.pinHash && access.pinHash === pinHash) {
+      ok = true;
+      member.pinHash = pinHash;
+    }
   } else {
     ok = await verifyClientOnePassword(rawPassword, member.passwordHash);
   }
@@ -415,10 +524,6 @@ export async function verifyClientOnePin({
     await registerFailedMemberPin(member);
     throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
   }
-
-  const access = await findActiveAccessForMaster(member.clientMasterId)
-    || (trimStr(accessId) ? await getAccessByAccessId(accessId) : null)
-    || (member.accessId ? await getAccessByAccessId(member.accessId) : null);
   if (!access || access.isActive === false || access.revokedAt) {
     throw new AppError('Programme access is not active', 403, 'ACCESS_INACTIVE');
   }
@@ -435,6 +540,8 @@ export async function verifyClientOnePin({
 
 export function signClientOneSession(access, { preview = false, actor = null, master = null, member = null } = {}) {
   const features = normalizeClientOneFeatures(access.features);
+  const campBookers = normalizeCampBookers(access.campBookers);
+  const bookCampsAllowed = canBookCamps(access, member);
   const isPreview = preview === true;
   const keys = master ? programmeKeysFromMaster(master) : null;
   const displayName = trimStr(keys?.displayName)
@@ -476,6 +583,7 @@ export function signClientOneSession(access, { preview = false, actor = null, ma
       parentId: member.parentId ? String(member.parentId) : null,
       regions: Array.isArray(member.regions) ? member.regions : [],
       locations: Array.isArray(member.locations) ? member.locations : [],
+      clientHqIds: Array.isArray(member.clientHqIds) ? member.clientHqIds.map(String) : [],
       status: member.status === 'inactive' ? 'inactive' : 'active',
     }
     : null;
@@ -493,10 +601,14 @@ export function signClientOneSession(access, { preview = false, actor = null, ma
       accessId: access.accessId,
       clientMasterId: String(access.clientMasterId),
       features,
+      campBookers,
+      canBookCamps: bookCampsAllowed,
       member: memberDto,
     },
     member: memberDto,
     features,
+    campBookers,
+    canBookCamps: bookCampsAllowed,
   };
 }
 

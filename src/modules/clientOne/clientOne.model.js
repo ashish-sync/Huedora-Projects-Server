@@ -25,6 +25,18 @@ export const ClientOneAccess = defineCollection('client_one_access', {
   lastLoginAt: null,
   /** Per-programme Client One feature gates (staff-configurable). */
   features: null,
+  /**
+   * Organogram levels allowed to book camps (User Base).
+   * Main login is gated by Portal permissions (deviceBooking).
+   * Shape: { zonal, regional, area, territory } — booleans.
+   */
+  campBookers: null,
+  /**
+   * Optional device booking HQ/City restrictions for this programme access.
+   * Empty = inherit all client-authorised locations (may only narrow, never expand).
+   * Shape: [{ hqId, cityId, hqName, cityName }]
+   */
+  deviceGeoGrants: [],
 });
 
 /**
@@ -56,5 +68,9 @@ export const ClientOneMember = defineCollection('client_one_members', {
   lastLoginAt: null,
   createdByMemberId: null,
   createdByAccessId: '',
+  /** client_master_spoc | '' — SPOC synced from Client Master for portal login */
+  source: '',
+  /** Mapped Client HQ ids (Client One) — not Device / HCW bases. */
+  clientHqIds: [],
   updatedAt: null,
 });

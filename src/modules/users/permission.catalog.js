@@ -19,6 +19,13 @@ export const ACCESS_ACTIONS = [
   { id: 'manageFinance', label: 'Accounts' },
   { id: 'manageHiring', label: 'Recruitment & HR' },
   { id: 'manageOther', label: 'System Admin (Other)' },
+  { id: 'book', label: 'Book' },
+  { id: 'manage', label: 'Manage' },
+  { id: 'transfer', label: 'Transfer' },
+  { id: 'block', label: 'Block Calendar' },
+  { id: 'override', label: 'Override' },
+  { id: 'verifyLocation', label: 'Verify Location' },
+  { id: 'hqMaster', label: 'HQ Master' },
 ];
 
 function withAll(actions) {
@@ -164,6 +171,21 @@ export const MODULE_ACCESS_CATALOG = [
     description: 'Cross-module review and alerts',
     actions: withAll({
       view: [PERMISSIONS.DASHBOARDS_READ, PERMISSIONS.NOTIFICATIONS_READ],
+    }),
+  },
+  {
+    id: 'deviceSchedule',
+    label: 'Device Scheduling',
+    description: 'Device availability, booking, HQ/City verification, and calendar blocks',
+    actions: withAll({
+      view: [PERMISSIONS.DEVICE_SCHEDULE_READ],
+      book: [PERMISSIONS.DEVICE_SCHEDULE_BOOK],
+      manage: [PERMISSIONS.DEVICE_SCHEDULE_MANAGE],
+      transfer: [PERMISSIONS.DEVICE_SCHEDULE_TRANSFER],
+      block: [PERMISSIONS.DEVICE_SCHEDULE_BLOCK],
+      override: [PERMISSIONS.DEVICE_SCHEDULE_OVERRIDE],
+      verifyLocation: [PERMISSIONS.DEVICE_SCHEDULE_VERIFY_LOCATION],
+      hqMaster: [PERMISSIONS.HQ_MASTER],
     }),
   },
 ];
