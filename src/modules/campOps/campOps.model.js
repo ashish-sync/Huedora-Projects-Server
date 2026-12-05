@@ -162,7 +162,13 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   cancelledBy: '',
   /** ISO timestamp when the camp was cancelled (Tylo or Client). */
   cancelledAt: null,
+  /** Whatsapp | Email | Call | Others — how cancellation was communicated. */
+  cancellationSource: '',
+  /** Free text when cancellationSource is Others. */
+  cancellationSourceOther: '',
   remarks: '',
+  /** Short sticky note from Assignment — visible on Execution & Financial. */
+  assignmentNote: '',
   createdById: null,
   createdByEmail: '',
   approvedById: null,

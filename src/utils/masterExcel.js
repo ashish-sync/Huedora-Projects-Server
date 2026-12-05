@@ -1,7 +1,7 @@
 import path from 'path';
 import XLSX from 'xlsx';
 import { asyncHandler, AppError } from './helpers.js';
-import { sendCsv, sendExcel } from './excelExport.js';
+import { sendCsv, sendExcel, sendMultiSheetExcel } from './excelExport.js';
 import { logMemory, withMemoryLog } from './memory.js';
 import {
   MAX_SPREADSHEET_UPLOAD_BYTES,
@@ -25,7 +25,8 @@ import { importAppError } from './importErrors.js';
  * ------------------------------
  * Upload .csv (preferred) or Excel (.xlsx / .xls / .xlsb) → validate → save temp →
  * stream/read → validate rows → batch insert (500) → clear batch memory → summary → delete temp.
- * Cap size and row count so we never load an oversized workbook into heap. Samples are CSV-only.
+ * Cap size and row count so we never load an oversized workbook into heap.
+ * Samples default to CSV; set excel.sampleSheets for multi-sheet .xlsx samples (e.g. Products).
  * Bulk exports may still use Excel.
  */
 
@@ -45,6 +46,16 @@ export function sampleCsvFilename(name) {
     .replace(/\.csv$/i, '')
     .replace(/_Sample$/i, '');
   return `${base}_Sample.csv`;
+}
+
+export function sampleXlsxFilename(name) {
+  const base = String(name || 'master')
+    .replace(/\.xlsx$/i, '')
+    .replace(/\.xlsb$/i, '')
+    .replace(/\.xls$/i, '')
+    .replace(/\.csv$/i, '')
+    .replace(/_Sample$/i, '');
+  return `${base}_Sample.xlsx`;
 }
 
 /** @deprecated Prefer validateUploadedImportFile — kept for callers checking memory uploads. */
@@ -157,6 +168,8 @@ export function attachMasterExcelRoutes(router, opts) {
     rowFromDoc,
     prepareExportDocs,
     sampleRows = [],
+    sampleSheets = null,
+    sampleFilename = '',
     importColumns,
     sort = 'name',
   } = excel;
@@ -186,6 +199,14 @@ export function attachMasterExcelRoutes(router, opts) {
     `/${routePath}/sample`,
     canRead,
     asyncHandler(async (_req, res) => {
+      if (Array.isArray(sampleSheets) && sampleSheets.length) {
+        sendMultiSheetExcel(
+          res,
+          sampleFilename || sampleXlsxFilename(filename),
+          sampleSheets,
+        );
+        return;
+      }
       sendCsv(res, sampleCsvFilename(filename), sampleColumnHeaders, sampleRows);
     })
   );

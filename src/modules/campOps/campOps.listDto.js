@@ -61,6 +61,7 @@ const LIST_KEEP = new Set([
   'isReviewOverdue',
   'submittedAt',
   'informationRequestNote',
+  'assignmentNote',
   'rejectionReason',
   'alertLevel',
   'alertReason',

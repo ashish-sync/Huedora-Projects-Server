@@ -109,6 +109,7 @@ import {
   PRODUCT_IMPORT_COLUMNS,
   PRODUCT_SAMPLE_HEADERS,
   PRODUCT_SAMPLE_ROWS,
+  buildProductSampleSheets,
 } from './products.excel.js';
 import {
   EXPENSE_CATEGORY_HEADERS,
@@ -1118,6 +1119,8 @@ registerMasterCrud({
     preserveImportCode: true,
     headers: PRODUCT_EXPORT_HEADERS,
     sampleHeaders: PRODUCT_SAMPLE_HEADERS,
+    sampleFilename: 'Products_Sample.xlsx',
+    sampleSheets: buildProductSampleSheets(),
     prepareExportDocs: async (docs) => {
       const uoms = await LogisticsUom.find({ isDeleted: false });
       const byId = Object.fromEntries(uoms.map((u) => [String(u._id), u]));
@@ -1139,13 +1142,15 @@ registerMasterCrud({
           : r.trackingKind === 'Batch'
             ? 'Batch'
             : 'Serial Number';
+      const cascade = decomposeProductTypeForExport(r.productType, r.productClassification);
       return [
-        r.productType,
+        cascade.classification,
+        cascade.categoryKind,
         r.productCategory || '',
-        r.code,
         r.brand || r.manufacturer,
         r.model || r.partNumber || '',
         r.name || '',
+        r.code,
         uomLabel,
         tracking,
         r.expiryApplicable ? 'Yes' : 'No',
@@ -1171,7 +1176,31 @@ registerMasterCrud({
       delete body.uom;
       delete body.uomName;
       delete body.uomCode;
+
+      const classificationRaw = trimStr(body.productClassification);
+      const categoryKindRaw = trimStr(body.productCategoryKind);
+      if (classificationRaw || categoryKindRaw) {
+        const composed = composeProductTypeFromCascade(
+          classificationRaw || 'Medical',
+          categoryKindRaw
+        );
+        if (composed) {
+          body.productType = composed;
+        } else if (categoryKindRaw) {
+          // Legacy samples put product type in the Product Category column.
+          const asType = resolveProductType(categoryKindRaw);
+          if (asType && IN_OUT_PRODUCT_TYPES.includes(asType)) {
+            body.productType = asType;
+          }
+        }
+      }
       body.productType = resolveProductType(body.productType) || body.productType;
+      if (classificationRaw) {
+        body.productClassification = resolveProductClassificationValue(
+          classificationRaw,
+          body.productType
+        );
+      }
       if (body.productType === 'Medical Device') {
         body.productCategory =
           resolveMedicalDeviceProductCategory(body.productCategory) || 'BMD';
@@ -1664,6 +1693,28 @@ function composeProductTypeFromCascade(classification, categoryKind) {
   if (kindNorm === 'Spare Part') return 'Spare Part';
   if (kindNorm === 'Other') return 'Other';
   return '';
+}
+
+/** Split stored productType (+ classification) for export columns. */
+function decomposeProductTypeForExport(productType, productClassification = '') {
+  const type = resolveProductType(productType);
+  const storedCls = resolveProductClassificationValue(productClassification, type);
+  if (type === 'Medical Device') {
+    return { classification: 'Medical', categoryKind: 'Device' };
+  }
+  if (type === 'Non-Medical Device') {
+    return { classification: 'Non-Medical', categoryKind: 'Device' };
+  }
+  let categoryKind = 'Other';
+  if (type === 'Peripheral') categoryKind = 'Peripheral';
+  else if (type === 'Document') categoryKind = 'Document';
+  else if (type === 'Consumable') categoryKind = 'Consumable';
+  else if (type === 'Spare Part') categoryKind = 'Spare Part';
+  else if (type === 'Other') categoryKind = 'Other';
+  return {
+    classification: storedCls || 'Medical',
+    categoryKind,
+  };
 }
 
 function resolveInventoryType(raw) {

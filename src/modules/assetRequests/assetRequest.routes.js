@@ -47,6 +47,7 @@ import { scopeApproversToSubjectManagers } from '../notifications/notificationRe
 import { User } from '../users/user.model.js';
 import { Role } from '../users/role.model.js';
 import { sendExcel } from '../../utils/excelExport.js';
+import { normalizeTimeOfDay } from '../../utils/dateFormat.js';
 import {
   productPhotoUpload,
   reimbursementBillUpload,
@@ -810,6 +811,39 @@ function isLogistics(type) {
   return type === 'LOGISTICS' || type === 'MOVEMENT';
 }
 
+/**
+ * Build Hiring engagementDateTime from camp schedule as IST wall clock.
+ * Prevents date-only / UTC ISO values that display as 5:30 AM/PM in IST.
+ */
+function formatHiringEngagementFromCamp(campDate, startTime) {
+  const dateIso = String(campDate || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return '';
+  const time = normalizeTimeOfDay(startTime) || '09:00';
+  return `${dateIso}T${time}:00+05:30`;
+}
+
+function engagementNeedsCampSchedule(value) {
+  const text = String(value || '').trim();
+  if (!text) return true;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return true;
+  if (/T00:00:00(\.\d+)?Z$/i.test(text)) return true;
+  if (/T12:00:00(\.\d+)?Z$/i.test(text)) return true;
+  return !/\+05:30$/.test(text) && !/T\d{2}:\d{2}/.test(text);
+}
+
+async function resolveHiringEngagementDateTime(details = {}) {
+  const campRecordId = String(details.campRecordId || '').trim();
+  const current = String(details.engagementDateTime || '').trim();
+  if (!campRecordId || !engagementNeedsCampSchedule(current)) {
+    return current;
+  }
+  const camp = await CampOpsCamp.findOne({ _id: campRecordId, isDeleted: false })
+    .select('campDate startTime')
+    .lean();
+  if (!camp) return current;
+  return formatHiringEngagementFromCamp(camp.campDate, camp.startTime) || current;
+}
+
 /** Mark Camp One assignment status when a Hiring Request is submitted from a camp. */
 async function markCampHiringRequested(request) {
   const campRecordId = String(request?.campRecordId || '').trim();
@@ -1386,6 +1420,9 @@ router.post(
 
     const details = pickDetails(req.body);
     validateTypeDetails(requestType, details);
+    if (requestType === 'HIRING') {
+      details.engagementDateTime = await resolveHiringEngagementDateTime(details);
+    }
     if (requestType === 'REIMBURSEMENT') {
       const expenseCategory = await LogisticsExpenseCategory.findOne({
         name: details.expenseCategory,

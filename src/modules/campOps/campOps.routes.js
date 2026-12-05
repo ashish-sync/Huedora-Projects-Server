@@ -1004,6 +1004,7 @@ function campPayloadFromBody(body, existing = null, client = null, options = {})
       ? trimStr(body.source)
       : existing?.source || 'dashboard',
     remarks: trimStr(body.remarks ?? existing?.remarks),
+    assignmentNote: trimStr(body.assignmentNote ?? existing?.assignmentNote).slice(0, 280),
     ...lifecyclePayloadFromBody(body, existing, {
       pricing: options.pricing || null,
       allowExplicitExecutionStatus: options.allowExplicitExecutionStatus === true,
@@ -3142,7 +3143,10 @@ router.post(
         reasonCategory,
         subReason,
         closureRemarks,
-        chargeableStatus: trimStr(req.body?.chargeableStatus),
+        chargeableStatus: trimStr(req.body?.chargeableStatus) || trimStr(camp.chargeableStatus),
+        cancelledAt: trimStr(req.body?.cancelledAt),
+        cancellationSource: trimStr(req.body?.cancellationSource),
+        cancellationSourceOther: trimStr(req.body?.cancellationSourceOther),
         actor: actor(req),
       });
     } catch (err) {

@@ -203,6 +203,18 @@ export function canCloseCampRecord(camp = {}) {
   return true;
 }
 
+const CANCELLATION_SOURCES = new Set(['Whatsapp', 'Email', 'Call', 'Others']);
+
+function resolveCancelledAt(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return new Date().toISOString();
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new Error('Enter a valid cancellation date and time');
+  }
+  return parsed.toISOString();
+}
+
 export function applyCampClosure(camp, {
   closureType,
   reasonCategory,
@@ -211,6 +223,9 @@ export function applyCampClosure(camp, {
   closureReasonCode,
   closureRemarks = '',
   chargeableStatus,
+  cancelledAt,
+  cancellationSource,
+  cancellationSourceOther,
   actor,
 } = {}) {
   const resolved = resolveClosureSelection({
@@ -230,10 +245,18 @@ export function applyCampClosure(camp, {
   }
 
   const stage = String(camp?.lifecycleStage || 'request').trim();
-  const nextChargeableStatus = String(chargeableStatus ?? '').trim();
+  // Prefer body value, else keep Chargeable Status already set on the Execution form.
+  const nextChargeableStatus = String(chargeableStatus ?? camp.chargeableStatus ?? '').trim();
   if (stage === 'execution') {
     if (!CHARGEABLE_STATUSES.includes(nextChargeableStatus)) {
-      throw new Error('Select Chargeable Status');
+      throw new Error('Set Chargeable Status on the camp before cancelling');
+    }
+    const source = String(cancellationSource || '').trim();
+    if (!CANCELLATION_SOURCES.has(source)) {
+      throw new Error('Select cancellation source');
+    }
+    if (source === 'Others' && !String(cancellationSourceOther || '').trim()) {
+      throw new Error('Specify the cancellation source');
     }
   }
 
@@ -274,7 +297,11 @@ export function applyCampClosure(camp, {
 
   camp.status = 'cancelled';
   camp.cancelledBy = resolved.closureType === 'Cancelled by Client' ? 'brand' : 'khw';
-  camp.cancelledAt = new Date().toISOString();
+  camp.cancelledAt = resolveCancelledAt(cancelledAt);
+  camp.cancellationSource = String(cancellationSource || '').trim();
+  camp.cancellationSourceOther = camp.cancellationSource === 'Others'
+    ? String(cancellationSourceOther || '').trim().slice(0, 120)
+    : '';
 
   // Closure Type = Execution Status. These cancels advance to Finance & Settlement.
   if (
