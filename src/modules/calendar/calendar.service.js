@@ -114,9 +114,29 @@ async function loadVisibleEvents(userId) {
   return rows;
 }
 
+/**
+ * Colleague invites are only “booked” after Accept.
+ * Declined invites are removed from both calendars.
+ */
+function isVisibleOnCalendar(row, selfId) {
+  const me = asId(selfId);
+  const ownerId = asId(row?.ownerId);
+  const participants = (row?.participantIds || []).map(asId);
+  const isOwner = ownerId === me;
+  const isParticipant = participants.includes(me);
+  if (!isOwner && !isParticipant) return false;
+
+  if (String(row?.kind || '') !== 'availability_request') return true;
+
+  const status = String(row?.status || '').toLowerCase();
+  if (status === 'declined') return false;
+  if (status === 'pending' || status === 'suggested' || status === 'accepted') return true;
+  return isOwner;
+}
+
 export async function listEvents(userId, { from, to, kind } = {}) {
   const selfId = asId(userId);
-  let rows = await loadVisibleEvents(selfId);
+  let rows = (await loadVisibleEvents(selfId)).filter((row) => isVisibleOnCalendar(row, selfId));
   if (from || to) {
     rows = rows.filter((row) => overlapsRange(row, from, to));
   }
@@ -151,7 +171,9 @@ function isUpcomingFromCurrentMonth(row) {
 
 export async function summaryCounts(userId) {
   const selfId = asId(userId);
-  const rows = (await loadVisibleEvents(selfId)).filter(isUpcomingFromCurrentMonth);
+  const rows = (await loadVisibleEvents(selfId))
+    .filter((row) => isVisibleOnCalendar(row, selfId))
+    .filter(isUpcomingFromCurrentMonth);
   const openTasks = rows.filter((row) => row.kind === 'task' && row.status === 'open').length;
   const pendingRequests = rows.filter(
     (row) =>
@@ -287,10 +309,10 @@ export async function createEvent(userId, payload = {}, actor = null) {
   if (kind === 'availability_request') {
     await notifyEvent({
       type: 'CALENDAR_AVAILABILITY_REQUEST',
-      title: `Availability request: ${title}`,
+      title: `Event invitation: ${title}`,
       body:
         body ||
-        `${actor?.fullName || 'A colleague'} requested your availability on ${new Date(start).toLocaleString('en-IN')}.`,
+        `${actor?.fullName || 'A colleague'} invited you to “${title}” on ${new Date(start).toLocaleString('en-IN')}. Accept or decline to confirm.`,
       entityType: 'CalendarEvent',
       entityId: asId(event._id),
       recipients: participantIds,

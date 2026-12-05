@@ -140,6 +140,25 @@ test('calendar task, block, availability accept/decline/suggest flow', async () 
     const declined = await declineRequest(bobId, request2.id, { note: 'Busy' }, bob);
     assert.equal(declined.status, 'declined');
 
+    const afterDeclineAlice = await listEvents(aliceId, {
+      from: utcDaysFromToday(-1),
+      to: utcDaysFromToday(45, 23, 59),
+    });
+    const afterDeclineBob = await listEvents(bobId, {
+      from: utcDaysFromToday(-1),
+      to: utcDaysFromToday(45, 23, 59),
+    });
+    assert.equal(
+      afterDeclineAlice.some((row) => row.id === request2.id),
+      false,
+      'declined invite must not appear on requester calendar',
+    );
+    assert.equal(
+      afterDeclineBob.some((row) => row.id === request2.id),
+      false,
+      'declined invite must not appear on colleague calendar',
+    );
+
     const request3 = await createEvent(
       aliceId,
       {

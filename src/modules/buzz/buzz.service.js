@@ -201,6 +201,7 @@ export function serializePost(post, {
   viewerId = '',
   likers = null,
   authorMap = null,
+  recentComments = [],
 } = {}) {
   if (!post) return null;
   const likedIds = Array.isArray(post.likedBy) ? post.likedBy.map(asId).filter(Boolean) : [];
@@ -233,6 +234,7 @@ export function serializePost(post, {
     viewCount: viewedBy.length,
     createdAt: post.createdAt || null,
     updatedAt: post.updatedAt || null,
+    recentComments: Array.isArray(recentComments) ? recentComments : [],
   };
   if (type === 'poll') {
     base.poll = pollResults(post, viewerId, authorMap);
@@ -273,6 +275,25 @@ export function serializeComment(comment, { author = null } = {}) {
   };
 }
 
+async function listRecentCommentsForPostIds(postIds = [], perPostLimit = 2) {
+  const ids = [...new Set((postIds || []).map(asId).filter(Boolean))];
+  if (!ids.length || perPostLimit <= 0) return new Map();
+  const rows = await BuzzComment.find({
+    postId: { $in: ids },
+    isDeleted: { $ne: true },
+  }).sort({ createdAt: -1 });
+  const byPost = new Map();
+  for (const row of rows) {
+    const postId = asId(row.postId);
+    if (!postId) continue;
+    const bucket = byPost.get(postId) || [];
+    if (bucket.length >= perPostLimit) continue;
+    bucket.push(row);
+    byPost.set(postId, bucket);
+  }
+  return byPost;
+}
+
 async function getActivePost(postId) {
   const post = await BuzzPost.findById(asId(postId));
   if (!post || post.isDeleted === true) {
@@ -294,21 +315,31 @@ export async function listFeed(viewerId, { page = 1, limit = FEED_DEFAULT } = {}
       .limit(pageSize),
     BuzzPost.countDocuments(filter),
   ]);
+  const recentCommentsByPost = await listRecentCommentsForPostIds(rows.map((row) => row._id), 2);
 
   const peopleIds = [];
   for (const row of rows) {
     peopleIds.push(row.authorId);
     for (const likedId of Array.isArray(row.likedBy) ? row.likedBy : []) peopleIds.push(likedId);
     for (const voterId of collectPollVoterIds(row)) peopleIds.push(voterId);
+    const recentComments = recentCommentsByPost.get(asId(row._id)) || [];
+    for (const comment of recentComments) peopleIds.push(comment.authorId);
   }
   const authorMap = await loadAuthorMap(peopleIds);
   const data = rows.map((row) => {
     const likedIds = Array.isArray(row.likedBy) ? row.likedBy.map(asId).filter(Boolean) : [];
+    const recentComments = (recentCommentsByPost.get(asId(row._id)) || [])
+      .slice()
+      .reverse()
+      .map((comment) =>
+        serializeComment(comment, { author: authorMap.get(asId(comment.authorId)) }),
+      );
     return serializePost(row, {
       author: authorMap.get(asId(row.authorId)),
       viewerId: selfId,
       likers: likedIds.map((id) => authorMap.get(id) || fallbackPerson(id)),
       authorMap,
+      recentComments,
     });
   });
   return { data, total, page: pageNum, limit: pageSize };
