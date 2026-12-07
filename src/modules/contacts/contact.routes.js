@@ -54,6 +54,7 @@ import { triggerEducationalQieAfterUpload } from '../qie/qie.service.js';
 import { EDUCATIONAL_QIE_DOC_TYPES } from '../qie/qieStatus.js';
 import {
   buildContactExportRows,
+  CONTACT_EXPORT_HEADERS,
   CONTACT_HEADERS,
   CONTACT_SAMPLE_ROWS,
   mergeProviderEmployee,
@@ -445,11 +446,11 @@ router.get(
   '/export',
   asyncHandler(async (_req, res) => {
     const rows = await Contact.find({ isDeleted: false }).sort('name');
-    const enriched = await enrichContactsWithProviders(rows);
+    const enriched = await enrichContactsWithProviders(rows, { signKyc: false });
     sendExcel(
       res,
       'Contact_Directory.xlsx',
-      CONTACT_HEADERS,
+      CONTACT_EXPORT_HEADERS,
       buildContactExportRows(enriched),
       { sheetName: 'Contacts' }
     );

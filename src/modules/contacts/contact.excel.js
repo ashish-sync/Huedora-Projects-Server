@@ -37,12 +37,44 @@ export const CONTACT_HEADERS = [
   'Employee Profession / Role',
 ];
 
+export const CONTACT_DOCUMENT_HEADERS = [
+  'Aadhaar Card – Front',
+  'Aadhaar Card – Back',
+  'PAN Card',
+  'Passbook / Cheque',
+  'Educational Certificate',
+  'Resume',
+];
+
+export const CONTACT_EXPORT_HEADERS = [
+  ...CONTACT_HEADERS,
+  ...CONTACT_DOCUMENT_HEADERS,
+];
+
 export const CONTACT_HEADER_INDEX = Object.freeze(
   Object.fromEntries(CONTACT_HEADERS.map((h, i) => [h, i])),
 );
 
+export const DOC_STATUS_NOT_PRESENT = 'Not Present';
+export const DOC_STATUS_PRESENT = 'Present';
+export const DOC_STATUS_APPROVED = 'Approved';
+
+export function resolveBinaryDocumentStatus(url = '') {
+  return String(url || '').trim() ? DOC_STATUS_PRESENT : DOC_STATUS_NOT_PRESENT;
+}
+
+export function resolveEducationalCertificateStatus(url = '', qieSummary = null) {
+  if (!String(url || '').trim()) return DOC_STATUS_NOT_PRESENT;
+  if (String(qieSummary?.indicator || '').trim().toLowerCase() === 'green') {
+    return DOC_STATUS_APPROVED;
+  }
+  return DOC_STATUS_PRESENT;
+}
+
 function contactToExportCells(c = {}, employee = null) {
   const emp = employee && typeof employee === 'object' ? employee : null;
+  const eduUrl = emp ? emp.educationalQualificationUrl : c.educationalQualificationUrl;
+  const eduQie = emp ? emp.educationalQie : c.educationalQie;
   return [
     c.name || '',
     c.email || '',
@@ -62,6 +94,12 @@ function contactToExportCells(c = {}, employee = null) {
     emp ? String(emp.name || '').trim() : '',
     emp ? String(emp.mobile || emp.contact || '').trim() : '',
     emp ? String(emp.profession || '').trim() : '',
+    resolveBinaryDocumentStatus(c.aadhaarFrontUrl),
+    resolveBinaryDocumentStatus(c.aadhaarBackUrl),
+    resolveBinaryDocumentStatus(c.panCardCopyUrl),
+    resolveBinaryDocumentStatus(c.passbookCopyUrl),
+    resolveEducationalCertificateStatus(eduUrl, eduQie),
+    resolveBinaryDocumentStatus(c.resumeUrl),
   ];
 }
 
