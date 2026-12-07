@@ -6,6 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
+import { withImageProcessGate } from '../../storage/media/imageProcessGate.js';
 
 const BINARY_MARKERS = /\b(JFIF|Exif|IHDR|IDAT|IEND|PNG\r\n|%\PDF-|ftyp|RIFF|WEBP)\b/i;
 const NOISE_RE = /[^\x09\x0A\x0D\x20-\x7E]/g;
@@ -124,29 +125,32 @@ async function extractImageMetadataText(absPath) {
 /**
  * Optional OCR via tesseract.js when installed. Soft-fails if unavailable.
  */
-async function tryTesseractOcr(absPath) {
+async function tryTesseractOcr(absPath, fileBuffer = null) {
   try {
-    const mod = await import('tesseract.js');
-    const Tesseract = mod.default || mod;
-    // Preprocess for contrast before OCR.
-    const prepared = await sharp(absPath)
-      .rotate()
-      .resize({ width: 1600, withoutEnlargement: false })
-      .greyscale()
-      .normalize()
-      .sharpen()
-      .png()
-      .toBuffer();
-    const result = await Tesseract.recognize(prepared, 'eng', {
-      logger: () => {},
+    return await withImageProcessGate('qie-tesseract', async () => {
+      const mod = await import('tesseract.js');
+      const Tesseract = mod.default || mod;
+      const input = Buffer.isBuffer(fileBuffer) ? fileBuffer : absPath;
+      // Preprocess for contrast before OCR.
+      const prepared = await sharp(input)
+        .rotate()
+        .resize({ width: 1600, withoutEnlargement: false })
+        .greyscale()
+        .normalize()
+        .sharpen()
+        .png()
+        .toBuffer();
+      const result = await Tesseract.recognize(prepared, 'eng', {
+        logger: () => {},
+      });
+      const text = sanitizeOcrText(result?.data?.text || '');
+      const conf = Number(result?.data?.confidence);
+      return {
+        text,
+        confidence: Number.isFinite(conf) ? Math.max(0, Math.min(1, conf / 100)) : (text ? 0.55 : 0),
+        engine: 'tesseract.js',
+      };
     });
-    const text = sanitizeOcrText(result?.data?.text || '');
-    const conf = Number(result?.data?.confidence);
-    return {
-      text,
-      confidence: Number.isFinite(conf) ? Math.max(0, Math.min(1, conf / 100)) : (text ? 0.55 : 0),
-      engine: 'tesseract.js',
-    };
   } catch {
     return { text: '', confidence: 0, engine: '' };
   }
@@ -332,14 +336,18 @@ export function extractCertificateFields(text = '', originalName = '', { ocrConf
 
 /**
  * Full document text acquisition + structured extraction.
+ * @param {string} absPath
+ * @param {string} [originalName]
+ * @param {{ fileBuffer?: Buffer|null }} [options]
  */
-export async function runDocumentExtraction(absPath, originalName = '') {
+export async function runDocumentExtraction(absPath, originalName = '', options = {}) {
   const started = Date.now();
   const ext = path.extname(originalName || absPath || '').toLowerCase();
   let rawText = '';
   let engine = 'tylo-qie-extract-v3';
   let ocrConfidence = 0;
   const sources = [];
+  const sharedBuffer = Buffer.isBuffer(options.fileBuffer) ? options.fileBuffer : null;
 
   if (!absPath || !fs.existsSync(absPath)) {
     const extracted = extractCertificateFields('', originalName, { ocrConfidence: 0 });
@@ -362,10 +370,11 @@ export async function runDocumentExtraction(absPath, originalName = '') {
         completedAt: new Date().toISOString(),
         durationMs: Date.now() - started,
       },
+      fileBuffer: null,
     };
   }
 
-  const buf = fs.readFileSync(absPath);
+  const buf = sharedBuffer || fs.readFileSync(absPath);
 
   if (ext === '.pdf' || buf.slice(0, 5).toString() === '%PDF-') {
     const pdfText = extractPdfText(buf);
@@ -385,7 +394,7 @@ export async function runDocumentExtraction(absPath, originalName = '') {
       sources.push('image_metadata');
       ocrConfidence = Math.max(ocrConfidence, 0.25);
     }
-    const tess = await tryTesseractOcr(absPath);
+    const tess = await tryTesseractOcr(absPath, buf);
     if (tess.text) {
       rawText = [rawText, tess.text].filter(Boolean).join('\n');
       sources.push('tesseract');
@@ -411,6 +420,7 @@ export async function runDocumentExtraction(absPath, originalName = '') {
       completedAt: new Date().toISOString(),
       durationMs: Date.now() - started,
     },
+    fileBuffer: buf,
   };
 }
 

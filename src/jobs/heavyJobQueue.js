@@ -104,6 +104,15 @@ async function runJobBody(job) {
     );
     return syncImapMailboxWork(job.payload || {});
   }
+  if (job.type === 'qie-analyze') {
+    const { processVerification } = await import('../modules/qie/qie.service.js');
+    const verificationId = String(job.payload?.verificationId || '').trim();
+    if (!verificationId) throw new Error('qie-analyze missing verificationId');
+    await processVerification(verificationId, {
+      forceDeep: Boolean(job.payload?.forceDeep),
+    });
+    return { verificationId, ok: true };
+  }
   throw new Error(`Unknown heavy job type: ${job.type}`);
 }
 

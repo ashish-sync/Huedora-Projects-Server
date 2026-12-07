@@ -47,10 +47,11 @@ export function isAssetStatusBookable(status) {
 
 /**
  * Explicit client authorisation on a serial.
+ * - general + empty clients → any clientId (legacy open pool)
+ * - general + clients → only listed (multi-select from Program Config)
  * - shared + empty clients → nobody
  * - shared + clients → only listed
  * - dedicated → exactly the assigned client (first/only id)
- * - general → any clientId (caller still applies HQ / programme type filters)
  */
 export function isClientAuthorisedForAsset(asset, clientId) {
   const cid = trimStr(clientId);
@@ -60,7 +61,8 @@ export function isClientAuthorisedForAsset(asset, clientId) {
   const allowed = normalizeIdList(asset.bookingClientIds);
 
   if (type === BOOKING_ALLOCATION_TYPES.GENERAL) {
-    return true;
+    if (!allowed.length) return true;
+    return allowed.some((id) => idsEqual(id, cid));
   }
   if (type === BOOKING_ALLOCATION_TYPES.DEDICATED) {
     return allowed.length === 1 && idsEqual(allowed[0], cid);
@@ -91,9 +93,23 @@ export function assertAssetBookableForClient({
     reasons.push('STATUS_NOT_BOOKABLE');
   }
   if (requireHq) {
-    if (!asset.operationalHqId) {
+    const hasState = Boolean(
+      trimStr(asset.operationalStateId)
+      || (Array.isArray(asset.operationalStateIds) && asset.operationalStateIds.some((id) => trimStr(id))),
+    );
+    const hasDistricts = Array.isArray(asset.operationalDistrictIds)
+      && asset.operationalDistrictIds.some((id) => trimStr(id));
+    const hasHq = Boolean(trimStr(asset.operationalHqId));
+    if (!hasState && !hasDistricts && !hasHq) {
       reasons.push('DEVICE_BASE_MISSING');
-    } else if (!useCoveringCityOverlap && hqId && !idsEqual(asset.operationalHqId, hqId)) {
+    } else if (
+      !useCoveringCityOverlap
+      && !hasState
+      && !hasDistricts
+      && hqId
+      && hasHq
+      && !idsEqual(asset.operationalHqId, hqId)
+    ) {
       reasons.push('DEVICE_BASE_MISMATCH');
     }
   }
@@ -108,14 +124,18 @@ export function assertAssetBookableForClient({
 }
 
 /**
- * Full gate: status + allocation + Device base ↔ Client HQ covering-city overlap
- * (+ optional camp city must sit in that overlap).
+ * Full gate: status + allocation (Clients / programmes) + Covering Districts overlap
+ * with User Base / camp / Client Territory. Optional camp city must sit in overlap cities.
  */
 export async function assertAssetBookableForClientGeo({
   asset,
   clientId,
   clientHqIds = [],
   campCityId = null,
+  campDistrictId = null,
+  memberDistrictIds = [],
+  memberStateNames = [],
+  memberCityNames = [],
   requireCampCity = false,
 } = {}) {
   const base = assertAssetBookableForClient({
@@ -126,12 +146,18 @@ export async function assertAssetBookableForClientGeo({
   });
   if (!base.eligible) return { ...base, overlapCityIds: [] };
 
-  const { resolveDeviceClientGeoOverlap, assertCampCityInOverlap } = await import(
-    './deviceBooking.geo.js'
-  );
-  const geo = await resolveDeviceClientGeoOverlap({
+  const {
+    resolveDeviceClientCoverageOverlap,
+    assertCampCityInOverlap,
+  } = await import('./deviceBooking.geo.js');
+  const geo = await resolveDeviceClientCoverageOverlap({
+    asset,
     deviceBaseId: asset.operationalHqId,
     clientHqIds,
+    campDistrictId,
+    memberDistrictIds,
+    memberStateNames,
+    memberCityNames,
   });
   if (!geo.ok) {
     return {
@@ -164,8 +190,7 @@ export async function assertAssetBookableForClientGeo({
 
 /**
  * Validate / normalise allocation payload before save.
- * Enforces: shared may be empty; dedicated must have exactly one client;
- * general stores no client list.
+ * Enforces: general / shared may be 0..n clients; dedicated must have exactly one.
  */
 export function normalizeBookingAllocationPayload({
   bookingAllocationType,
@@ -174,9 +199,7 @@ export function normalizeBookingAllocationPayload({
   const type = normalizeBookingAllocationType(bookingAllocationType);
   let clients = normalizeIdList(bookingClientIds);
 
-  if (type === BOOKING_ALLOCATION_TYPES.GENERAL) {
-    clients = [];
-  } else if (type === BOOKING_ALLOCATION_TYPES.DEDICATED) {
+  if (type === BOOKING_ALLOCATION_TYPES.DEDICATED) {
     if (clients.length === 0) {
       return {
         ok: false,
@@ -188,7 +211,7 @@ export function normalizeBookingAllocationPayload({
       clients = [clients[0]];
     }
   }
-  // shared: 0..n clients; empty = nobody can book
+  // general / shared: 0..n clients (multi-select from Program Config)
 
   return {
     ok: true,

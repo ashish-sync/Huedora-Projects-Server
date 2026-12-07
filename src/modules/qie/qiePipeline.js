@@ -1,6 +1,7 @@
 import path from 'path';
 import fs from 'fs';
 import { absoluteUploadPath } from '../../storage/uploadKeys.js';
+import { withImageProcessGate } from '../../storage/media/imageProcessGate.js';
 import {
   QIE_STATUSES,
   deriveQieIndicator,
@@ -18,6 +19,8 @@ import {
 
 export { namesLikelyMatch };
 
+const IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff']);
+
 function findingFromIssue(issue) {
   return {
     code: issue.code,
@@ -31,12 +34,46 @@ function findingFromIssue(issue) {
   };
 }
 
+function hasAiOrEditMarkers(visual = {}) {
+  if (visual.aiWatermarkOnly) return true;
+  const findings = Array.isArray(visual.findings) ? visual.findings : [];
+  return findings.some((f) => (
+    f.code === 'AI_PROVIDER_METADATA'
+    || f.code === 'VISUAL_WATERMARK_SPARKLE'
+    || f.code === 'AI_TOOL_WATERMARK_SPARKLE'
+    || f.code === 'AI_TOOL_WATERMARK_TEXT'
+    || f.category === 'ai_metadata'
+    || f.category === 'ai_generation'
+    || f.category === 'visual_watermark'
+  ));
+}
+
+function shouldRunDeepForensics({
+  forceDeep = false,
+  ext = '',
+  qualityStatus = '',
+  identityStatus = '',
+  lightVisual = {},
+  textRichPdf = false,
+} = {}) {
+  if (forceDeep) return true;
+  if (IMAGE_EXTS.has(ext)) return true;
+  if (qualityStatus !== 'good') return true;
+  if (identityStatus !== 'matched') return true;
+  if (hasAiOrEditMarkers(lightVisual)) return true;
+  if (!textRichPdf) return true;
+  return false;
+}
+
 /**
- * Run OCR → forensic → independent verification checks → risk.
+ * Run OCR → forensic (tiered) → independent verification checks → risk.
  * Identity, document authenticity, and authoritative credential checks are separate.
  * Forensic / AI watermark signals never alone prove authenticity or fraud.
+ *
+ * @param {object} record
+ * @param {{ expectedHolderName?: string, forceDeep?: boolean }} [options]
  */
-export async function runQieAnalysisPhases(record, { expectedHolderName = '' } = {}) {
+export async function runQieAnalysisPhases(record, { expectedHolderName = '', forceDeep = false } = {}) {
   let absPath = '';
   try {
     absPath = absoluteUploadPath(record.objectKey || record.storedPath) || '';
@@ -46,22 +83,53 @@ export async function runQieAnalysisPhases(record, { expectedHolderName = '' } =
   const exists = Boolean(absPath && fs.existsSync(absPath));
   const ext = path.extname(record.originalName || record.storedPath || '').toLowerCase();
 
+  // Shared buffer — one disk read for extraction + forensics.
+  let fileBuffer = null;
+  if (exists) {
+    try {
+      fileBuffer = fs.readFileSync(absPath);
+    } catch {
+      fileBuffer = null;
+    }
+  }
+
   // 1) OCR & structured extraction (quality-gated)
-  const { extracted, ocr } = await runDocumentExtraction(
+  const extraction = await runDocumentExtraction(
     exists ? absPath : '',
     record.originalName || '',
+    { fileBuffer },
   );
+  const { extracted, ocr } = extraction;
+  if (Buffer.isBuffer(extraction.fileBuffer)) fileBuffer = extraction.fileBuffer;
+
   // Keep expected name as context only — never treat it as OCR-extracted holder name.
   extracted.expectedHolderName = expectedHolderName || '';
   record.extracted = extracted;
   record.ocr = ocr;
   record.phase = 'ocr_classification';
 
-  // 2) Visual forensic pass (evidence only)
-  const visual = exists
-    ? await runVisualForensics(absPath)
+  const qualityEarly = extracted.extractionQuality || { status: 'failed', score: 0 };
+  const extractedNameEarly = String(extracted.holderName || '').trim();
+  const nameConfidenceEarly = Number(extracted.fieldConfidence?.holderName || 0);
+  let identityPreview = 'inconclusive';
+  if (expectedHolderName && extractedNameEarly && nameConfidenceEarly >= 0.45) {
+    identityPreview = namesLikelyMatch(expectedHolderName, extractedNameEarly)
+      ? 'matched'
+      : 'mismatch';
+  }
+  const textRichPdf = (ext === '.pdf' || (fileBuffer && fileBuffer.slice(0, 5).toString() === '%PDF-'))
+    && qualityEarly.status === 'good'
+    && Boolean(extracted.rawTextSnippet);
+
+  // 2) Light forensics always (metadata / integrity)
+  let visual = exists
+    ? await withImageProcessGate('qie-forensics-light', () => runVisualForensics(absPath, {
+      deep: false,
+      fileBuffer,
+    }))
     : {
         engine: 'tylo-qie-forensics-v2',
+        deep: false,
         findings: [{
           code: 'FILE_MISSING',
           category: 'integrity',
@@ -77,6 +145,24 @@ export async function runQieAnalysisPhases(record, { expectedHolderName = '' } =
         aiWatermarkOnly: false,
         durationMs: 0,
       };
+
+  const needDeep = shouldRunDeepForensics({
+    forceDeep,
+    ext,
+    qualityStatus: qualityEarly.status,
+    identityStatus: identityPreview,
+    lightVisual: visual,
+    textRichPdf,
+  });
+
+  if (exists && needDeep) {
+    visual = await withImageProcessGate('qie-forensics-deep', () => runVisualForensics(absPath, {
+      deep: true,
+      fileBuffer,
+    }));
+  }
+
+  record.forensicMode = needDeep || forceDeep ? 'deep' : 'light';
 
   const allowedExt = new Set(['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.tif', '.tiff']);
   if (ext && !allowedExt.has(ext)) {
@@ -122,7 +208,10 @@ export async function runQieAnalysisPhases(record, { expectedHolderName = '' } =
     engine: visual.engine || 'tylo-qie-forensics-v2',
     durationMs: visual.durationMs || 0,
     dimensions: { width: visual.width || 0, height: visual.height || 0 },
-    meta: visual.meta || {},
+    meta: {
+      ...(visual.meta || {}),
+      forensicMode: record.forensicMode,
+    },
     // Explicit: forensic score is not an authenticity verdict.
     independentOfCredential: true,
     doesNotProveAuthenticity: true,
@@ -308,6 +397,7 @@ export async function runQieAnalysisPhases(record, { expectedHolderName = '' } =
       visual.aiWatermarkOnly ? 'ai_tool_watermark_review' : null,
       !fieldsPresent ? 'sparse_extraction' : null,
       'authoritative_not_checked',
+      record.forensicMode === 'light' ? 'forensics_light' : 'forensics_deep',
     ].filter(Boolean),
     assessedAt: new Date().toISOString(),
   };
@@ -325,6 +415,7 @@ export async function runQieAnalysisPhases(record, { expectedHolderName = '' } =
     record.phase = 'hr_review';
   }
   record.indicator = deriveQieIndicator(record);
+  record.analysisReused = false;
   pushQieHistory(record, {
     action: 'QIE.ANALYSIS_COMPLETE',
     from,
@@ -340,8 +431,12 @@ export async function runQieAnalysisPhases(record, { expectedHolderName = '' } =
       identityStatus,
       authenticityStatus,
       findingCount: visual.findings.length,
+      forensicMode: record.forensicMode,
     },
   });
 
   return record;
 }
+
+/** Exported for unit tests. */
+export { shouldRunDeepForensics, hasAiOrEditMarkers };

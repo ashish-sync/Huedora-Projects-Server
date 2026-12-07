@@ -48,15 +48,22 @@ describe('deviceBooking Stage 1 eligibility', () => {
     assert.equal(isClientAuthorisedForAsset(asset, 'client-b'), false);
   });
 
-  it('general authorises any client id', () => {
-    const asset = {
+  it('general with empty list authorises any client; with list only those', () => {
+    const open = {
       bookingAllocationType: 'general',
       bookingClientIds: [],
     };
-    assert.equal(isClientAuthorisedForAsset(asset, 'client-z'), true);
+    assert.equal(isClientAuthorisedForAsset(open, 'client-z'), true);
+
+    const limited = {
+      bookingAllocationType: 'general',
+      bookingClientIds: ['client-a', 'client-b'],
+    };
+    assert.equal(isClientAuthorisedForAsset(limited, 'client-a'), true);
+    assert.equal(isClientAuthorisedForAsset(limited, 'client-c'), false);
   });
 
-  it('normalize payload: dedicated requires one client; general clears list', () => {
+  it('normalize payload: dedicated requires one client; general/shared keep multi list', () => {
     const bad = normalizeBookingAllocationPayload({
       bookingAllocationType: 'dedicated',
       bookingClientIds: [],
@@ -77,7 +84,7 @@ describe('deviceBooking Stage 1 eligibility', () => {
     });
     assert.equal(general.ok, true);
     assert.equal(general.bookingAllocationType, BOOKING_ALLOCATION_TYPES.GENERAL);
-    assert.deepEqual(general.bookingClientIds, []);
+    assert.deepEqual(general.bookingClientIds, ['a', 'b']);
 
     const sharedEmpty = normalizeBookingAllocationPayload({
       bookingAllocationType: 'shared',

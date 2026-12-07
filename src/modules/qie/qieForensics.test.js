@@ -158,6 +158,24 @@ test('explicit Stable Diffusion metadata attributes provider; SynthID remains NO
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('light forensics skips pixel sparkle/ELA and records DEEP_FORENSICS_SKIPPED', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qie-light-'));
+  const fixture = path.join(dir, 'light.png');
+  await buildSparkleFixture(fixture);
+
+  const light = await runVisualForensics(fixture, { deep: false });
+  assert.equal(light.deep, false);
+  assert.ok(light.findings.some((f) => f.code === 'DEEP_FORENSICS_SKIPPED'));
+  assert.equal(light.findings.some((f) => f.code === 'VISUAL_WATERMARK_SPARKLE'), false);
+  assert.equal(light.meta?.deepForensics, false);
+
+  const deep = await runVisualForensics(fixture, { deep: true });
+  assert.equal(deep.deep, true);
+  assert.ok(deep.findings.some((f) => f.code === 'VISUAL_WATERMARK_SPARKLE'));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('ordinary camera / WhatsApp-like JPEG without AI indicators stays clean on provider channel', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qie-wa-'));
   const fixture = path.join(dir, 'WhatsApp Image 2026-11-13 at 9.25.17 PM.jpeg');

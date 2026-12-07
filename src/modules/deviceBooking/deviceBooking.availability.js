@@ -24,8 +24,9 @@ function eachDateInclusive(fromYmd, toYmd) {
 }
 
 /**
- * Day cells for a device type for a client + their Client HQ mapping.
- * Eligibility = status + allocation + Device base covering cities ∩ Client HQ cities.
+ * Day cells for a device type for a client.
+ * Eligibility = status + Clients/programmes allocation + Covering Districts overlap
+ * (User Base state/city, camp district, or Client Territory).
  */
 export async function getTypeAvailabilityCalendar({
   clientId,
@@ -34,6 +35,10 @@ export async function getTypeAvailabilityCalendar({
   fromDate,
   toDate,
   campCityId = null,
+  campDistrictId = null,
+  memberDistrictIds = [],
+  memberStateNames = [],
+  memberCityNames = [],
 }) {
   const cid = trimStr(clientId);
   const typeId = trimStr(deviceMasterId);
@@ -44,12 +49,24 @@ export async function getTypeAvailabilityCalendar({
     : String(clientHqIds || '').split(',').map((s) => s.trim()).filter(Boolean);
 
   if (!cid) throw new AppError('clientId is required', 400, 'VALIDATION_ERROR');
-  if (!hqIds.length) {
-    throw new AppError('clientHqIds are required (Client One user Client HQ mapping)', 400, 'VALIDATION_ERROR');
-  }
   if (!typeId) throw new AppError('deviceMasterId is required', 400, 'VALIDATION_ERROR');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
     throw new AppError('fromDate and toDate must be YYYY-MM-DD', 400, 'VALIDATION_ERROR');
+  }
+
+  const hasClientGeo = Boolean(
+    hqIds.length
+    || trimStr(campDistrictId)
+    || (Array.isArray(memberDistrictIds) && memberDistrictIds.some((id) => trimStr(id)))
+    || (Array.isArray(memberStateNames) && memberStateNames.some((name) => trimStr(name)))
+    || (Array.isArray(memberCityNames) && memberCityNames.some((name) => trimStr(name))),
+  );
+  if (!hasClientGeo) {
+    throw new AppError(
+      'Set User Base State/City (or Client Territory) before checking device availability',
+      400,
+      'CLIENT_GEO_REQUIRED',
+    );
   }
 
   const assets = await Asset.find({
@@ -64,6 +81,10 @@ export async function getTypeAvailabilityCalendar({
       clientId: cid,
       clientHqIds: hqIds,
       campCityId,
+      campDistrictId,
+      memberDistrictIds,
+      memberStateNames,
+      memberCityNames,
       requireCampCity: Boolean(campCityId),
     });
     if (gate.eligible) eligible.push(asset);

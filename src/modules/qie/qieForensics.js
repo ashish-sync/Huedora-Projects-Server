@@ -568,9 +568,9 @@ export async function inspectMarginsAndBackground(imageBuffer) {
   return findings;
 }
 
-async function loadRasterBuffer(absPath) {
+async function loadRasterBuffer(absPath, fileBuffer = null) {
   const ext = path.extname(absPath).toLowerCase();
-  const input = fs.readFileSync(absPath);
+  const input = Buffer.isBuffer(fileBuffer) ? fileBuffer : fs.readFileSync(absPath);
   if (['.pdf'].includes(ext)) {
     // pdf-lib/pdfkit cannot rasterize; attempt sharp (works for some single-image PDFs).
     try {
@@ -597,10 +597,16 @@ function isAiIndicatorFinding(f) {
 }
 
 /**
- * Full forensic pass with separated detection channels.
+ * Forensic pass with separated detection channels.
  * AI watermark / metadata alone must NOT force a fraudulent verdict.
+ *
+ * @param {string} absPath
+ * @param {{ deep?: boolean, fileBuffer?: Buffer|null }} [options]
+ *   deep=false → metadata/C2PA/integrity only (skip pixel sparkle/ELA/margins)
  */
-export async function runVisualForensics(absPath) {
+export async function runVisualForensics(absPath, options = {}) {
+  const deep = options.deep !== false;
+  const fileBuffer = Buffer.isBuffer(options.fileBuffer) ? options.fileBuffer : null;
   const started = Date.now();
   const findings = [];
   let meta = {};
@@ -611,6 +617,7 @@ export async function runVisualForensics(absPath) {
     return {
       engine: 'tylo-qie-forensics-v2',
       durationMs: Date.now() - started,
+      deep,
       findings: [finding({
         code: 'FILE_MISSING',
         category: 'integrity',
@@ -633,7 +640,7 @@ export async function runVisualForensics(absPath) {
   }
 
   try {
-    meta = await sharp(absPath).metadata();
+    meta = await sharp(fileBuffer || absPath).metadata();
     width = meta.width || 0;
     height = meta.height || 0;
   } catch {
@@ -651,59 +658,74 @@ export async function runVisualForensics(absPath) {
   let visualWatermark = checkChannel({
     status: QIE_CHECK.NOT_DETECTED,
     confidence: 0.6,
-    note: 'No visual watermark pattern detected in scanned regions',
+    note: deep
+      ? 'No visual watermark pattern detected in scanned regions'
+      : 'Deep pixel forensics skipped — metadata/integrity pass only',
   });
 
-  const raster = await loadRasterBuffer(absPath);
-  if (raster) {
-    try {
-      const sparkleFindings = await detectCornerSparkleWatermark(raster);
-      findings.push(...sparkleFindings);
-      if (sparkleFindings.length) {
+  if (!deep) {
+    findings.push(finding({
+      code: 'DEEP_FORENSICS_SKIPPED',
+      category: 'integrity',
+      severity: 'low',
+      confidence: 0.9,
+      message: 'Heavy pixel forensics skipped for this pass; use Reanalyze for a deep scan',
+      recommendedAction: 'manual_review',
+    }));
+  } else {
+    const raster = await loadRasterBuffer(absPath, fileBuffer);
+    if (raster) {
+      try {
+        const sparkleFindings = await detectCornerSparkleWatermark(raster);
+        findings.push(...sparkleFindings);
+        if (sparkleFindings.length) {
+          visualWatermark = checkChannel({
+            status: QIE_CHECK.DETECTED,
+            confidence: sparkleFindings[0].confidence,
+            providers: [],
+            evidence: {
+              codes: sparkleFindings.map((f) => f.code),
+              providerAttribution: QIE_CHECK.NOT_ATTRIBUTED,
+            },
+            note: 'Visual watermark pattern detected without provider attribution',
+          });
+        }
+        findings.push(...await detectCompressionAnomalies(raster));
+        findings.push(...await inspectMarginsAndBackground(raster));
+      } catch (err) {
+        findings.push(finding({
+          code: 'VISUAL_PIPELINE_ERROR',
+          category: 'integrity',
+          severity: 'low',
+          confidence: 0.4,
+          message: `Visual inspection partially failed: ${err?.message || 'unknown error'}`,
+          recommendedAction: 'manual_review',
+        }));
         visualWatermark = checkChannel({
-          status: QIE_CHECK.DETECTED,
-          confidence: sparkleFindings[0].confidence,
-          providers: [],
-          evidence: {
-            codes: sparkleFindings.map((f) => f.code),
-            providerAttribution: QIE_CHECK.NOT_ATTRIBUTED,
-          },
-          note: 'Visual watermark pattern detected without provider attribution',
+          status: QIE_CHECK.NOT_CHECKED,
+          note: `Visual watermark scan incomplete: ${err?.message || 'error'}`,
         });
       }
-      findings.push(...await detectCompressionAnomalies(raster));
-      findings.push(...await inspectMarginsAndBackground(raster));
-    } catch (err) {
+    } else {
       findings.push(finding({
-        code: 'VISUAL_PIPELINE_ERROR',
+        code: 'RASTERIZATION_UNAVAILABLE',
         category: 'integrity',
         severity: 'low',
-        confidence: 0.4,
-        message: `Visual inspection partially failed: ${err?.message || 'unknown error'}`,
-        recommendedAction: 'manual_review',
+        confidence: 0.45,
+        message: 'Could not rasterize document for full visual inspection; structured metadata checks only',
+        recommendedAction: 'manual_visual_review',
       }));
       visualWatermark = checkChannel({
         status: QIE_CHECK.NOT_CHECKED,
-        note: `Visual watermark scan incomplete: ${err?.message || 'error'}`,
+        note: 'Rasterization unavailable — visual watermark not checked',
       });
     }
-  } else {
-    findings.push(finding({
-      code: 'RASTERIZATION_UNAVAILABLE',
-      category: 'integrity',
-      severity: 'low',
-      confidence: 0.45,
-      message: 'Could not rasterize document for full visual inspection; structured metadata checks only',
-      recommendedAction: 'manual_visual_review',
-    }));
-    visualWatermark = checkChannel({
-      status: QIE_CHECK.NOT_CHECKED,
-      note: 'Rasterization unavailable — visual watermark not checked',
-    });
   }
 
   // Soft size / resolution cues
-  const stat = fs.statSync(absPath);
+  const stat = fileBuffer
+    ? { size: fileBuffer.length }
+    : fs.statSync(absPath);
   if (stat.size < 800) {
     findings.push(finding({
       code: 'FILE_TOO_SMALL',
@@ -765,6 +787,7 @@ export async function runVisualForensics(absPath) {
   return {
     engine: 'tylo-qie-forensics-v2',
     durationMs: Date.now() - started,
+    deep,
     width,
     height,
     findings,
@@ -778,6 +801,7 @@ export async function runVisualForensics(absPath) {
       hasAlpha: Boolean(meta.hasAlpha),
       density: meta.density || null,
       metadataSources: metaClass.metadataSources || [],
+      deepForensics: deep,
     },
   };
 }

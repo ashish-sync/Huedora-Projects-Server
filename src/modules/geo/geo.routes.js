@@ -18,6 +18,7 @@ import { IMPORT_BATCH_SIZE, MAX_PIN_GEOGRAPHY_IMPORT_ROWS } from '../../utils/sp
 import { withMemoryLog, logMemory } from '../../utils/memory.js';
 import { forceReseedGeoMasters } from './geo.seed.js';
 import { resolveZoneForStateRecord, resolveZoneNameForState } from './geo.zones.js';
+import { isExcludedGeoStateName } from './excludedGeoStates.js';
 import { GeoCity, GeoDistrict, GeoPinCode, GeoState, GeoZone } from './geo.model.js';
 import {
   PIN_CODE_HEADERS,
@@ -162,7 +163,8 @@ router.get(
   asyncHandler(async (req, res) => {
     const filter = { isDeleted: false, isActive: true };
     if (req.query.q) filter.name = new RegExp(escapeRegex(String(req.query.q)), 'i');
-    const rows = await GeoState.find(filter).sort('name').limit(100);
+    const rows = (await GeoState.find(filter).sort('name').limit(100))
+      .filter((row) => !isExcludedGeoStateName(row.name));
     let data = rows.map(publicRow);
     if (req.query.includePinStats === 'true') {
       data = await attachPinCounts(data, 'stateId');

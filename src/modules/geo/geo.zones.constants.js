@@ -27,7 +27,6 @@ export const CAMP_ZONE_DEFINITIONS = [
       'Tamil Nadu',
       'Telangana',
       'Puducherry',
-      'Lakshadweep',
     ],
   },
   {
@@ -40,7 +39,7 @@ export const CAMP_ZONE_DEFINITIONS = [
     code: 'west',
     name: 'West Zone',
     sortOrder: 4,
-    states: ['Goa', 'Gujarat', 'Maharashtra', 'Dadra and Nagar Haveli and Daman and Diu'],
+    states: ['Goa', 'Gujarat', 'Maharashtra'],
   },
   {
     code: 'central',
@@ -71,8 +70,6 @@ export const STATE_NAME_ALIASES = {
   'nct of delhi': 'Delhi',
   'jammu & kashmir': 'Jammu and Kashmir',
   'jammu and kashmir': 'Jammu and Kashmir',
-  'dadra & nagar haveli and daman & diu': 'Dadra and Nagar Haveli and Daman and Diu',
-  'dadra and nagar haveli and daman and diu': 'Dadra and Nagar Haveli and Daman and Diu',
   'orissa': 'Odisha',
   'pondicherry': 'Puducherry',
   'uttaranchal': 'Uttarakhand',

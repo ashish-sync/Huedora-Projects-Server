@@ -77,6 +77,10 @@ export async function listFreeEligibleSerials({
   startTime,
   endTime,
   campCityId = null,
+  campDistrictId = null,
+  memberDistrictIds = [],
+  memberStateNames = [],
+  memberCityNames = [],
   excludeAssetIds = [],
 } = {}) {
   const assets = await Asset.find({
@@ -93,6 +97,10 @@ export async function listFreeEligibleSerials({
       clientId,
       clientHqIds,
       campCityId,
+      campDistrictId,
+      memberDistrictIds,
+      memberStateNames,
+      memberCityNames,
       requireCampCity: Boolean(campCityId),
     });
     if (!gate.eligible) continue;
@@ -129,6 +137,10 @@ export async function createSoftLockHold({
   startTime,
   endTime,
   campCityId = null,
+  campDistrictId = null,
+  memberDistrictIds = [],
+  memberStateNames = [],
+  memberCityNames = [],
   requirements = [],
   holderId = null,
   softLockMinutes = DEVICE_BOOKING_DEFAULTS.softLockMinutes,
@@ -137,8 +149,19 @@ export async function createSoftLockHold({
   if (!cid) throw new AppError('clientId is required', 400, 'VALIDATION_ERROR');
 
   const hqIds = normalizeClientHqIds(clientHqIds);
-  if (!hqIds.length) {
-    throw new AppError('clientHqIds are required (Client One user Client HQ mapping)', 400, 'VALIDATION_ERROR');
+  const hasClientGeo = Boolean(
+    hqIds.length
+    || trimStr(campDistrictId)
+    || (Array.isArray(memberDistrictIds) && memberDistrictIds.some((id) => trimStr(id)))
+    || (Array.isArray(memberStateNames) && memberStateNames.some((name) => trimStr(name)))
+    || (Array.isArray(memberCityNames) && memberCityNames.some((name) => trimStr(name))),
+  );
+  if (!hasClientGeo) {
+    throw new AppError(
+      'Set User Base State/City (or Client Territory) before booking devices',
+      400,
+      'CLIENT_GEO_REQUIRED',
+    );
   }
 
   const client = await CampOpsClient.findOne({ _id: cid, isDeleted: false });
@@ -162,6 +185,10 @@ export async function createSoftLockHold({
       startTime,
       endTime,
       campCityId,
+      campDistrictId,
+      memberDistrictIds,
+      memberStateNames,
+      memberCityNames,
       excludeAssetIds: usedAssetIds,
     });
     if (free.length < req.quantity) {

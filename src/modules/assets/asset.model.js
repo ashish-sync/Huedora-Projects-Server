@@ -18,6 +18,14 @@ export const Asset = defineCollection('assets', {
   openMaintenanceId: null,
   /** Device Scheduling — operational geography (not warehouse). */
   operationalHqId: null,
+  /** Geo master State(s) for booking coverage (Asset One Device booking). */
+  operationalStateId: null,
+  operationalStateName: '',
+  operationalStateIds: [],
+  operationalStateNames: [],
+  /** Selected covering districts across chosen state(s). */
+  operationalDistrictIds: [],
+  operationalDistrictNames: [],
   assignedCityId: null,
   /**
    * Device booking allocation (per serial).

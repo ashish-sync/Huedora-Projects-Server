@@ -528,6 +528,19 @@ export async function ensureListIndexes() {
         { key: { userId: 1, archivedAt: 1, createdAt: -1 }, name: 'list_user_archived' },
       ],
     },
+    {
+      name: 'qie_verifications',
+      indexes: [
+        {
+          key: { contactId: 1, employeeId: 1, docType: 1, isDeleted: 1 },
+          name: 'list_contact_employee_doctype',
+        },
+        {
+          key: { contentHash: 1, isDeleted: 1 },
+          name: 'lookup_content_hash',
+        },
+      ],
+    },
   ];
   const results = [];
   for (const spec of specs) {

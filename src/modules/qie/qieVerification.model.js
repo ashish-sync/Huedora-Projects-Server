@@ -18,12 +18,19 @@ export const QieVerification = defineCollection('qie_verifications', {
   objectKey: '',
   originalName: '',
   contentType: '',
+  /** SHA-256 of stored bytes (from StoredFile or computed once). */
+  contentHash: '',
+  /** When true, OCR/forensics were cloned from a prior identical upload. */
+  analysisReused: false,
+  /** light | deep — forensic depth used for this analysis. */
+  forensicMode: '',
   /** queued | processing | hr_review | verified | rejected | discrepancy | held | escalated | failed */
   status: 'queued',
   /** grey | amber | green | red — UI indicator */
   indicator: 'amber',
   phase: 'queued',
   extracted: {},
+  ocr: {},
   forensic: {},
   credentialVerification: {},
   risk: {},

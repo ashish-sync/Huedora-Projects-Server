@@ -184,8 +184,11 @@ export async function allocateAndLockBatch({
   for (const req of mandatory) {
     const qty = Math.max(1, Number(req.qty) || 1);
 
+    // Programme selects a product type; assets are serial units under that product.
+    const { listDeviceMasterIdsForType } = await import('./clientMapping.js');
+    const typeFamilyIds = await listDeviceMasterIdsForType(req.deviceMasterId);
     const candidates = await Asset.find({
-      deviceMasterId: req.deviceMasterId,
+      deviceMasterId: { $in: typeFamilyIds },
       isDeleted: false,
       status: { $in: [...DEVICE_SCHEDULE_DEFAULTS.autoAllocateStatuses] },
       operationalHqId: bookingHqId,

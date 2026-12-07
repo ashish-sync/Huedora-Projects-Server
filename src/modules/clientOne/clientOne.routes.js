@@ -770,6 +770,7 @@ router.get(
   '/geo/states',
   requireClientOneSession,
   asyncHandler(async (_req, res) => {
+    const { isExcludedGeoStateName } = await import('../geo/excludedGeoStates.js');
     let states = await GeoState.find({ isDeleted: false, isActive: true }).sort('name');
     if (!states.length) {
       try {
@@ -780,6 +781,7 @@ router.get(
         // Fallback gracefully
       }
     }
+    states = (states || []).filter((s) => !isExcludedGeoStateName(s.name));
     res.json({
       data: states.map((s) => ({
         id: String(s._id),
@@ -862,6 +864,27 @@ function resolveMemberClientHqIds(req) {
   return null;
 }
 
+async function resolveClientOneBookingGeoContext(req, {
+  campCityId = null,
+  campDistrictId = null,
+} = {}) {
+  const { listClientHqs } = await import('./clientHq.service.js');
+  let clientHqIds = resolveMemberClientHqIds(req);
+  if (clientHqIds === null) {
+    const all = await listClientHqs(req.clientOne.access.clientId, { includeInactive: false });
+    clientHqIds = all.map((row) => row.id);
+  }
+  const member = req.clientOne.member || {};
+  return {
+    clientHqIds: Array.isArray(clientHqIds) ? clientHqIds : [],
+    campCityId: campCityId || null,
+    campDistrictId: campDistrictId || null,
+    memberStateNames: Array.isArray(member.regions) ? member.regions.map(String).filter(Boolean) : [],
+    memberCityNames: Array.isArray(member.locations) ? member.locations.map(String).filter(Boolean) : [],
+    memberDistrictIds: [],
+  };
+}
+
 router.get(
   '/device-booking/requirements',
   requireClientOneSession,
@@ -895,26 +918,16 @@ router.get(
     const { getTypeAvailabilityCalendar } = await import(
       '../deviceBooking/deviceBooking.availability.js'
     );
-    const { listClientHqs } = await import('./clientHq.service.js');
-    let clientHqIds = resolveMemberClientHqIds(req);
-    if (!clientHqIds) {
-      const all = await listClientHqs(req.clientOne.access.clientId, { includeInactive: false });
-      clientHqIds = all.map((row) => row.id);
-    }
-    if (!clientHqIds.length) {
-      throw new AppError(
-        'Map this user to a Client HQ before checking device availability',
-        400,
-        'CLIENT_HQ_REQUIRED',
-      );
-    }
+    const geo = await resolveClientOneBookingGeoContext(req, {
+      campCityId: req.query.campCityId || null,
+      campDistrictId: req.query.campDistrictId || null,
+    });
     const data = await getTypeAvailabilityCalendar({
       clientId: req.clientOne.access.clientId,
-      clientHqIds,
       deviceMasterId: req.query.deviceMasterId,
       fromDate: req.query.fromDate,
       toDate: req.query.toDate,
-      campCityId: req.query.campCityId || null,
+      ...geo,
     });
     res.json({ data });
   }),
@@ -927,22 +940,13 @@ router.post(
   asyncHandler(async (req, res) => {
     assertCanBookCamps(req.clientOne.access, req.clientOne.member);
     const { createSoftLockHold } = await import('../deviceBooking/deviceBooking.allocate.js');
-    const { listClientHqs } = await import('./clientHq.service.js');
     const { listProgrammeDeviceRequirements } = await import(
       '../deviceSchedule/clientMapping.js'
     );
-    let clientHqIds = resolveMemberClientHqIds(req);
-    if (!clientHqIds) {
-      const all = await listClientHqs(req.clientOne.access.clientId, { includeInactive: false });
-      clientHqIds = all.map((row) => row.id);
-    }
-    if (!clientHqIds.length) {
-      throw new AppError(
-        'Map this user to a Client HQ before booking devices',
-        400,
-        'CLIENT_HQ_REQUIRED',
-      );
-    }
+    const geo = await resolveClientOneBookingGeoContext(req, {
+      campCityId: req.body?.campCityId || null,
+      campDistrictId: req.body?.campDistrictId || null,
+    });
 
     let requirements = Array.isArray(req.body?.requirements) ? req.body.requirements : null;
     if (!requirements?.length) {
@@ -962,13 +966,12 @@ router.post(
 
     const data = await createSoftLockHold({
       clientId: req.clientOne.access.clientId,
-      clientHqIds,
       campDate: req.body?.campDate,
       startTime: req.body?.startTime,
       endTime: req.body?.endTime,
-      campCityId: req.body?.campCityId || null,
       requirements,
       holderId: req.clientOne.member?._id || req.clientOne.access?._id || null,
+      ...geo,
     });
     await writeAudit({
       action: 'CLIENT_ONE.DEVICE_BOOKING_HOLD',

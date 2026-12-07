@@ -283,19 +283,14 @@ router.put(
   }),
 );
 
-/** Device types available for Client Master entitlement pickers. */
+/** Device types available for Client Master Program Config — unique Product names/codes. */
 router.get(
   '/device-types',
   requirePermission(PERMISSIONS.DEVICE_SCHEDULE_READ, PERMISSIONS.CAMPS_APPROVE, PERMISSIONS.CAMPS_REQUEST, PERMISSIONS.ASSETS_READ),
   asyncHandler(async (_req, res) => {
-    const rows = await DeviceMaster.find({ isDeleted: false, isActive: true }).sort('name').limit(500);
-    res.json({
-      data: (rows || []).map((row) => ({
-        _id: row._id,
-        name: row.name,
-        assetType: row.assetType,
-      })),
-    });
+    const { listDeviceTypeOptions } = await import('./clientMapping.js');
+    const rows = await listDeviceTypeOptions();
+    res.json({ data: rows });
   }),
 );
 

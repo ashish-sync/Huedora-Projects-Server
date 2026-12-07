@@ -191,16 +191,11 @@ export function normalizeCustodianState(raw) {
   if (hit) return hit;
   // common short aliases
   const aliases = {
-    an: 'Andaman and Nicobar Islands',
-    andaman: 'Andaman and Nicobar Islands',
     delhi: 'Delhi',
     nctofdelhi: 'Delhi',
     newdelhi: 'Delhi',
     jk: 'Jammu and Kashmir',
     jammu: 'Jammu and Kashmir',
-    dnhdd: 'Dadra and Nagar Haveli and Daman and Diu',
-    dadraandnagarhaveli: 'Dadra and Nagar Haveli and Daman and Diu',
-    damananddiu: 'Dadra and Nagar Haveli and Daman and Diu',
     pondicherry: 'Puducherry',
     orissa: 'Odisha',
   };

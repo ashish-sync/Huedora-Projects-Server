@@ -38,6 +38,20 @@ function publicBookingConfig(asset) {
       (s) => s.toLowerCase() === String(asset.status || '').toLowerCase(),
     ),
     operationalHqId: asset.operationalHqId || null,
+    operationalStateId: asset.operationalStateId || null,
+    operationalStateName: asset.operationalStateName || '',
+    operationalStateIds: Array.isArray(asset.operationalStateIds) && asset.operationalStateIds.length
+      ? asset.operationalStateIds.map(String)
+      : (asset.operationalStateId ? [String(asset.operationalStateId)] : []),
+    operationalStateNames: Array.isArray(asset.operationalStateNames) && asset.operationalStateNames.length
+      ? asset.operationalStateNames.map(String).filter(Boolean)
+      : (asset.operationalStateName ? [String(asset.operationalStateName)] : []),
+    operationalDistrictIds: Array.isArray(asset.operationalDistrictIds)
+      ? asset.operationalDistrictIds.map(String)
+      : [],
+    operationalDistrictNames: Array.isArray(asset.operationalDistrictNames)
+      ? asset.operationalDistrictNames.map(String).filter(Boolean)
+      : [],
     bookingAllocationType: normalizeBookingAllocationType(asset.bookingAllocationType),
     bookingClientIds: Array.isArray(asset.bookingClientIds)
       ? asset.bookingClientIds.map(String)
@@ -113,10 +127,70 @@ router.put(
       }
     }
 
+    const bodyHasStateList = req.body?.operationalStateIds !== undefined;
+    const bodyHasStateSingle = req.body?.operationalStateId !== undefined;
+    if (bodyHasStateList || bodyHasStateSingle) {
+      const { GeoState } = await import('../geo/geo.model.js');
+      let stateIds = [];
+      if (bodyHasStateList) {
+        stateIds = Array.isArray(req.body.operationalStateIds)
+          ? req.body.operationalStateIds.map((id) => String(id || '').trim()).filter(Boolean)
+          : [];
+      } else if (req.body.operationalStateId) {
+        stateIds = [String(req.body.operationalStateId)];
+      }
+
+      const stateNamesFromBody = Array.isArray(req.body?.operationalStateNames)
+        ? req.body.operationalStateNames.map((name) => String(name || '').trim()).filter(Boolean)
+        : [];
+
+      if (stateIds.length) {
+        const rows = await GeoState.find({
+          _id: { $in: stateIds },
+          isDeleted: false,
+          isActive: true,
+        });
+        const byId = new Map((rows || []).map((row) => [String(row._id), row]));
+        for (const id of stateIds) {
+          if (!byId.has(String(id))) {
+            throw new AppError(`State not found: ${id}`, 404, 'NOT_FOUND');
+          }
+        }
+        const names = stateIds.map((id, idx) => (
+          stateNamesFromBody[idx]
+          || String(byId.get(String(id))?.name || '').trim()
+          || String(id)
+        ));
+        asset.operationalStateIds = stateIds;
+        asset.operationalStateNames = names;
+        asset.operationalStateId = stateIds[0] || null;
+        asset.operationalStateName = names[0] || '';
+      } else {
+        asset.operationalStateIds = [];
+        asset.operationalStateNames = [];
+        asset.operationalStateId = null;
+        asset.operationalStateName = '';
+      }
+    }
+
+    if (req.body?.operationalDistrictIds !== undefined) {
+      asset.operationalDistrictIds = Array.isArray(req.body.operationalDistrictIds)
+        ? req.body.operationalDistrictIds.map((id) => String(id || '').trim()).filter(Boolean)
+        : [];
+    }
+    if (req.body?.operationalDistrictNames !== undefined) {
+      asset.operationalDistrictNames = Array.isArray(req.body.operationalDistrictNames)
+        ? req.body.operationalDistrictNames.map((name) => String(name || '').trim()).filter(Boolean)
+        : [];
+    }
+
     const before = {
       bookingAllocationType: asset.bookingAllocationType,
       bookingClientIds: asset.bookingClientIds,
       operationalHqId: asset.operationalHqId,
+      operationalStateId: asset.operationalStateId,
+      operationalStateIds: asset.operationalStateIds,
+      operationalDistrictIds: asset.operationalDistrictIds,
     };
 
     asset.bookingAllocationType = normalized.bookingAllocationType;
@@ -135,6 +209,12 @@ router.put(
         bookingAllocationType: asset.bookingAllocationType,
         bookingClientIds: asset.bookingClientIds,
         operationalHqId: asset.operationalHqId,
+        operationalStateId: asset.operationalStateId,
+        operationalStateName: asset.operationalStateName,
+        operationalStateIds: asset.operationalStateIds,
+        operationalStateNames: asset.operationalStateNames,
+        operationalDistrictIds: asset.operationalDistrictIds,
+        operationalDistrictNames: asset.operationalDistrictNames,
         hqChanged,
       },
       requestId: req.id,

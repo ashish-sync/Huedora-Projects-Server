@@ -1,13 +1,11 @@
-/** Canonical Indian state and UT names (matches geo_states seed). */
+/** Canonical Indian state and UT names (matches geo_states seed; out-of-ops UTs omitted). */
 export const INDIAN_STATE_NAMES = [
-  'Andaman and Nicobar Islands',
   'Andhra Pradesh',
   'Arunachal Pradesh',
   'Assam',
   'Bihar',
   'Chandigarh',
   'Chhattisgarh',
-  'Dadra and Nagar Haveli and Daman and Diu',
   'Delhi',
   'Goa',
   'Gujarat',
@@ -18,7 +16,6 @@ export const INDIAN_STATE_NAMES = [
   'Karnataka',
   'Kerala',
   'Ladakh',
-  'Lakshadweep',
   'Madhya Pradesh',
   'Maharashtra',
   'Manipur',

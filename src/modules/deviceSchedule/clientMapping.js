@@ -1,6 +1,7 @@
 import { AppError } from '../../utils/helpers.js';
 import { idsEqual } from '../../utils/entityIds.js';
 import { DeviceMaster } from '../devices/device.model.js';
+import { LogisticsProduct } from '../logistics/logistics.model.js';
 import { CampOpsClient } from '../campOps/campOps.model.js';
 import {
   ClientDeviceGeoGrant,
@@ -28,6 +29,72 @@ function plain(doc) {
   if (!doc) return null;
   if (typeof doc.toObject === 'function') return doc.toObject();
   return { ...doc };
+}
+
+/**
+ * Program Config Device type options — one row per Product Master code/name.
+ * DeviceMaster rows are serial units; do not list duplicate product names.
+ */
+export async function listDeviceTypeOptions() {
+  const rows = await DeviceMaster.find({ isDeleted: false, isActive: true }).sort('name').limit(2000);
+  const productIds = [
+    ...new Set(
+      (rows || [])
+        .map((row) => trimStr(row.productId))
+        .filter(Boolean),
+    ),
+  ];
+  const products = productIds.length
+    ? await LogisticsProduct.find({ _id: { $in: productIds }, isDeleted: false })
+    : [];
+  const productById = new Map((products || []).map((p) => [String(p._id), p]));
+
+  const byKey = new Map();
+  for (const row of rows || []) {
+    const productId = trimStr(row.productId);
+    const key = productId
+      ? `product:${productId}`
+      : `name:${trimStr(row.name).toLowerCase()}`;
+    if (!key || key === 'name:' || byKey.has(key)) continue;
+
+    const product = productId ? productById.get(productId) : null;
+    const name = trimStr(product?.name) || trimStr(row.name) || String(row._id);
+    const code = trimStr(product?.code);
+    byKey.set(key, {
+      _id: row._id,
+      name,
+      code,
+      label: code ? `${name} (${code})` : name,
+      productId: productId || null,
+      assetType: row.assetType || null,
+    });
+  }
+
+  return [...byKey.values()].sort((a, b) => String(a.label).localeCompare(String(b.label)));
+}
+
+/**
+ * All DeviceMaster ids that share the same product (or same name when productId missing).
+ * Used so qty allocation can pick any serial of that product type.
+ */
+export async function listDeviceMasterIdsForType(deviceMasterId) {
+  const id = trimStr(deviceMasterId);
+  if (!id) return [];
+  const master = await DeviceMaster.findOne({ _id: id, isDeleted: false });
+  if (!master) return [id];
+
+  const productId = trimStr(master.productId);
+  if (productId) {
+    const siblings = await DeviceMaster.find({ productId, isDeleted: false });
+    const ids = (siblings || []).map((row) => String(row._id)).filter(Boolean);
+    return ids.length ? ids : [id];
+  }
+
+  const name = trimStr(master.name);
+  if (!name) return [id];
+  const siblings = await DeviceMaster.find({ name, isDeleted: false });
+  const ids = (siblings || []).map((row) => String(row._id)).filter(Boolean);
+  return ids.length ? ids : [id];
 }
 
 async function assertClient(clientId) {
@@ -248,28 +315,108 @@ export async function assertClientAllowsHqCity(clientId, hqId, cityId) {
 export async function listProgrammeDeviceRequirements(clientMasterId) {
   const id = trimStr(clientMasterId);
   if (!id) throw new AppError('clientMasterId is required', 400, 'VALIDATION_ERROR');
-  return DeviceProgrammeRequirement.find({
+  const rows = await DeviceProgrammeRequirement.find({
     clientMasterId: id,
     isDeleted: false,
     isActive: true,
   });
+
+  // Normalize serial-level deviceMasterIds up to unique Product type options.
+  const options = await listDeviceTypeOptions();
+  const optionById = new Map((options || []).map((opt) => [String(opt._id), opt]));
+  const masterToOption = new Map();
+  for (const opt of options || []) {
+    masterToOption.set(String(opt._id), opt);
+  }
+  const allMasters = await DeviceMaster.find({ isDeleted: false }).limit(2000);
+  const optionByProductId = new Map(
+    (options || [])
+      .filter((opt) => trimStr(opt.productId))
+      .map((opt) => [String(opt.productId), opt]),
+  );
+  const optionByName = new Map(
+    (options || [])
+      .filter((opt) => !trimStr(opt.productId))
+      .map((opt) => [`name:${trimStr(opt.name).toLowerCase()}`, opt]),
+  );
+  for (const master of allMasters || []) {
+    const productId = trimStr(master.productId);
+    const opt = productId
+      ? optionByProductId.get(productId)
+      : optionByName.get(`name:${trimStr(master.name).toLowerCase()}`);
+    if (opt) masterToOption.set(String(master._id), opt);
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (const row of rows || []) {
+    const rawId = String(row.deviceMasterId || '');
+    const opt = masterToOption.get(rawId) || optionById.get(rawId);
+    const canonicalId = opt ? String(opt._id) : rawId;
+    if (!canonicalId || seen.has(canonicalId)) continue;
+    seen.add(canonicalId);
+    const doc = plain(row) || {};
+    out.push({
+      ...doc,
+      deviceMasterId: canonicalId,
+      deviceMasterName: opt?.label || opt?.name || doc.deviceMasterName || canonicalId,
+      code: opt?.code || '',
+      productId: opt?.productId || null,
+    });
+  }
+  return out;
 }
 
 /**
- * Programmes that selected this device type in Program Config.
- * Asset booking UI labels use Division / Therapy (programName) + Method (campName) —
- * not client company names. Booking still authorises by clientId.
+ * Programmes that selected this Product Master device type in Program Config.
+ * Any serial DeviceMaster / Asset of the same product (MD**** / NMD****) resolves
+ * the same programme list — Tiger Pharma on Glucometer SN-1 also appears on SN-2.
+ * Labels lead with client name; booking still authorises by clientId.
  */
 export async function listBookableClientsForDeviceType(deviceMasterId) {
   const typeId = trimStr(deviceMasterId);
   if (!typeId) throw new AppError('deviceMasterId is required', 400, 'VALIDATION_ERROR');
 
-  const requirements = await DeviceProgrammeRequirement.find({
-    deviceMasterId: typeId,
+  const seed = await DeviceMaster.findOne({ _id: typeId, isDeleted: false });
+  const productId = trimStr(seed?.productId);
+  const seedName = trimStr(seed?.name).toLowerCase();
+  const familyIds = new Set(
+    (await listDeviceMasterIdsForType(typeId)).map((id) => String(id)),
+  );
+
+  const allRequirements = await DeviceProgrammeRequirement.find({
     isDeleted: false,
     isActive: true,
   });
-  if (!requirements?.length) return [];
+  if (!allRequirements?.length) return [];
+
+  const reqMasterIds = [
+    ...new Set(
+      (allRequirements || [])
+        .map((row) => trimStr(row.deviceMasterId))
+        .filter(Boolean),
+    ),
+  ];
+  const reqMasters = reqMasterIds.length
+    ? await DeviceMaster.find({ _id: { $in: reqMasterIds }, isDeleted: false })
+    : [];
+  const reqMasterById = new Map(
+    (reqMasters || []).map((row) => [String(row._id), row]),
+  );
+
+  const requirements = (allRequirements || []).filter((req) => {
+    const mid = trimStr(req.deviceMasterId);
+    if (!mid) return false;
+    if (familyIds.has(mid)) return true;
+    const master = reqMasterById.get(mid);
+    if (!master) return false;
+    if (productId && trimStr(master.productId) === productId) return true;
+    if (!productId && seedName && trimStr(master.name).toLowerCase() === seedName) {
+      return true;
+    }
+    return false;
+  });
+  if (!requirements.length) return [];
 
   const { CampOpsClientMaster } = await import('../campOps/campOps.model.js');
   const byMaster = new Map();
@@ -280,13 +427,17 @@ export async function listBookableClientsForDeviceType(deviceMasterId) {
     if (!clientId || !masterId || byMaster.has(masterId)) continue;
 
     const master = await CampOpsClientMaster.findOne({ _id: masterId, isDeleted: false });
-    const programName = trimStr(master?.programName) || 'Division / Therapy';
+    const client = await CampOpsClient.findOne({ _id: clientId, isDeleted: false });
+    const clientName = trimStr(client?.name) || trimStr(master?.clientName) || '';
+    const programName = trimStr(master?.programName) || '';
     const campName = trimStr(master?.campName) || '';
-    const label = campName ? `${programName} · ${campName}` : programName;
+    const label = [clientName, programName, campName].filter(Boolean).join(' · ')
+      || masterId;
 
     byMaster.set(masterId, {
       clientMasterId: masterId,
       clientId,
+      clientName,
       programName,
       campName,
       qty: Math.max(1, Number(req.qty) || 1),
@@ -387,16 +538,27 @@ export async function replaceProgrammeDeviceRequirements({
 export async function syncCampDeviceRequirementSnapshot(camp) {
   if (!camp || camp.isDeleted) return camp;
   const clientId = trimStr(camp.clientId);
-  if (!clientId) return camp;
+  const clientName = trimStr(camp.clientName);
+  if (!clientId && !clientName) return camp;
 
   const { CampOpsClientMaster } = await import('../campOps/campOps.model.js');
   const { resolveClientMasterPricingFromRecords } = await import(
     '../campOps/campOps.clientMasterPricing.js'
   );
-  const masters = await CampOpsClientMaster.find({
-    clientId,
-    isDeleted: false,
-  });
+  let masters = clientId
+    ? await CampOpsClientMaster.find({
+      clientId,
+      isDeleted: false,
+    })
+    : [];
+  // Legacy camps may only carry clientName — resolve Client Master the same way pricing does.
+  if (!masters?.length && clientName) {
+    const all = await CampOpsClientMaster.find({ isDeleted: false });
+    const needle = clientName.toLowerCase();
+    masters = (all || []).filter(
+      (row) => trimStr(row.clientName).toLowerCase() === needle,
+    );
+  }
   const pricing = resolveClientMasterPricingFromRecords(masters || [], {
     campaignType: camp.campaignType || camp.campType,
     campaignName: camp.campaignName || camp.programName,

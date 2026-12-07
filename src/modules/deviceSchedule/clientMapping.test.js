@@ -12,9 +12,12 @@ import {
   DeviceEntitlement,
   DeviceProgrammeRequirement,
 } from './deviceSchedule.model.js';
+import { LogisticsProduct } from '../logistics/logistics.model.js';
 import {
   assertClientAllowsDeviceType,
   assertClientAllowsHqCity,
+  listDeviceTypeOptions,
+  listDeviceMasterIdsForType,
   replaceClientDeviceEntitlements,
   replaceClientDeviceGeoGrants,
 } from './clientMapping.js';
@@ -44,6 +47,7 @@ describe('client device mapping (Phase 3)', () => {
       CampOpsClient.deleteMany({}),
       HqMaster.deleteMany({}),
       DeviceMaster.deleteMany({}),
+      LogisticsProduct.deleteMany({}),
       ClientDeviceGeoGrant.deleteMany({}),
       DeviceEntitlement.deleteMany({}),
       DeviceProgrammeRequirement.deleteMany({}),
@@ -58,6 +62,41 @@ describe('client device mapping (Phase 3)', () => {
     });
     typeA = await DeviceMaster.create({ name: 'ECG', isActive: true });
     typeB = await DeviceMaster.create({ name: 'Ultrasound', isActive: true });
+  });
+
+  it('lists one Device type option per product code even when many serials exist', async () => {
+    const product = await LogisticsProduct.create({
+      code: 'CON0003',
+      name: 'Contour Plus',
+      isActive: true,
+      isDeleted: false,
+    });
+    await DeviceMaster.create({
+      name: 'Contour Plus',
+      productId: product._id,
+      serialNumber: 'SN-1',
+      isActive: true,
+    });
+    await DeviceMaster.create({
+      name: 'Contour Plus',
+      productId: product._id,
+      serialNumber: 'SN-2',
+      isActive: true,
+    });
+    await DeviceMaster.create({
+      name: 'Contour Plus',
+      productId: product._id,
+      serialNumber: 'SN-3',
+      isActive: true,
+    });
+
+    const options = await listDeviceTypeOptions();
+    const contour = options.filter((row) => row.code === 'CON0003' || row.name === 'Contour Plus');
+    assert.equal(contour.length, 1);
+    assert.equal(contour[0].label, 'Contour Plus (CON0003)');
+
+    const family = await listDeviceMasterIdsForType(contour[0]._id);
+    assert.equal(family.length, 3);
   });
 
   it('allows all when no grants/entitlements configured (legacy need-basis)', async () => {
@@ -124,6 +163,60 @@ describe('client device mapping (Phase 3)', () => {
     });
     assert.equal(rows.length, 2);
     assert.equal(rows[0].qty, 2);
+  });
+
+  it('bookable programmes for one Glucometer serial appear on every serial of that product', async () => {
+    const { CampOpsClientMaster } = await import('../campOps/campOps.model.js');
+    const {
+      replaceProgrammeDeviceRequirements,
+      listBookableClientsForDeviceType,
+    } = await import('./clientMapping.js');
+
+    await CampOpsClient.updateOne(
+      { _id: client._id },
+      { $set: { name: 'Tiger Pharma' } },
+    );
+
+    const product = await LogisticsProduct.create({
+      code: 'MD001',
+      name: 'Glucometer',
+      isActive: true,
+      isDeleted: false,
+    });
+    const serialA = await DeviceMaster.create({
+      name: 'Glucometer',
+      productId: product._id,
+      serialNumber: 'SN-A',
+      isActive: true,
+    });
+    const serialB = await DeviceMaster.create({
+      name: 'Glucometer',
+      productId: product._id,
+      serialNumber: 'SN-B',
+      isActive: true,
+    });
+    await CampOpsClientMaster.create({
+      _id: 'prog-tiger',
+      clientId: client._id,
+      clientName: 'Tiger Pharma',
+      programName: 'Bone Health',
+      campName: 'HCW',
+      isDeleted: false,
+    });
+    await replaceProgrammeDeviceRequirements({
+      clientMasterId: 'prog-tiger',
+      clientId: client._id,
+      requirements: [{ deviceMasterId: serialA._id, qty: 1, mandatory: true }],
+      actor: { _id: 'u1' },
+    });
+
+    const forA = await listBookableClientsForDeviceType(serialA._id);
+    const forB = await listBookableClientsForDeviceType(serialB._id);
+    assert.equal(forA.length, 1);
+    assert.equal(forB.length, 1);
+    assert.equal(forA[0].clientId, String(client._id));
+    assert.equal(forB[0].clientId, String(client._id));
+    assert.match(forB[0].label, /Tiger Pharma/);
   });
 });
 

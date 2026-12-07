@@ -2,8 +2,15 @@ import { Contact } from '../contacts/contact.model.js';
 import { Document } from '../documents/document.model.js';
 import { writeAudit } from '../../utils/audit.js';
 import { AppError } from '../../utils/helpers.js';
+import { enqueueHeavyJob } from '../../jobs/heavyJobQueue.js';
 import { QieVerification } from './qieVerification.model.js';
 import { runQieAnalysisPhases } from './qiePipeline.js';
+import {
+  QIE_ANALYSIS_COMPLETE_STATUSES,
+  cloneQieAnalysisFields,
+  pruneSupersededQiePayload,
+  resolveQieContentHash,
+} from './qieHash.js';
 import {
   EDUCATIONAL_QIE_DOC_TYPES,
   QIE_HR_ACTIONS,
@@ -14,9 +21,6 @@ import {
   pushQieHistory,
   qieSummaryFromRecord,
 } from './qieStatus.js';
-
-const queue = [];
-let pumping = false;
 
 async function syncContactQieSummary(record) {
   const contactId = String(record.contactId || record.hcwId || '').trim();
@@ -97,7 +101,56 @@ async function resolveExpectedHolderName(record) {
   return String(contact.name || '').trim();
 }
 
-async function processVerification(verificationId) {
+/**
+ * Find a prior completed analysis for the same slot + content hash (machine payload only).
+ */
+async function findReusableAnalysis({ contactId, employeeId, docType, contentHash }) {
+  const hash = String(contentHash || '').trim();
+  if (!hash) return null;
+
+  const rows = await QieVerification.find({
+    isDeleted: false,
+    contactId,
+    employeeId: employeeId || '',
+    docType,
+    contentHash: hash,
+  });
+  const sorted = [...rows].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return sorted.find((row) => {
+    if (!QIE_ANALYSIS_COMPLETE_STATUSES.has(row.status)) return false;
+    if (row.forensic?.pruned || row.extracted?.pruned) return false;
+    if (!row.forensic || typeof row.forensic !== 'object') return false;
+    if (!row.extracted || typeof row.extracted !== 'object') return false;
+    return true;
+  }) || null;
+}
+
+function applyReusedAnalysis(record, priorSnapshot) {
+  const cloned = priorSnapshot.analysis || cloneQieAnalysisFields(priorSnapshot);
+  record.extracted = cloned.extracted;
+  record.ocr = cloned.ocr;
+  record.forensic = cloned.forensic;
+  record.credentialVerification = cloned.credentialVerification;
+  record.risk = cloned.risk;
+  record.forensicMode = cloned.forensicMode;
+  record.analysisReused = true;
+  record.hrDecision = {};
+  // Fresh HR decision required — never inherit verified/rejected/held/escalated.
+  if (
+    priorSnapshot.status === QIE_STATUSES.DISCREPANCY
+    && !String(priorSnapshot.hrAction || '').trim()
+  ) {
+    record.status = QIE_STATUSES.DISCREPANCY;
+    record.phase = 'discrepancy';
+  } else {
+    record.status = QIE_STATUSES.HR_REVIEW;
+    record.phase = 'hr_review';
+  }
+  record.indicator = deriveQieIndicator(record);
+  record.lastError = '';
+}
+
+export async function processVerification(verificationId, { forceDeep = false } = {}) {
   const record = await QieVerification.findOne({ _id: verificationId, isDeleted: false });
   if (!record) return;
 
@@ -106,18 +159,26 @@ async function processVerification(verificationId) {
   record.phase = 'processing';
   record.indicator = QIE_INDICATORS.AMBER;
   record.analysisAttempts = Number(record.analysisAttempts || 0) + 1;
+  record.analysisReused = false;
   record.lastError = '';
   pushQieHistory(record, {
     action: 'QIE.PROCESSING',
     from,
     to: QIE_STATUSES.PROCESSING,
+    meta: forceDeep ? { forceDeep: true } : undefined,
   });
   await record.save();
   await syncContactQieSummary(record);
 
   try {
+    if (!record.contentHash) {
+      record.contentHash = await resolveQieContentHash({
+        objectKey: record.objectKey,
+        storedPath: record.storedPath,
+      });
+    }
     const expectedHolderName = await resolveExpectedHolderName(record);
-    await runQieAnalysisPhases(record, { expectedHolderName });
+    await runQieAnalysisPhases(record, { expectedHolderName, forceDeep: Boolean(forceDeep) });
     record.updatedBy = record.updatedBy || null;
     await record.save();
     await syncContactQieSummary(record);
@@ -133,6 +194,8 @@ async function processVerification(verificationId) {
         indicator: record.indicator,
         credentialPassed: record.credentialVerification?.passed,
         riskScore: record.risk?.score,
+        forensicMode: record.forensicMode,
+        analysisReused: record.analysisReused,
       },
     });
   } catch (err) {
@@ -151,26 +214,19 @@ async function processVerification(verificationId) {
   }
 }
 
-async function pumpQueue() {
-  if (pumping) return;
-  pumping = true;
-  try {
-    while (queue.length) {
-      const job = queue.shift();
-      try {
-        await processVerification(job.verificationId);
-      } catch (err) {
-        console.error('[qie] job failed', job.verificationId, err?.message || err);
-      }
-    }
-  } finally {
-    pumping = false;
-  }
-}
-
-export function enqueueQieVerification(verificationId) {
-  queue.push({ verificationId: String(verificationId) });
-  void pumpQueue();
+/**
+ * Enqueue QIE analysis on the shared heavy job queue (fire-and-forget).
+ */
+export function enqueueQieVerification(verificationId, { forceDeep = false } = {}) {
+  const id = String(verificationId || '').trim();
+  if (!id) return;
+  void enqueueHeavyJob({
+    type: 'qie-analyze',
+    label: 'qie-analyze',
+    payload: { verificationId: id, forceDeep: Boolean(forceDeep) },
+  }).catch((err) => {
+    console.error('[qie] enqueueHeavyJob failed', id, err?.message || err);
+  });
 }
 
 /**
@@ -199,7 +255,26 @@ export async function triggerEducationalQieAfterUpload(payload = {}) {
       uploadedBy: payload.actorId,
     });
 
-    // Supersede prior open jobs for the same slot.
+    const contentHash = await resolveQieContentHash({ objectKey, storedPath });
+
+    // Resolve reuse BEFORE supersede/prune so open hr_review rows remain cloneable.
+    // Snapshot analysis immediately — filedb may return live refs that prune mutates.
+    const reusableRow = await findReusableAnalysis({
+      contactId,
+      employeeId,
+      docType,
+      contentHash,
+    });
+    const reusable = reusableRow
+      ? {
+        _id: reusableRow._id,
+        status: reusableRow.status,
+        hrAction: String(reusableRow.hrDecision?.action || '').trim(),
+        analysis: cloneQieAnalysisFields(reusableRow),
+      }
+      : null;
+
+    // Supersede prior open jobs for the same slot (prune bulky payloads).
     const prior = await QieVerification.find({
       isDeleted: false,
       contactId,
@@ -212,6 +287,7 @@ export async function triggerEducationalQieAfterUpload(payload = {}) {
       row.status = QIE_STATUSES.FAILED;
       row.lastError = 'Superseded by newer upload';
       row.indicator = QIE_INDICATORS.AMBER;
+      pruneSupersededQiePayload(row);
       pushQieHistory(row, {
         action: 'QIE.SUPERSEDED',
         from: priorStatus,
@@ -230,19 +306,60 @@ export async function triggerEducationalQieAfterUpload(payload = {}) {
       objectKey,
       originalName: payload.originalName || '',
       contentType: payload.contentType || '',
+      contentHash: contentHash || '',
       status: QIE_STATUSES.QUEUED,
       indicator: QIE_INDICATORS.AMBER,
       phase: 'queued',
       extracted: {},
+      ocr: {},
       forensic: {},
       credentialVerification: { passed: false, cleanScanInsufficient: true },
       risk: {},
       hrDecision: {},
       history: [],
       analysisAttempts: 0,
+      analysisReused: false,
+      forensicMode: '',
       createdBy: payload.actorId || null,
       updatedBy: payload.actorId || null,
     });
+
+    if (reusable) {
+      applyReusedAnalysis(record, reusable);
+      pushQieHistory(record, {
+        action: 'QIE.ANALYSIS_REUSED',
+        from: QIE_STATUSES.QUEUED,
+        to: record.status,
+        actorId: payload.actorId,
+        actorEmail: payload.actorEmail,
+        meta: {
+          contentHash,
+          reusedFrom: String(reusable._id),
+          note: 'Identical bytes — machine analysis cloned; HR decision required fresh',
+        },
+      });
+      await record.save();
+      await syncContactQieSummary(record);
+
+      await writeAudit({
+        actorId: payload.actorId || null,
+        actorEmail: payload.actorEmail || 'system',
+        action: 'QIE.ANALYSIS_REUSED',
+        entityType: 'QieVerification',
+        entityId: record._id,
+        after: {
+          contactId,
+          employeeId,
+          documentId: record.documentId,
+          docType,
+          contentHash,
+          reusedFrom: String(reusable._id),
+        },
+        requestId: payload.requestId,
+      });
+
+      return record;
+    }
 
     pushQieHistory(record, {
       action: 'QIE.QUEUED',
@@ -250,7 +367,7 @@ export async function triggerEducationalQieAfterUpload(payload = {}) {
       to: QIE_STATUSES.QUEUED,
       actorId: payload.actorId,
       actorEmail: payload.actorEmail,
-      meta: { documentId: record.documentId, hcwId },
+      meta: { documentId: record.documentId, hcwId, contentHash },
     });
     await record.save();
     await syncContactQieSummary(record);
@@ -262,7 +379,7 @@ export async function triggerEducationalQieAfterUpload(payload = {}) {
       action: 'QIE.TRIGGERED',
       entityType: 'QieVerification',
       entityId: record._id,
-      after: { contactId, employeeId, documentId: record.documentId, docType },
+      after: { contactId, employeeId, documentId: record.documentId, docType, contentHash },
       requestId: payload.requestId,
     });
 
@@ -297,6 +414,7 @@ export async function reanalyzeQieVerification(id, actor = {}) {
   record.phase = 'queued';
   record.indicator = QIE_INDICATORS.AMBER;
   record.hrDecision = {};
+  record.analysisReused = false;
   record.lastError = '';
   record.updatedBy = actor.actorId || null;
   pushQieHistory(record, {
@@ -305,10 +423,11 @@ export async function reanalyzeQieVerification(id, actor = {}) {
     to: QIE_STATUSES.QUEUED,
     actorId: actor.actorId,
     actorEmail: actor.actorEmail,
+    meta: { forceDeep: true },
   });
   await record.save();
   await syncContactQieSummary(record);
-  enqueueQieVerification(record._id);
+  enqueueQieVerification(record._id, { forceDeep: true });
 
   await writeAudit({
     actorId: actor.actorId || null,

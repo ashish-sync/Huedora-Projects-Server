@@ -18,8 +18,11 @@ function oid() {
 
 /**
  * Block Camp Approve when mandatory device allocation is incomplete (U4).
+ * Syncs Client Master Service Model first so stale HCW Only camps clear device gates.
  */
 export async function assertCampApproveDeviceReady(camp) {
+  const { syncCampDeviceRequirementSnapshot } = await import('./clientMapping.js');
+  await syncCampDeviceRequirementSnapshot(camp);
   const reservations = await listConfirmedReservationsForCamp(camp._id);
   const status = computeDeviceAllocationStatus(camp, reservations);
   if (status === 'blocked_config') {
