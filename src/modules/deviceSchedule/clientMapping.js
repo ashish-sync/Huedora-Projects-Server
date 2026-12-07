@@ -10,6 +10,11 @@ import {
 import { assertOperationalHqCityPair } from './hqCityAssert.js';
 import { writeAudit } from '../../utils/audit.js';
 import { randomBytes } from 'crypto';
+import {
+  canonicalizeClientMasterServiceModel,
+  campRequiresDeviceAllocation,
+  DEVICE_SERVICE_MODELS,
+} from './serviceModel.js';
 
 function oid() {
   return randomBytes(12).toString('hex');
@@ -374,9 +379,10 @@ export async function replaceProgrammeDeviceRequirements({
 }
 
 /**
- * Need-basis snapshot: drive camp device fields from programme requirements only.
+ * Need-basis snapshot: drive camp device fields from programme requirements only when
+ * Client Master Service Model is HCW + Device (Light/Heavy).
  * Entitlements / geo grants are not allocate gates (HQ-pool model).
- * Legacy camps with neither requirements nor an existing snapshot stay not_required.
+ * HCW Only / Rented → not_required (never treat as a device camp).
  */
 export async function syncCampDeviceRequirementSnapshot(camp) {
   if (!camp || camp.isDeleted) return camp;
@@ -396,6 +402,26 @@ export async function syncCampDeviceRequirementSnapshot(camp) {
     campaignName: camp.campaignName || camp.programName,
   });
   const clientMasterId = pricing?.clientMasterId || null;
+  const matchedMaster = clientMasterId
+    ? (masters || []).find((row) => String(row._id) === String(clientMasterId))
+    : null;
+
+  // Prefer Client Master Service Model; keep Client One device_only if already set
+  // and no programme master Service Model is available.
+  const fromMaster = canonicalizeClientMasterServiceModel(matchedMaster?.campType);
+  if (fromMaster) {
+    camp.serviceModelCanonical = fromMaster;
+  } else if (!trimStr(camp.serviceModelCanonical)) {
+    camp.serviceModelCanonical = DEVICE_SERVICE_MODELS.NEITHER;
+  }
+
+  // Non-device Service Models never require Tylo device allocation on Camp One.
+  if (!campRequiresDeviceAllocation(camp)) {
+    camp.deviceRequirementsSnapshot = [];
+    camp.serviceModelMappingStatus = 'mapped';
+    camp.deviceAllocationStatus = 'not_required';
+    return camp;
+  }
 
   let requirements = [];
   if (clientMasterId) {
@@ -410,8 +436,14 @@ export async function syncCampDeviceRequirementSnapshot(camp) {
     ? camp.deviceRequirementsSnapshot
     : [];
 
-  // Nothing configured → do not disturb existing camp fields.
+  // Nothing configured → do not disturb existing camp fields (still a device model).
   if (!requirements?.length && !existingSnapshot.length) {
+    camp.serviceModelMappingStatus = camp.serviceModelMappingStatus || 'mapped';
+    const { computeDeviceAllocationStatus, listConfirmedReservationsForCamp } = await import(
+      './reservationLedger.js'
+    );
+    const reservations = await listConfirmedReservationsForCamp(camp._id);
+    camp.deviceAllocationStatus = computeDeviceAllocationStatus(camp, reservations);
     return camp;
   }
 
@@ -434,16 +466,11 @@ export async function syncCampDeviceRequirementSnapshot(camp) {
   }));
 
   camp.deviceRequirementsSnapshot = snapshot;
-  if (!snapshot.length) {
-    camp.serviceModelMappingStatus = 'mapped';
-    camp.deviceAllocationStatus = 'not_required';
-  } else {
-    camp.serviceModelMappingStatus = 'mapped';
-    const { computeDeviceAllocationStatus, listConfirmedReservationsForCamp } = await import(
-      './reservationLedger.js'
-    );
-    const reservations = await listConfirmedReservationsForCamp(camp._id);
-    camp.deviceAllocationStatus = computeDeviceAllocationStatus(camp, reservations);
-  }
+  camp.serviceModelMappingStatus = 'mapped';
+  const { computeDeviceAllocationStatus, listConfirmedReservationsForCamp } = await import(
+    './reservationLedger.js'
+  );
+  const reservations = await listConfirmedReservationsForCamp(camp._id);
+  camp.deviceAllocationStatus = computeDeviceAllocationStatus(camp, reservations);
   return camp;
 }

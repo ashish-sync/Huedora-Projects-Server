@@ -53,17 +53,31 @@ async function withFileScheduleMutex(fn) {
 /**
  * Single entry for Device Scheduling + Camp coordinator writes.
  * Never opens a nested transaction — callers pass work into one prepare.
- * Production fail-closed without genuine Mongo transactions.
+ * Production fail-closed without genuine Mongo transactions for allocate/confirm.
+ * Release / terminal paths may set allowFallback so camp cancel still works when
+ * the cluster rejects replica-set transactions.
+ *
+ * @param {(ctx: { mode: string, session: any }) => Promise<object>} prepare
+ * @param {{ allowFallback?: boolean }} [options]
  */
-export async function runSchedulingAtomic(prepare) {
-  const requireTransaction = requireMongoTransactionsForScheduling();
+export async function runSchedulingAtomic(prepare, options = {}) {
+  const allowFallback = options.allowFallback === true;
+  const preferTransaction = requireMongoTransactionsForScheduling();
   try {
     return await withFileScheduleMutex(async () => {
-      // Dev/test may allow file-mode atomic rollback when fallback is enabled.
-      if (!requireTransaction) {
+      // Dev/test may allow file-mode atomic rollback when TX is not required.
+      if (!preferTransaction) {
         return runAtomic(prepare, { requireTransaction: false });
       }
-      return runAtomic(prepare, { requireTransaction: true });
+      try {
+        return await runAtomic(prepare, { requireTransaction: true });
+      } catch (err) {
+        // Release / terminal callers may degrade when Mongo rejects replica-set TX.
+        if (allowFallback && err?.code === 'SCHEDULE_TX_REQUIRED') {
+          return runAtomic(prepare, { requireTransaction: false });
+        }
+        throw err;
+      }
     });
   } catch (err) {
     if (err?.code === 'SCHEDULE_TX_REQUIRED') {

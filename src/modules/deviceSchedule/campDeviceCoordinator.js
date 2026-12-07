@@ -209,7 +209,9 @@ function idsEqualSafe(a, b) {
 }
 
 /**
- * Reject/cancel camp: release devices + persist camp in one scheduling transaction.
+ * Reject/cancel camp: persist terminal camp state, then release device allocations.
+ * Camp cancel must succeed even when Mongo rejects replica-set transactions —
+ * device release uses allowFallback; booking serial release stays best-effort.
  */
 export async function finalizeCampTerminalWithDeviceRelease({
   campPlain,
@@ -218,7 +220,6 @@ export async function finalizeCampTerminalWithDeviceRelease({
   actor,
   requestId,
 }) {
-  const reservations = await listConfirmedReservationsForCamp(campPlain._id);
   campPlain.deviceAllocationStatus = computeDeviceAllocationStatus(
     { ...campPlain, deviceRequirementsSnapshot: campPlain.deviceRequirementsSnapshot || [] },
     [],
@@ -226,14 +227,31 @@ export async function finalizeCampTerminalWithDeviceRelease({
   if (campPlain.deviceAllocationStatus !== 'not_required' && campPlain.deviceAllocationStatus !== 'blocked_config') {
     campPlain.deviceAllocationStatus = 'pending';
   }
-  const result = await releaseCampDeviceAllocations({
-    campId: campPlain._id,
-    reason,
-    terminalStatus,
-    campPatch: campPlain,
-    actor,
-    requestId,
-  });
+
+  // Persist cancelled/refused camp outside scheduling TX so Cancel by Tylo/Client
+  // is not blocked by SCHEDULE_TX_REQUIRED on standalone Mongo.
+  const { bulkUpsertDocuments } = await import('../../store/persistence.js');
+  await bulkUpsertDocuments('camp_ops_camps', [campPlain], { replace: true });
+
+  let result = { releasedReservations: 0, releasedLocks: 0 };
+  try {
+    result = await releaseCampDeviceAllocations({
+      campId: campPlain._id,
+      reason,
+      terminalStatus,
+      // Camp already persisted above — release only device ledger rows.
+      campPatch: null,
+      actor,
+      requestId,
+    });
+  } catch (err) {
+    // Camp is already terminal; log and continue so the cancel API still succeeds.
+    console.warn(
+      '[device-schedule] camp terminal device release skipped:',
+      err?.message || err,
+    );
+  }
+
   // Also free Client One device-booking serial holds tied to this camp.
   try {
     const { releaseDeviceBookingForCamp } = await import('../deviceBooking/deviceBooking.campBridge.js');

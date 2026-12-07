@@ -15,6 +15,7 @@ import { assertAssetEligibleForAutoAllocation } from './allocationEligibility.js
 import { DEVICE_SCHEDULE_DEFAULTS } from './deviceSchedule.config.js';
 import { intervalConflicts } from './timeWindows.js';
 import { findAssetForScheduleCas, runSchedulingAtomic } from './schedulingTx.js';
+import { campRequiresDeviceAllocation } from './serviceModel.js';
 
 function oid() {
   return randomBytes(12).toString('hex');
@@ -714,6 +715,7 @@ export async function releaseCampDeviceAllocations({
     return { releasedReservations: 0, releasedLocks: 0 };
   }
 
+  // Release must not block camp cancel/refuse when Mongo cannot open replica-set TX.
   await runSchedulingAtomic(async () => ({
     upserts: [
       { collection: 'device_reservations', docs: reservationDocs, replace: true },
@@ -727,7 +729,7 @@ export async function releaseCampDeviceAllocations({
       releasedReservations: reservationDocs.length,
       releasedLocks: lockDocs.length,
     },
-  }));
+  }), { allowFallback: true });
 
   await writeAudit({
     actorId: actor?._id,
@@ -752,14 +754,13 @@ export async function listConfirmedReservationsForCamp(campId) {
 export function computeDeviceAllocationStatus(camp, reservations = []) {
   const mappingStatus = camp?.serviceModelMappingStatus || '';
   if (mappingStatus === 'blocked_unmapped') return 'blocked_config';
-  const serviceModel = camp?.serviceModelCanonical || '';
+  // Camp One: only Client Master Service Model HCW + Device (Light/Heavy) needs devices.
+  // Client One booking uses device_only. Programme requirement rows alone do not.
+  if (!campRequiresDeviceAllocation(camp)) return 'not_required';
   const requirements = Array.isArray(camp?.deviceRequirementsSnapshot)
     ? camp.deviceRequirementsSnapshot
     : [];
   const mandatory = requirements.filter((r) => r.mandatory !== false);
-  const needsDevice = serviceModel === 'hcw_and_device' || serviceModel === 'device_only'
-    || mandatory.length > 0;
-  if (!needsDevice && !mandatory.length) return 'not_required';
   const confirmed = (reservations || []).filter((r) => r.status === 'confirmed');
   if (!mandatory.length) {
     return confirmed.length ? 'complete' : 'pending';

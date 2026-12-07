@@ -461,6 +461,33 @@ describe('deviceSchedule V1.1 reservation ledger + V1.2 camp coordinator', () =>
     }
   });
 
+  it('camp terminal cancel still persists when schedule TX is unavailable', async () => {
+    const prev = process.env.REQUIRE_SCHEDULE_TX;
+    process.env.REQUIRE_SCHEDULE_TX = 'true';
+    try {
+      const camp = await seedCamp({ status: 'approved', campId: 'CX-TERM-1' });
+      const plain = (await CampOpsCamp.findOne({ _id: camp._id })).toObject();
+      plain.status = 'cancelled';
+      plain.lifecycleStage = 'financial';
+      plain.executionStatus = 'Cancelled by Tylo';
+
+      await finalizeCampTerminalWithDeviceRelease({
+        campPlain: plain,
+        reason: 'camp_closed',
+        terminalStatus: 'cancelled',
+        actor: { _id: 'u1' },
+      });
+
+      const updated = await CampOpsCamp.findOne({ _id: camp._id });
+      assert.equal(updated.status, 'cancelled');
+      assert.equal(updated.executionStatus, 'Cancelled by Tylo');
+      assert.equal(updated.lifecycleStage, 'financial');
+    } finally {
+      if (prev == null) delete process.env.REQUIRE_SCHEDULE_TX;
+      else process.env.REQUIRE_SCHEDULE_TX = prev;
+    }
+  });
+
   it('multi-process concurrency: only one lock batch wins for the same serial', async () => {
     const asset = await seedEligibleAsset('SN-RACE');
     const campA = await seedCamp({ campId: 'RACE-A' });
