@@ -140,7 +140,6 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   otherExpenses: 0,
   totalPayout: 0,
   netContribution: 0,
-  superAdminFinanceOverride: false,
   paidAmount: 0,
   balance: 0,
   transactionId: '',

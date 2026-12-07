@@ -907,6 +907,8 @@ router.post(
     if (agreement.status === 'COMPLETED') {
       await freezeAgreementAssetSnapshots(agreement._id, { source: 'sign' });
       await lockAssetsForSignedAgreement(agreement);
+      const { markContactTyloCertifiedFromAgreement } = await import('./tyloCertification.js');
+      await markContactTyloCertifiedFromAgreement(agreement);
     }
 
     await logActivity(

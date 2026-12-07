@@ -9,12 +9,13 @@ import {
 } from './documentTypes.js';
 
 describe('documentTypes (DOC-01)', () => {
-  it('exposes the four UI picklist values', () => {
+  it('exposes the Document One picklist values including TYLO Training Certificate', () => {
     assert.deepEqual([...DOCUMENT_TYPES], [
       'LEASE',
       'TEMPORARY_OWNERSHIP',
       'LETTER',
       'OTHER',
+      'TYLO_TRAINING_CERTIFICATE',
     ]);
   });
 
@@ -23,6 +24,8 @@ describe('documentTypes (DOC-01)', () => {
     assert.equal(normalizeDocumentType('Temporary Ownership'), 'TEMPORARY_OWNERSHIP');
     assert.equal(normalizeDocumentType('OTHER'), 'OTHER');
     assert.equal(normalizeDocumentType('LEASE'), 'LEASE');
+    assert.equal(normalizeDocumentType('TYLO Training Certificate'), 'TYLO_TRAINING_CERTIFICATE');
+    assert.equal(normalizeDocumentType('training_certificate'), 'TYLO_TRAINING_CERTIFICATE');
     assert.equal(normalizeDocumentType('NOT_A_TYPE'), null);
     assert.equal(normalizeDocumentType(''), null);
   });

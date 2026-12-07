@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  applyCampBusinessLogic,
   canEditLifecycleStage,
   canSaveCancelledOtherPayouts,
   financePatchFromPaymentActionBody,
@@ -327,111 +326,4 @@ test('Camp PUT cannot set or reverse Payment Done (Finance One only)', () => {
     { financePaymentStatus: 'paid' },
   );
   assert.equal(paid.financePaymentStatus, 'paid');
-});
-
-test('Super Admin can edit Financial stage regardless of payment, settlement, or cancellation stage', () => {
-  const cases = [
-    { status: 'executed', lifecycleStage: 'financial', paymentSubmitStatus: 'payment_confirmed' },
-    { status: 'executed', lifecycleStage: 'financial', paymentSubmitStatus: 'payment_hold' },
-    { status: 'executed', lifecycleStage: 'financial', financePaymentStatus: 'paid', paymentSubmitStatus: 'payment_confirmed' },
-    { status: 'cancelled', lifecycleStage: 'financial', executionStatus: 'Cancelled by Tylo', paymentSubmitStatus: 'payment_confirmed', financePaymentStatus: 'paid' },
-    { status: 'cancelled', lifecycleStage: 'request', executionStatus: 'Cancelled by Client', cancelledBy: 'brand' },
-  ];
-  for (const camp of cases) {
-    assert.equal(canEditLifecycleStage(camp, 'financial', { isSuperAdmin: true }), true);
-  }
-  // Regular non-admin stays locked on confirmed/paid financial camps.
-  assert.equal(canEditLifecycleStage(cases[2], 'financial', { isAdmin: false, isSuperAdmin: false }), false);
-});
-
-test('Super Admin can modify all Revenue and Payout sections on cancelled Non-Chargeable Financial camps', () => {
-  const pricing = {
-    executedCampUnit: 5000,
-    cancelledCampUnit: 1000,
-    otUnit: 400,
-    minimumPatientCovered: 50,
-    extPatientUnit: 10,
-    minimumKmsCovered: 100,
-    kmsUnit: 5,
-    campDuration: '4:00',
-  };
-  const existing = {
-    campDate: '2026-12-01',
-    startTime: '09:00',
-    endTime: '12:00',
-    totalHours: 4,
-    status: 'cancelled',
-    lifecycleStage: 'financial',
-    executionStatus: 'Cancelled by Client',
-    chargeableStatus: 'Non-Chargeable',
-    paymentSubmitStatus: 'payment_confirmed',
-    financePaymentStatus: 'paid',
-    paidAmount: 1800,
-    campRevenue: 0,
-    travelRevenue: 0,
-    overtimeRevenue: 0,
-    otherRevenue: 0,
-    totalRevenue: 0,
-    campAmount: 0,
-    travelling: 0,
-    overtimeExpense: 0,
-    otherExpenses: 0,
-    totalPayout: 0,
-  };
-  const next = lifecyclePayloadFromBody(
-    {
-      campRevenue: 2500,
-      travelRevenue: 300,
-      overtimeRevenue: 200,
-      otherRevenue: 150,
-      campAmount: 1500,
-      travelling: 250,
-      overtimeExpense: 100,
-      otherExpenses: 75,
-    },
-    existing,
-    { pricing, isSuperAdmin: true },
-  );
-  assert.equal(next.campRevenue, 2500);
-  assert.equal(next.travelRevenue, 300);
-  assert.equal(next.overtimeRevenue, 200);
-  assert.equal(next.otherRevenue, 150);
-  assert.equal(next.totalRevenue, 3150);
-  assert.equal(next.campAmount, 1500);
-  assert.equal(next.travelling, 250);
-  assert.equal(next.overtimeExpense, 100);
-  assert.equal(next.otherExpenses, 75);
-  assert.equal(next.totalPayout, 1925);
-  assert.equal(next.balance, 125);
-  assert.equal(next.netContribution, 1225);
-
-  const savedDoc = { ...existing, ...next, superAdminFinanceOverride: true };
-  applyCampBusinessLogic(savedDoc, { pricing, payeeAmount: 9999 });
-  assert.equal(savedDoc.campRevenue, 2500);
-  assert.equal(savedDoc.totalRevenue, 3150);
-  assert.equal(savedDoc.campAmount, 1500);
-  assert.equal(savedDoc.totalPayout, 1925);
-});
-
-test('Super Admin direct Total Revenue and Total Payout edits persist when parts differ', () => {
-  const next = lifecyclePayloadFromBody(
-    {
-      campRevenue: 0,
-      travelRevenue: 0,
-      overtimeRevenue: 0,
-      otherRevenue: 0,
-      totalRevenue: 4400,
-      campAmount: 0,
-      travelling: 0,
-      overtimeExpense: 0,
-      otherExpenses: 0,
-      totalPayout: 2100,
-    },
-    { status: 'executed', lifecycleStage: 'financial', paidAmount: 500 },
-    { isSuperAdmin: true },
-  );
-  assert.equal(next.totalRevenue, 4400);
-  assert.equal(next.totalPayout, 2100);
-  assert.equal(next.netContribution, 2300);
-  assert.equal(next.balance, 1600);
 });

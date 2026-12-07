@@ -200,6 +200,8 @@ router.post(
       await freezeAgreementAssetSnapshots(agreement._id, { source: 'sign' });
       await lockAssetsForSignedAgreement(agreement);
       await syncLinkedAssetsFromAgreement(agreement);
+      const { markContactTyloCertifiedFromAgreement } = await import('./tyloCertification.js');
+      await markContactTyloCertifiedFromAgreement(agreement);
     }
 
     await AgreementActivity.create({
@@ -265,6 +267,8 @@ router.post(
       await freezeAgreementAssetSnapshots(agreement._id, { source: 'sign' });
       await lockAssetsForSignedAgreement(agreement);
       await syncLinkedAssetsFromAgreement(agreement);
+      const { markContactTyloCertifiedFromAgreement } = await import('./tyloCertification.js');
+      await markContactTyloCertifiedFromAgreement(agreement);
     }
 
     await AgreementActivity.create({

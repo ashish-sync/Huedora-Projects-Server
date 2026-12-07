@@ -313,11 +313,9 @@ export function computeCampRevenueFromPricing(camp = {}, pricing = null) {
 /**
  * Seed Financial-stage revenue from Client Master when empty
  * (or force-zero Non-Chargeable). Partial never auto-fills Camp Revenue.
- * Super Admin manual overrides bypass forced zeroing and backfills.
  */
-export function seedCampRevenueFromPricing(camp, pricing, { preserveManualRevenue = false } = {}) {
+export function seedCampRevenueFromPricing(camp, pricing) {
   if (!camp || !pricing) return camp;
-  if (preserveManualRevenue || camp.superAdminFinanceOverride) return camp;
 
   const afterCutover = isOnOrAfterCampOpsRulesCutover(camp);
   const cancelled = isCampCancelledForRevenue(camp);

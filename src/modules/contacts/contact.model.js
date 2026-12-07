@@ -56,6 +56,10 @@ export const Contact = defineCollection('contacts', {
   resumeUrl: '',
   /** Denormalized QIE post-upload verification summary for educational certificate */
   educationalQie: null,
+  /** Set when Document One issues a TYLO Training Certificate for this contact. */
+  tyloCertified: false,
+  tyloCertifiedAt: '',
+  tyloCertificateAgreementId: null,
   notes: '',
   district: '',
   stateId: null,

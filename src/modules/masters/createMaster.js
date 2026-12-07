@@ -34,6 +34,7 @@ import { normalizeSupplyCategory } from '../contacts/contact.constants.js';
 import { assertContactIdentityAvailable } from '../contacts/contactIdentity.js';
 import { resolvePinTargets, upsertNormalizedPin, enrichPinRecord } from '../geo/pinCode.service.js';
 import { DocumentTemplate } from '../templates/template.model.js';
+import { assertDocumentType } from '../templates/documentTypes.js';
 import { analyzeDocx, writeBufferPersisted } from '../templates/docxPlaceholders.js';
 import {
   SignatureMaster,
@@ -361,7 +362,7 @@ async function createTemplate(payload, fileBuffer, originalName, actor, requestI
   }
   const name = trimStr(payload.name);
   if (!name) throw new AppError('Template name is required', 400, 'VALIDATION_ERROR');
-  const documentType = trimStr(payload.documentType) || 'LEASE';
+  const documentType = assertDocumentType(trimStr(payload.documentType) || 'LEASE');
   const signingType =
     String(payload.signingType || '').toUpperCase() === 'NON_SIGNING' ? 'NON_SIGNING' : 'SIGNING';
 
@@ -375,7 +376,7 @@ async function createTemplate(payload, fileBuffer, originalName, actor, requestI
   const tpl = await DocumentTemplate.create({
     name,
     category: 'AGREEMENT',
-    agreementType: documentType === 'TEMPORARY_OWNERSHIP' ? 'TEMPORARY_OWNERSHIP' : 'LEASE',
+    agreementType: documentType,
     documentType,
     signingType,
     description: `${signingType === 'SIGNING' ? 'Signing' : 'Non-signing'} · ${documentType}`,

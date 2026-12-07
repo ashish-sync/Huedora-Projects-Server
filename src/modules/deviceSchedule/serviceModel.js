@@ -32,14 +32,7 @@ export function canonicalizeClientMasterServiceModel(raw) {
   ) {
     return DEVICE_SERVICE_MODELS.HCW_AND_DEVICE;
   }
-  if (
-    text === 'hcw only'
-    || text === 'hcw_only'
-    || text === 'hcw-only'
-    || text.startsWith('hcw only')
-    || text.startsWith('hcw-only')
-    || text === 'no device'
-  ) {
+  if (text === 'hcw only' || text.startsWith('hcw only')) {
     return DEVICE_SERVICE_MODELS.HCW_ONLY;
   }
   if (text === 'rented') {

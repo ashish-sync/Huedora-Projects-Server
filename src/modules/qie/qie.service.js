@@ -3,7 +3,6 @@ import { Document } from '../documents/document.model.js';
 import { writeAudit } from '../../utils/audit.js';
 import { AppError } from '../../utils/helpers.js';
 import { QieVerification } from './qieVerification.model.js';
-import { QIE_ASSESSMENT } from './qieForensics.js';
 import { runQieAnalysisPhases } from './qiePipeline.js';
 import {
   EDUCATIONAL_QIE_DOC_TYPES,
@@ -335,11 +334,17 @@ export async function applyQieHrDecision(id, { action, notes = '' } = {}, actor 
   const record = await getQieVerification(id);
   const credentialPassed = Boolean(record.credentialVerification?.passed);
   const assessmentOutcome = String(record.risk?.assessmentOutcome || '').trim().toLowerCase();
-  const isReviewRequiredAdminOverride =
-    Boolean(actor?.isAdmin)
-    && assessmentOutcome === QIE_ASSESSMENT.REVIEW_REQUIRED;
+  const isAdmin = Boolean(actor.isAdmin);
+  // Admin may manually approve Review Required (and similar) when credential gate failed.
+  // High-risk documents stay blocked even for Admin.
+  const adminOverride = Boolean(
+    normalized === QIE_HR_ACTIONS.APPROVE
+    && !credentialPassed
+    && isAdmin
+    && assessmentOutcome !== 'high_risk',
+  );
 
-  if (normalized === QIE_HR_ACTIONS.APPROVE && !credentialPassed && !isReviewRequiredAdminOverride) {
+  if (normalized === QIE_HR_ACTIONS.APPROVE && !credentialPassed && !adminOverride) {
     throw new AppError(
       'Cannot approve: credential verification has not passed. A clean AI scan alone is not enough.',
       400,
@@ -348,17 +353,13 @@ export async function applyQieHrDecision(id, { action, notes = '' } = {}, actor 
   }
 
   const from = record.status;
-  const usedAdminOverride =
-    normalized === QIE_HR_ACTIONS.APPROVE
-    && !credentialPassed
-    && isReviewRequiredAdminOverride;
   record.hrDecision = {
     action: normalized,
     notes: String(notes || '').trim(),
     by: actor.actorId || null,
     byEmail: actor.actorEmail || '',
     at: new Date().toISOString(),
-    ...(usedAdminOverride ? { adminOverride: true } : {}),
+    ...(adminOverride ? { adminOverride: true } : {}),
   };
 
   if (normalized === QIE_HR_ACTIONS.APPROVE) {
@@ -380,10 +381,7 @@ export async function applyQieHrDecision(id, { action, notes = '' } = {}, actor 
     to: record.status,
     actorId: actor.actorId,
     actorEmail: actor.actorEmail,
-    meta: {
-      notes: record.hrDecision.notes,
-      ...(usedAdminOverride ? { adminOverride: true } : {}),
-    },
+    meta: { notes: record.hrDecision.notes },
   });
   await record.save();
   await syncContactQieSummary(record);
@@ -394,11 +392,7 @@ export async function applyQieHrDecision(id, { action, notes = '' } = {}, actor 
     action: `QIE.HR_${normalized.toUpperCase()}`,
     entityType: 'QieVerification',
     entityId: record._id,
-    after: {
-      status: record.status,
-      indicator: record.indicator,
-      ...(usedAdminOverride ? { adminOverride: true } : {}),
-    },
+    after: { status: record.status, indicator: record.indicator },
   });
 
   return record;

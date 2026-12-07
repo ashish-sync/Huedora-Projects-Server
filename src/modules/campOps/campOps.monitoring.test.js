@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  MONITORING_EXCEPTION,
+  buildMonitoringPayload,
+  isMonitoringCohortCamp,
+  projectCampMonitoring,
+} from './campOps.monitoring.js';
+
+const TODAY = '2026-12-07';
+
+/** 10:10 IST on 2026-12-07 → 04:40 UTC */
+const NOW_1010_IST = new Date('2026-12-07T04:40:00.000Z');
+
+function baseCamp(overrides = {}) {
+  return {
+    _id: 'c1',
+    campId: '26-12-0001',
+    campDate: TODAY,
+    startTime: '10:00',
+    clientName: 'Acme',
+    programName: 'Ortho',
+    city: 'Mumbai',
+    hcwContactId: 'hcw1',
+    hcwName: 'Anita',
+    assignmentStatus: 'Assigned',
+    status: 'approved',
+    executionStatus: 'Camp Scheduled',
+    latitude: 19.07,
+    longitude: 72.87,
+    isDeleted: false,
+    ...overrides,
+  };
+}
+
+test('cohort excludes cancelled, unassigned, and non-today camps', () => {
+  assert.equal(isMonitoringCohortCamp(baseCamp(), NOW_1010_IST), true);
+  assert.equal(isMonitoringCohortCamp(baseCamp({ campDate: '2026-12-06' }), NOW_1010_IST), false);
+  assert.equal(isMonitoringCohortCamp(baseCamp({ hcwContactId: '', hcwName: '', assignmentStatus: 'Unassigned' }), NOW_1010_IST), false);
+  assert.equal(isMonitoringCohortCamp(baseCamp({ executionStatus: 'Cancelled by Tylo' }), NOW_1010_IST), false);
+  assert.equal(isMonitoringCohortCamp(baseCamp({ status: 'cancelled' }), NOW_1010_IST), false);
+});
+
+test('Missing In Selfie triggers only after startTime + 5 minutes', () => {
+  const beforeGrace = projectCampMonitoring(baseCamp(), new Date('2026-12-07T04:34:00.000Z')); // 10:04 IST
+  assert.equal(beforeGrace.exceptions.some((e) => e.code === MONITORING_EXCEPTION.MISSING_IN_SELFIE), false);
+  assert.equal(beforeGrace.attendanceStatus, 'awaiting');
+
+  const afterGrace = projectCampMonitoring(baseCamp(), NOW_1010_IST); // 10:10 IST
+  assert.ok(afterGrace.exceptions.some((e) => e.code === MONITORING_EXCEPTION.MISSING_IN_SELFIE));
+  assert.equal(afterGrace.attendanceStatus, 'investigate');
+});
+
+test('GPS Unavailable is separate from GPS Mismatch', () => {
+  const unavailable = projectCampMonitoring(
+    baseCamp({ latitude: '', longitude: '', inTimeSelfieUrl: '/uploads/x.jpg', inTime: '10:02', executorGps: { capturedAt: '2026-12-07T04:32:00.000Z' } }),
+    NOW_1010_IST,
+  );
+  assert.ok(unavailable.exceptions.some((e) => e.code === MONITORING_EXCEPTION.GPS_UNAVAILABLE));
+  assert.equal(unavailable.exceptions.some((e) => e.code === MONITORING_EXCEPTION.GPS_MISMATCH), false);
+  assert.equal(unavailable.locationStatus, 'unavailable');
+
+  const mismatch = projectCampMonitoring(
+    baseCamp({
+      inTimeSelfieUrl: '/uploads/x.jpg',
+      inTime: '10:20',
+      executorGps: {
+        withinRadius: false,
+        distanceMeters: 2800,
+        capturedAt: '2026-12-07T04:50:00.000Z',
+      },
+    }),
+    NOW_1010_IST,
+  );
+  assert.ok(mismatch.exceptions.some((e) => e.code === MONITORING_EXCEPTION.GPS_MISMATCH));
+  assert.equal(mismatch.locationStatus, 'mismatch');
+  assert.equal(mismatch.distanceMeters, 2800);
+});
+
+test('Poor Punctuality stays separate from Missing In Selfie', () => {
+  const poor = projectCampMonitoring(
+    baseCamp({
+      inTimeSelfieUrl: '/uploads/x.jpg',
+      inTime: '10:20',
+      executorGps: { withinRadius: true, distanceMeters: 40, capturedAt: '2026-12-07T04:50:00.000Z' },
+    }),
+    NOW_1010_IST,
+  );
+  assert.equal(poor.punctuality, 'Poor');
+  assert.ok(poor.exceptions.some((e) => e.code === MONITORING_EXCEPTION.POOR_PUNCTUALITY));
+  assert.equal(poor.exceptions.some((e) => e.code === MONITORING_EXCEPTION.MISSING_IN_SELFIE), false);
+  assert.equal(poor.attendanceStatus, 'late');
+  assert.equal(poor.selfieUploadedAt, '2026-12-07T04:50:00.000Z');
+});
+
+test('buildMonitoringPayload sorts by scheduled time and summarizes', () => {
+  const payload = buildMonitoringPayload(
+    [
+      baseCamp({ _id: 'b', campId: '26-12-0002', startTime: '11:00' }),
+      baseCamp({ _id: 'a', campId: '26-12-0001', startTime: '09:00', inTimeSelfieUrl: '/u.jpg', inTime: '09:02', executorGps: { withinRadius: true, distanceMeters: 20, capturedAt: 't' } }),
+      baseCamp({ _id: 'c', campId: '26-12-0003', executionStatus: 'Cancelled by Client' }),
+    ],
+    { now: NOW_1010_IST },
+  );
+  assert.equal(payload.rows.length, 2);
+  assert.equal(payload.rows[0].campId, '26-12-0001');
+  assert.equal(payload.rows[1].campId, '26-12-0002');
+  assert.equal(payload.summary.total, 2);
+  assert.equal(payload.summary.selfiesUploaded, 1);
+});

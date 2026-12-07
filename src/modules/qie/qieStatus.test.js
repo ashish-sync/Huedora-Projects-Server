@@ -41,7 +41,19 @@ test('green requires credential pass and HR approve — clean scan alone is neve
     }),
     QIE_INDICATORS.GREEN,
   );
+
+  assert.equal(
+    deriveQieIndicator({
+      storedPath: '/uploads/contacts/a.pdf',
+      status: QIE_STATUSES.VERIFIED,
+      forensic: { cleanScan: true },
+      credentialVerification: { passed: false },
+      hrDecision: { action: QIE_HR_ACTIONS.APPROVE, adminOverride: true },
+    }),
+    QIE_INDICATORS.GREEN,
+  );
 });
+
 
 test('discrepancy and reject map to red; missing file is grey', () => {
   assert.equal(deriveQieIndicator({}), QIE_INDICATORS.GREY);

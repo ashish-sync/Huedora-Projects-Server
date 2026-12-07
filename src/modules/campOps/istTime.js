@@ -30,3 +30,23 @@ export function istTodayIso(now = new Date()) {
   const { year, month, day } = istDateTimeParts(now);
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
+
+const TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: IST_TIME_ZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Minutes since midnight in Asia/Kolkata for `now`. */
+export function istMinutesOfDay(now = new Date()) {
+  const values = Object.fromEntries(
+    TIME_FORMATTER.formatToParts(new Date(now))
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, part.value]),
+  );
+  const hour = Number(values.hour);
+  const minute = Number(values.minute);
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+  return hour * 60 + minute;
+}

@@ -33,8 +33,7 @@ export const EDUCATIONAL_QIE_DOC_TYPES = new Set([
 
 /**
  * Critical rule: a clean AI/forensic scan alone must NEVER yield green.
- * Green only when HR approved AND (credential verification passed OR an Admin
- * explicitly approved a Review Required document).
+ * Green when HR/Admin approved AND (credential verification passed OR Admin override).
  */
 export function deriveQieIndicator(record = {}) {
   if (!record || !String(record.storedPath || '').trim()) return QIE_INDICATORS.GREY;

@@ -1,0 +1,313 @@
+/**
+ * Camp Monitoring (Sab Theek?) — Basic V1 projection over existing camp fields.
+ * Read-only: reuses GPS selfie + resolvePunctuality; does not change those rules.
+ */
+
+import { parseTimeToMinutes } from './campOps.helpers.js';
+import { istMinutesOfDay, istTodayIso } from './istTime.js';
+import {
+  isExecutionCancellationStatus,
+  isExecutionClosedOut,
+  normalizeExecutionStatus,
+  resolveInTimeSelfieUrl,
+  resolvePunctuality,
+} from './campOps.lifecycle.js';
+
+export const MONITORING_MISSING_IN_SELFIE_GRACE_MINUTES = 5;
+
+export const MONITORING_EXCEPTION = Object.freeze({
+  GPS_MISMATCH: 'gps_mismatch',
+  GPS_UNAVAILABLE: 'gps_unavailable',
+  POOR_PUNCTUALITY: 'poor_punctuality',
+  MISSING_IN_SELFIE: 'missing_in_selfie',
+});
+
+export const MONITORING_EXCEPTION_LABEL = Object.freeze({
+  [MONITORING_EXCEPTION.GPS_MISMATCH]: 'GPS Mismatch',
+  [MONITORING_EXCEPTION.GPS_UNAVAILABLE]: 'GPS Unavailable',
+  [MONITORING_EXCEPTION.POOR_PUNCTUALITY]: 'Poor Punctuality',
+  [MONITORING_EXCEPTION.MISSING_IN_SELFIE]: 'Missing In Selfie',
+});
+
+function trim(value) {
+  return value == null ? '' : String(value).trim();
+}
+
+function hasClinicGps(camp = {}) {
+  if (camp.latitude == null || camp.longitude == null) return false;
+  if (trim(camp.latitude) === '' || trim(camp.longitude) === '') return false;
+  const lat = Number(camp.latitude);
+  const lng = Number(camp.longitude);
+  return Number.isFinite(lat) && Number.isFinite(lng);
+}
+
+function hasAssignedHcw(camp = {}) {
+  if (trim(camp.assignmentStatus) === 'Assigned') return true;
+  if (trim(camp.hcwContactId) || trim(camp.hcwName)) return true;
+  return false;
+}
+
+export function isCancelledForMonitoring(camp = {}) {
+  if (['cancelled', 'rejected'].includes(trim(camp.status).toLowerCase())) return true;
+  if (isExecutionCancellationStatus(camp.executionStatus)) return true;
+  if (isExecutionClosedOut(camp.executionStatus) && isExecutionCancellationStatus(camp.executionStatus)) {
+    return true;
+  }
+  const exec = normalizeExecutionStatus(camp.executionStatus);
+  return exec === 'Cancelled by Tylo' || exec === 'Cancelled by Client' || exec === 'Cancelled' || exec === 'Refused';
+}
+
+/** Same-day monitoring cohort: IST today, assigned HCW, not cancelled. */
+export function isMonitoringCohortCamp(camp = {}, now = new Date()) {
+  if (!camp || camp.isDeleted) return false;
+  const today = istTodayIso(now);
+  const campDate = String(camp.campDate || '').slice(0, 10);
+  if (campDate !== today) return false;
+  if (isCancelledForMonitoring(camp)) return false;
+  if (!hasAssignedHcw(camp)) return false;
+  return true;
+}
+
+function resolveInSelfieMeta(camp = {}) {
+  const url = resolveInTimeSelfieUrl(camp);
+  const gps = camp.executorGps && typeof camp.executorGps === 'object' ? camp.executorGps : null;
+  const docs = Array.isArray(camp.executionDocuments) ? camp.executionDocuments : [];
+  const selfieDocs = docs
+    .filter((d) => d?.docType === 'gps_selfie')
+    .sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')));
+  const latestDoc = selfieDocs[0] || null;
+  const receivedAt = trim(gps?.capturedAt)
+    || trim(latestDoc?.uploadedAt)
+    || '';
+  return {
+    url: url || '',
+    receivedAt,
+    hasSelfie: Boolean(url || latestDoc?.url || gps?.capturedAt),
+    gps,
+  };
+}
+
+function buildException(code, detail = '') {
+  return {
+    code,
+    label: MONITORING_EXCEPTION_LABEL[code] || code,
+    detail: trim(detail),
+  };
+}
+
+/**
+ * Derive monitoring statuses + exception tags for one camp.
+ * @param {object} camp
+ * @param {Date} [now]
+ */
+export function projectCampMonitoring(camp = {}, now = new Date()) {
+  const selfie = resolveInSelfieMeta(camp);
+  const clinicGps = hasClinicGps(camp);
+  const startMins = parseTimeToMinutes(camp.startTime);
+  const nowMins = istMinutesOfDay(now);
+  const inTime = trim(camp.inTime);
+  const punctuality = resolvePunctuality(camp.startTime, inTime || null);
+
+  const exceptions = [];
+
+  // GPS Unavailable — system/data issue when clinic coords missing.
+  if (!clinicGps) {
+    exceptions.push(buildException(
+      MONITORING_EXCEPTION.GPS_UNAVAILABLE,
+      'Clinic GPS coordinates are missing; location verification cannot run',
+    ));
+  }
+
+  // GPS Mismatch — selfie present but outside radius.
+  if (selfie.hasSelfie && clinicGps && selfie.gps && selfie.gps.withinRadius === false) {
+    const meters = Number(selfie.gps.distanceMeters);
+    const detail = Number.isFinite(meters)
+      ? `HCW is ${Math.round(meters)} m from the clinic (outside 250 m)`
+      : 'HCW selfie GPS is outside the 250 m camp radius';
+    exceptions.push(buildException(MONITORING_EXCEPTION.GPS_MISMATCH, detail));
+  }
+
+  // Missing In Selfie — after startTime + 5 minutes, no In Selfie yet.
+  const pastGrace = startMins != null
+    && nowMins != null
+    && nowMins > startMins + MONITORING_MISSING_IN_SELFIE_GRACE_MINUTES;
+  if (!selfie.hasSelfie && pastGrace) {
+    exceptions.push(buildException(
+      MONITORING_EXCEPTION.MISSING_IN_SELFIE,
+      `No In Selfie within ${MONITORING_MISSING_IN_SELFIE_GRACE_MINUTES} minutes of scheduled start`,
+    ));
+  }
+
+  // Poor Punctuality — only when an arrival clock exists (orthogonal to Missing In Selfie).
+  if (selfie.hasSelfie && punctuality === 'Poor') {
+    exceptions.push(buildException(
+      MONITORING_EXCEPTION.POOR_PUNCTUALITY,
+      'HCW punctuality is Poor per Camp One rules',
+    ));
+  }
+
+  let locationStatus = 'pending';
+  let locationLabel = '—';
+  let distanceMeters = null;
+  if (!clinicGps) {
+    locationStatus = 'unavailable';
+    locationLabel = 'GPS unavailable';
+  } else if (!selfie.hasSelfie) {
+    locationStatus = 'pending';
+    locationLabel = 'Awaiting selfie';
+  } else if (selfie.gps && selfie.gps.withinRadius === true) {
+    locationStatus = 'matched';
+    distanceMeters = Number.isFinite(Number(selfie.gps.distanceMeters))
+      ? Math.round(Number(selfie.gps.distanceMeters))
+      : null;
+    locationLabel = distanceMeters != null ? `Matched · ${distanceMeters} m` : 'Matched';
+  } else if (selfie.gps && selfie.gps.withinRadius === false) {
+    locationStatus = 'mismatch';
+    distanceMeters = Number.isFinite(Number(selfie.gps.distanceMeters))
+      ? Math.round(Number(selfie.gps.distanceMeters))
+      : null;
+    locationLabel = distanceMeters != null ? `Mismatch · ${distanceMeters} m` : 'Mismatch';
+  } else {
+    locationStatus = 'pending';
+    locationLabel = 'Pending verification';
+  }
+
+  let attendanceStatus = 'awaiting';
+  let attendanceLabel = 'Awaiting';
+  if (!selfie.hasSelfie) {
+    if (pastGrace) {
+      attendanceStatus = 'investigate';
+      attendanceLabel = 'Investigate';
+    } else {
+      attendanceStatus = 'awaiting';
+      attendanceLabel = 'Awaiting';
+    }
+  } else if (punctuality === 'Poor') {
+    attendanceStatus = 'late';
+    attendanceLabel = 'Late';
+  } else if (punctuality === 'Good' || punctuality === 'Average') {
+    attendanceStatus = 'on_time';
+    attendanceLabel = punctuality === 'Average' ? 'On Time' : 'On Time';
+  } else {
+    attendanceStatus = 'on_time';
+    attendanceLabel = 'On Time';
+  }
+
+  const selfieStatus = selfie.hasSelfie ? 'uploaded' : (pastGrace ? 'missing' : 'awaiting');
+
+  return {
+    campId: camp.campId || '',
+    _id: camp._id,
+    clientId: camp.clientId || null,
+    clientName: camp.clientName || '',
+    programName: camp.programName || '',
+    division: camp.division || camp.campaignType || '',
+    campName: camp.campName || camp.campaignName || '',
+    city: camp.city || '',
+    state: camp.state || '',
+    hcwContactId: camp.hcwContactId || null,
+    hcwName: camp.hcwName || '',
+    hcwCategory: camp.hcwCategory || '',
+    scheduledStartTime: camp.startTime || '',
+    campDate: String(camp.campDate || '').slice(0, 10),
+    inTime: inTime,
+    punctuality: punctuality || '',
+    selfieStatus,
+    selfieUploadedAt: selfie.receivedAt,
+    inTimeSelfieUrl: selfie.url || '',
+    locationStatus,
+    locationLabel,
+    distanceMeters,
+    attendanceStatus,
+    attendanceLabel,
+    exceptions,
+    attentionRequired: exceptions.length > 0,
+  };
+}
+
+export function emptyMonitoringSummary() {
+  return {
+    total: 0,
+    selfiesUploaded: 0,
+    awaitingUpload: 0,
+    attentionRequired: 0,
+    byException: {
+      [MONITORING_EXCEPTION.GPS_MISMATCH]: 0,
+      [MONITORING_EXCEPTION.GPS_UNAVAILABLE]: 0,
+      [MONITORING_EXCEPTION.POOR_PUNCTUALITY]: 0,
+      [MONITORING_EXCEPTION.MISSING_IN_SELFIE]: 0,
+    },
+  };
+}
+
+export function summarizeMonitoringRows(rows = []) {
+  const summary = emptyMonitoringSummary();
+  summary.total = rows.length;
+  for (const row of rows) {
+    if (row.selfieStatus === 'uploaded') summary.selfiesUploaded += 1;
+    if (row.selfieStatus === 'awaiting' || row.selfieStatus === 'missing') summary.awaitingUpload += 1;
+    if (row.attentionRequired) summary.attentionRequired += 1;
+    for (const ex of row.exceptions || []) {
+      if (summary.byException[ex.code] != null) summary.byException[ex.code] += 1;
+    }
+  }
+  return summary;
+}
+
+function matchesFilter(row, filters = {}) {
+  const client = trim(filters.client || filters.clientId || filters.clientName).toLowerCase();
+  if (client) {
+    const hay = `${row.clientId || ''} ${row.clientName || ''}`.toLowerCase();
+    if (!hay.includes(client)) return false;
+  }
+  const programme = trim(filters.programme || filters.programName).toLowerCase();
+  if (programme) {
+    const hay = `${row.programName || ''} ${row.campName || ''}`.toLowerCase();
+    if (!hay.includes(programme)) return false;
+  }
+  const division = trim(filters.division || filters.campaignType).toLowerCase();
+  if (division) {
+    const hay = `${row.division || ''}`.toLowerCase();
+    if (!hay.includes(division)) return false;
+  }
+  const city = trim(filters.city).toLowerCase();
+  if (city && !String(row.city || '').toLowerCase().includes(city)) return false;
+  const hcw = trim(filters.hcw || filters.hcwContactId || filters.hcwName).toLowerCase();
+  if (hcw) {
+    const hay = `${row.hcwContactId || ''} ${row.hcwName || ''}`.toLowerCase();
+    if (!hay.includes(hcw)) return false;
+  }
+  const attendance = trim(filters.attendance || filters.attendanceStatus).toLowerCase();
+  if (attendance && attendance !== 'all' && row.attendanceStatus !== attendance) return false;
+  const selfie = trim(filters.selfie || filters.selfieStatus).toLowerCase();
+  if (selfie && selfie !== 'all' && row.selfieStatus !== selfie) return false;
+  return true;
+}
+
+function startTimeSortKey(row) {
+  const mins = parseTimeToMinutes(row.scheduledStartTime);
+  return mins == null ? 24 * 60 : mins;
+}
+
+/**
+ * Project + filter + sort a camp list for the monitoring register.
+ */
+export function buildMonitoringPayload(camps = [], { now = new Date(), filters = {} } = {}) {
+  const rows = [];
+  for (const camp of camps) {
+    if (!isMonitoringCohortCamp(camp, now)) continue;
+    const row = projectCampMonitoring(camp, now);
+    if (!matchesFilter(row, filters)) continue;
+    rows.push(row);
+  }
+  rows.sort((a, b) => {
+    const byTime = startTimeSortKey(a) - startTimeSortKey(b);
+    if (byTime !== 0) return byTime;
+    return String(a.campId || '').localeCompare(String(b.campId || ''));
+  });
+  return {
+    date: istTodayIso(now),
+    summary: summarizeMonitoringRows(rows),
+    rows,
+  };
+}

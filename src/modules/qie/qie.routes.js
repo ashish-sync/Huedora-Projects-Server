@@ -1,8 +1,7 @@
 import { Router } from 'express';
-import { authenticate, hasPermission, requirePermission } from '../../middleware/auth.js';
+import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { asyncHandler, AppError } from '../../utils/helpers.js';
-import { normalizeSystemRoleKey } from '../users/systemRole.js';
 import {
   applyQieHrDecision,
   getQieVerification,
@@ -14,13 +13,19 @@ import { deriveQieIndicator } from './qieStatus.js';
 const router = Router();
 router.use(authenticate);
 
-export function isQieAdminActor(user, permissions) {
-  if (permissions?.has?.(PERMISSIONS.ALL) || permissions?.has?.('*')) return true;
-  if (Array.isArray(permissions) && permissions.includes('*')) return true;
-  const sysRole = normalizeSystemRoleKey(user?.systemRole);
-  if (sysRole === 'admin' || sysRole === 'super admin') return true;
-  const roles = Array.isArray(user?.roleIds) ? user.roleIds : [];
-  return roles.some((r) => String(r?.name || r || '').trim().toLowerCase() === 'admin');
+/** Admin / Super Admin (system role, Admin role name, or wildcard permission). */
+export function isQieAdminActor(user = {}, permissionSet = null) {
+  const perms = permissionSet instanceof Set
+    ? permissionSet
+    : new Set(Array.isArray(user?.permissions) ? user.permissions : []);
+  if (perms.has('*')) return true;
+  const systemRole = String(user?.systemRole || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (systemRole === 'admin' || systemRole === 'super admin') return true;
+  const roles = Array.isArray(user?.roleIds) ? user.roleIds : Array.isArray(user?.roles) ? user.roles : [];
+  return roles.some((role) => String(role?.name || '').trim().toLowerCase() === 'admin');
 }
 
 function serialize(record) {
@@ -63,13 +68,9 @@ router.post(
 
 router.post(
   '/verifications/:id/hr-decision',
-  (req, _res, next) => {
-    if (hasPermission(req, PERMISSIONS.AGREEMENTS_WRITE) || isQieAdminActor(req.user, req.permissions)) {
-      return next();
-    }
-    return next(new AppError('Forbidden', 403, 'FORBIDDEN'));
-  },
+  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
   asyncHandler(async (req, res) => {
+    const permissionSet = new Set(Array.isArray(req.user?.permissions) ? req.user.permissions : []);
     const record = await applyQieHrDecision(
       req.params.id,
       {
@@ -79,7 +80,7 @@ router.post(
       {
         actorId: req.user._id,
         actorEmail: req.user.email,
-        isAdmin: isQieAdminActor(req.user, req.permissions),
+        isAdmin: isQieAdminActor(req.user, permissionSet),
       },
     );
     res.json({ data: serialize(record) });

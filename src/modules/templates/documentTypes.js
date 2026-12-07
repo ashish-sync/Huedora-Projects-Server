@@ -8,6 +8,7 @@ export const DOCUMENT_TYPES = Object.freeze([
   'TEMPORARY_OWNERSHIP',
   'LETTER',
   'OTHER',
+  'TYLO_TRAINING_CERTIFICATE',
 ]);
 
 export const DOCUMENT_TYPE_SET = new Set(DOCUMENT_TYPES);
@@ -23,6 +24,13 @@ export function normalizeDocumentType(value) {
   if (DOCUMENT_TYPE_SET.has(raw)) return raw;
   // Tolerant aliases
   if (raw === 'TEMPORARYOWNERSHIP' || raw === 'TEMP_OWNERSHIP') return 'TEMPORARY_OWNERSHIP';
+  if (
+    raw === 'TYLOTRAININGCERTIFICATE'
+    || raw === 'TYLO_TRAINING'
+    || raw === 'TRAINING_CERTIFICATE'
+  ) {
+    return 'TYLO_TRAINING_CERTIFICATE';
+  }
   return null;
 }
 

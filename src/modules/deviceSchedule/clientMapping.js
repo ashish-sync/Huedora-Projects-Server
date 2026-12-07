@@ -387,43 +387,29 @@ export async function replaceProgrammeDeviceRequirements({
 export async function syncCampDeviceRequirementSnapshot(camp) {
   if (!camp || camp.isDeleted) return camp;
   const clientId = trimStr(camp.clientId);
-  const clientName = trimStr(camp.clientName);
-  if (!clientId && !clientName && !trimStr(camp.clientMasterId)) return camp;
+  if (!clientId) return camp;
 
   const { CampOpsClientMaster } = await import('../campOps/campOps.model.js');
   const { resolveClientMasterPricingFromRecords } = await import(
     '../campOps/campOps.clientMasterPricing.js'
   );
-  let masters = clientId
-    ? await CampOpsClientMaster.find({ clientId, isDeleted: false })
-    : [];
-  if (!masters?.length && clientName) {
-    const all = await CampOpsClientMaster.find({ isDeleted: false });
-    const needle = clientName.toLowerCase();
-    masters = (all || []).filter((row) => trimStr(row.clientName).toLowerCase() === needle);
-  }
-  const explicitMasterId = trimStr(camp.clientMasterId);
-  let matchedMaster = explicitMasterId
-    ? (masters || []).find((row) => String(row._id) === explicitMasterId) || null
+  const masters = await CampOpsClientMaster.find({
+    clientId,
+    isDeleted: false,
+  });
+  const pricing = resolveClientMasterPricingFromRecords(masters || [], {
+    campaignType: camp.campaignType || camp.campType,
+    campaignName: camp.campaignName || camp.programName,
+  });
+  const clientMasterId = pricing?.clientMasterId || null;
+  const matchedMaster = clientMasterId
+    ? (masters || []).find((row) => String(row._id) === String(clientMasterId))
     : null;
-  if (!matchedMaster && explicitMasterId) {
-    matchedMaster = await CampOpsClientMaster.findOne({ _id: explicitMasterId, isDeleted: false });
-  }
-  if (!matchedMaster) {
-    const pricing = resolveClientMasterPricingFromRecords(masters || [], {
-      campaignType: camp.campaignType || camp.campType,
-      campaignName: camp.campaignName || camp.programName,
-    });
-    const clientMasterId = pricing?.clientMasterId || null;
-    matchedMaster = clientMasterId
-      ? (masters || []).find((row) => String(row._id) === String(clientMasterId)) || null
-      : null;
-  }
-  const resolvedMasterId = matchedMaster?._id ? String(matchedMaster._id) : null;
 
-  // Prefer Client Master Service Model; keep Client One device_only if already set.
+  // Prefer Client Master Service Model; keep Client One device_only if already set
+  // and no programme master Service Model is available.
   const fromMaster = canonicalizeClientMasterServiceModel(matchedMaster?.campType);
-  if (fromMaster && trimStr(camp.serviceModelCanonical) !== DEVICE_SERVICE_MODELS.DEVICE_ONLY) {
+  if (fromMaster) {
     camp.serviceModelCanonical = fromMaster;
   } else if (!trimStr(camp.serviceModelCanonical)) {
     camp.serviceModelCanonical = DEVICE_SERVICE_MODELS.NEITHER;
@@ -438,9 +424,9 @@ export async function syncCampDeviceRequirementSnapshot(camp) {
   }
 
   let requirements = [];
-  if (resolvedMasterId) {
+  if (clientMasterId) {
     requirements = await DeviceProgrammeRequirement.find({
-      clientMasterId: resolvedMasterId,
+      clientMasterId,
       isDeleted: false,
       isActive: true,
     });

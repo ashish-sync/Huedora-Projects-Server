@@ -26,6 +26,7 @@ export const CONTACT_HEADERS = [
   'Street Address',
   'State',
   'City / District',
+  'PIN Code',
   'PAN Number',
   'Aadhaar Number',
   'UPI ID',
@@ -37,44 +38,12 @@ export const CONTACT_HEADERS = [
   'Employee Profession / Role',
 ];
 
-export const CONTACT_DOCUMENT_HEADERS = [
-  'Aadhaar Card – Front',
-  'Aadhaar Card – Back',
-  'PAN Card',
-  'Passbook / Cheque',
-  'Educational Certificate',
-  'Resume',
-];
-
-export const CONTACT_EXPORT_HEADERS = [
-  ...CONTACT_HEADERS,
-  ...CONTACT_DOCUMENT_HEADERS,
-];
-
 export const CONTACT_HEADER_INDEX = Object.freeze(
   Object.fromEntries(CONTACT_HEADERS.map((h, i) => [h, i])),
 );
 
-export const DOC_STATUS_NOT_PRESENT = 'Not Present';
-export const DOC_STATUS_PRESENT = 'Present';
-export const DOC_STATUS_APPROVED = 'Approved';
-
-export function resolveBinaryDocumentStatus(url = '') {
-  return String(url || '').trim() ? DOC_STATUS_PRESENT : DOC_STATUS_NOT_PRESENT;
-}
-
-export function resolveEducationalCertificateStatus(url = '', qieSummary = null) {
-  if (!String(url || '').trim()) return DOC_STATUS_NOT_PRESENT;
-  if (String(qieSummary?.indicator || '').trim().toLowerCase() === 'green') {
-    return DOC_STATUS_APPROVED;
-  }
-  return DOC_STATUS_PRESENT;
-}
-
 function contactToExportCells(c = {}, employee = null) {
   const emp = employee && typeof employee === 'object' ? employee : null;
-  const eduUrl = emp ? emp.educationalQualificationUrl : c.educationalQualificationUrl;
-  const eduQie = emp ? emp.educationalQie : c.educationalQie;
   return [
     c.name || '',
     c.email || '',
@@ -85,6 +54,7 @@ function contactToExportCells(c = {}, employee = null) {
     c.address || '',
     c.state || '',
     c.city || '',
+    c.pinCode || '',
     c.panNumber || '',
     c.aadhaarNumber || '',
     c.upiId || '',
@@ -94,12 +64,6 @@ function contactToExportCells(c = {}, employee = null) {
     emp ? String(emp.name || '').trim() : '',
     emp ? String(emp.mobile || emp.contact || '').trim() : '',
     emp ? String(emp.profession || '').trim() : '',
-    resolveBinaryDocumentStatus(c.aadhaarFrontUrl),
-    resolveBinaryDocumentStatus(c.aadhaarBackUrl),
-    resolveBinaryDocumentStatus(c.panCardCopyUrl),
-    resolveBinaryDocumentStatus(c.passbookCopyUrl),
-    resolveEducationalCertificateStatus(eduUrl, eduQie),
-    resolveBinaryDocumentStatus(c.resumeUrl),
   ];
 }
 
@@ -204,6 +168,7 @@ export const CONTACT_SAMPLE_ROWS = [
     '12 Health Park Road',
     'Telangana',
     'Hyderabad',
+    '500081',
     'ABCDE1234F',
     '123456789012',
     'ananya@upi',
@@ -234,6 +199,7 @@ export const CONTACT_SAMPLE_ROWS = [
     '',
     '',
     '',
+    '',
   ],
   // Healthcare Worker Individual — no agency, no employee columns
   [
@@ -246,6 +212,7 @@ export const CONTACT_SAMPLE_ROWS = [
     '5 Clinic Road',
     'Maharashtra',
     'Pune',
+    '411001',
     'BBBBB2222B',
     '345678901234',
     'anita@upi',
@@ -264,6 +231,7 @@ export const CONTACT_SAMPLE_ROWS = [
     '9000000001',
     'Healthcare Worker',
     'Service Provider',
+    '',
     '',
     '',
     '',
