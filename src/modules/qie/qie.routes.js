@@ -1,7 +1,8 @@
 import { Router } from 'express';
-import { authenticate, requirePermission } from '../../middleware/auth.js';
+import { authenticate, hasPermission, requirePermission } from '../../middleware/auth.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { asyncHandler, AppError } from '../../utils/helpers.js';
+import { normalizeSystemRoleKey } from '../users/systemRole.js';
 import {
   applyQieHrDecision,
   getQieVerification,
@@ -12,6 +13,15 @@ import { deriveQieIndicator } from './qieStatus.js';
 
 const router = Router();
 router.use(authenticate);
+
+export function isQieAdminActor(user, permissions) {
+  if (permissions?.has?.(PERMISSIONS.ALL) || permissions?.has?.('*')) return true;
+  if (Array.isArray(permissions) && permissions.includes('*')) return true;
+  const sysRole = normalizeSystemRoleKey(user?.systemRole);
+  if (sysRole === 'admin' || sysRole === 'super admin') return true;
+  const roles = Array.isArray(user?.roleIds) ? user.roleIds : [];
+  return roles.some((r) => String(r?.name || r || '').trim().toLowerCase() === 'admin');
+}
 
 function serialize(record) {
   const obj = record?.toObject ? record.toObject() : { ...record };
@@ -53,7 +63,12 @@ router.post(
 
 router.post(
   '/verifications/:id/hr-decision',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  (req, _res, next) => {
+    if (hasPermission(req, PERMISSIONS.AGREEMENTS_WRITE) || isQieAdminActor(req.user, req.permissions)) {
+      return next();
+    }
+    return next(new AppError('Forbidden', 403, 'FORBIDDEN'));
+  },
   asyncHandler(async (req, res) => {
     const record = await applyQieHrDecision(
       req.params.id,
@@ -64,6 +79,7 @@ router.post(
       {
         actorId: req.user._id,
         actorEmail: req.user.email,
+        isAdmin: isQieAdminActor(req.user, req.permissions),
       },
     );
     res.json({ data: serialize(record) });

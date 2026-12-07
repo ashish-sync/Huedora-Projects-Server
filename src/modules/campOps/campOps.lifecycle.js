@@ -560,7 +560,11 @@ export function computeLifecycleDerived(camp = {}, { pricing = null } = {}) {
   };
 }
 
-export function lifecyclePayloadFromBody(body, existing = null, { pricing = null, allowExplicitExecutionStatus = false } = {}) {
+export function lifecyclePayloadFromBody(
+  body,
+  existing = null,
+  { pricing = null, allowExplicitExecutionStatus = false, isSuperAdmin = false } = {},
+) {
   const pick = (key, fallback = '') => {
     if (body[key] !== undefined) return body[key];
     return existing?.[key] ?? fallback;
@@ -763,7 +767,7 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     }
   }
 
-  const cancellationLockedPayouts = isExecutionCancellationForFinance({
+  const cancellationLockedPayouts = !isSuperAdmin && isExecutionCancellationForFinance({
     ...existing,
     ...body,
     ...next,
@@ -777,21 +781,30 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
 
   const bodyTouchedRevenue = ['campRevenue', 'travelRevenue', 'overtimeRevenue', 'otherRevenue']
     .some((key) => body[key] !== undefined && body[key] !== '');
+  const bodyTouchedTotalRevenue = body.totalRevenue !== undefined && body.totalRevenue !== '';
   const bodyTouchedPayout = ['campAmount', 'travelling', 'overtimeExpense', 'otherExpenses']
     .some((key) => body[key] !== undefined && body[key] !== '');
   const mergedForChargeable = { ...existing, ...body, ...next };
-  // Cancelled Non-Chargeable → always 0 financial units (Financial module rule).
+  // Cancelled Non-Chargeable → always 0 financial units (Financial module rule),
+  // unless a Super Admin explicitly overrides Revenue.
   if (
     pricing
     && derived.revenueAutoCalculated
     && isCampCancelledForRevenue(mergedForChargeable)
     && !isCampChargeable(mergedForChargeable)
+    && !(isSuperAdmin && (bodyTouchedRevenue || bodyTouchedTotalRevenue))
   ) {
     next.campRevenue = 0;
     next.travelRevenue = 0;
     next.overtimeRevenue = 0;
     next.otherRevenue = 0;
-  } else if (pricing && derived.revenueAutoCalculated && !bodyTouchedRevenue) {
+  } else if (
+    pricing
+    && derived.revenueAutoCalculated
+    && !bodyTouchedRevenue
+    && !(isSuperAdmin && bodyTouchedTotalRevenue)
+    && !existing?.superAdminFinanceOverride
+  ) {
     // Fill still-empty parts from formula (do not require all four to be zero).
     if (num(next.campRevenue ?? existing?.campRevenue) === 0) {
       next.campRevenue = derived.formulaCampRevenue;
@@ -807,7 +820,7 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     }
   }
 
-  if (body.totalRevenue !== undefined && body.totalRevenue !== '') {
+  if (bodyTouchedTotalRevenue) {
     next.totalRevenue = Math.max(0, num(body.totalRevenue));
   } else if (bodyTouchedRevenue || ['campRevenue', 'travelRevenue', 'overtimeRevenue', 'otherRevenue']
     .some((key) => next[key] !== undefined)) {
@@ -822,7 +835,11 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
   }
   // When payout parts are sent, derive total from parts. A stale form totalPayout: 0
   // must not win over a non-zero Camp Payout (campAmount) — that was wiping amounts.
-  if (bodyTouchedPayout || ['campAmount', 'travelling', 'overtimeExpense', 'otherExpenses']
+  // Super Admin may explicitly override totalPayout as well as individual parts.
+  const bodyTouchedTotalPayout = body.totalPayout !== undefined && body.totalPayout !== '';
+  if (isSuperAdmin && bodyTouchedTotalPayout) {
+    next.totalPayout = Math.max(0, num(body.totalPayout));
+  } else if (bodyTouchedPayout || ['campAmount', 'travelling', 'overtimeExpense', 'otherExpenses']
     .some((key) => next[key] !== undefined)) {
     const partsSum = Math.round((
       num(next.campAmount ?? existing?.campAmount)
@@ -830,13 +847,13 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
       + num(next.overtimeExpense ?? existing?.overtimeExpense)
       + num(next.otherExpenses ?? existing?.otherExpenses)
     ) * 100) / 100;
-    if (!cancellationLockedPayouts && body.totalPayout !== undefined && body.totalPayout !== '') {
+    if (!cancellationLockedPayouts && bodyTouchedTotalPayout) {
       const bodyTotal = Math.max(0, num(body.totalPayout));
       next.totalPayout = bodyTotal === 0 && partsSum > 0 ? partsSum : bodyTotal;
     } else {
       next.totalPayout = partsSum;
     }
-  } else if (!cancellationLockedPayouts && body.totalPayout !== undefined && body.totalPayout !== '') {
+  } else if (!cancellationLockedPayouts && bodyTouchedTotalPayout) {
     next.totalPayout = Math.max(0, num(body.totalPayout));
   } else if (!Object.prototype.hasOwnProperty.call(body, 'totalPayout')
     && next.totalPayout === undefined
@@ -847,6 +864,10 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     next.netContribution = Math.round((
       num(next.totalRevenue ?? existing?.totalRevenue)
       - num(next.totalPayout ?? existing?.totalPayout)
+    ) * 100) / 100;
+    next.balance = Math.round((
+      num(next.totalPayout ?? existing?.totalPayout)
+      - num(next.paidAmount ?? existing?.paidAmount)
     ) * 100) / 100;
   } else {
     delete next.netContribution;
@@ -882,13 +903,17 @@ export const CAMP_PAYMENT_ACTION_FINANCE_KEYS = [
  * Build a finance-only patch from a Confirm/Hold/Unhold body.
  * Empty bodies return {} so callers can still seed Camp Payout via applyCampBusinessLogic.
  */
-export function financePatchFromPaymentActionBody(body = {}, existing = null, { pricing = null } = {}) {
+export function financePatchFromPaymentActionBody(
+  body = {},
+  existing = null,
+  { pricing = null, isSuperAdmin = false } = {},
+) {
   const raw = body && typeof body === 'object' ? body : {};
   const touched = CAMP_PAYMENT_ACTION_FINANCE_KEYS.some(
     (key) => raw[key] !== undefined && raw[key] !== '',
   );
   if (!touched) return {};
-  const full = lifecyclePayloadFromBody(raw, existing, { pricing });
+  const full = lifecyclePayloadFromBody(raw, existing, { pricing, isSuperAdmin });
   const patch = {};
   for (const key of CAMP_PAYMENT_ACTION_FINANCE_KEYS) {
     if (full[key] !== undefined) patch[key] = full[key];
@@ -902,8 +927,9 @@ export function financePatchFromPaymentActionBody(body = {}, existing = null, { 
  * revenue/payout except stale Extra-hours overtime that still matches the
  * old scheduled-slot formula.
  */
-export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = null } = {}) {
+export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = null, isSuperAdmin = false } = {}) {
   if (!camp) return { camp, changed: false };
+  const manualOverride = Boolean(isSuperAdmin || camp.superAdminFinanceOverride);
   const before = {
     extraHours: camp.extraHours,
     clientMasterCampDuration: camp.clientMasterCampDuration || '',
@@ -932,24 +958,31 @@ export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = nul
   camp.totalHours = derived.totalHours;
   camp.extraHours = derived.extraHours;
   if (derived.punctuality) camp.punctuality = derived.punctuality;
-  camp.overtimeRevenue = derived.overtimeRevenue;
+  if (!manualOverride) {
+    camp.overtimeRevenue = derived.overtimeRevenue;
+  }
 
-  seedCampRevenueFromPricing(camp, pricing);
+  seedCampRevenueFromPricing(camp, pricing, { preserveManualRevenue: manualOverride });
 
-  if (isCampExecutedForPayout(camp) && !(num(camp.campAmount) > 0)) {
+  if (!manualOverride && isCampExecutedForPayout(camp) && !(num(camp.campAmount) > 0)) {
     const amount = num(payeeAmount);
     if (amount > 0) {
       camp.campAmount = amount;
     }
   }
 
-  camp.totalRevenue = Math.round((
-    num(camp.campRevenue) + num(camp.travelRevenue) + num(camp.overtimeRevenue) + num(camp.otherRevenue)
-  ) * 100) / 100;
-  camp.totalPayout = Math.round((
-    num(camp.campAmount) + num(camp.travelling) + num(camp.overtimeExpense) + num(camp.otherExpenses)
-  ) * 100) / 100;
+  if (!manualOverride || camp.totalRevenue == null) {
+    camp.totalRevenue = Math.round((
+      num(camp.campRevenue) + num(camp.travelRevenue) + num(camp.overtimeRevenue) + num(camp.otherRevenue)
+    ) * 100) / 100;
+  }
+  if (!manualOverride || camp.totalPayout == null) {
+    camp.totalPayout = Math.round((
+      num(camp.campAmount) + num(camp.travelling) + num(camp.overtimeExpense) + num(camp.otherExpenses)
+    ) * 100) / 100;
+  }
   camp.netContribution = Math.round((num(camp.totalRevenue) - num(camp.totalPayout)) * 100) / 100;
+  camp.balance = Math.round((num(camp.totalPayout) - num(camp.paidAmount)) * 100) / 100;
 
   const changed = Object.entries(before).some(
     ([key, value]) => String(value ?? '') !== String(camp[key] ?? ''),
@@ -1132,25 +1165,37 @@ export function isPaymentConfirmedCamp(camp = {}) {
   return normalizePaymentSubmitStatus(camp?.paymentSubmitStatus) === 'payment_confirmed';
 }
 
-export function canEditLifecycleStage(camp, stage, { isAdmin = false } = {}) {
+export function canEditLifecycleStage(camp, stage, { isAdmin = false, isSuperAdmin = false } = {}) {
   const status = localTrim(camp?.status);
   const reached = normalizeLifecycleStage(camp?.lifecycleStage, 'request');
   const target = normalizeLifecycleStage(stage, '');
   if (!target) return false;
+  const elevated = Boolean(isAdmin || isSuperAdmin);
 
   // Payment Confirmed / Validation Completed: only Admin / Super Admin may modify.
-  if (isPaymentConfirmedCamp(camp) && !isAdmin) {
+  if (isPaymentConfirmedCamp(camp) && !elevated) {
     return false;
   }
 
   const paymentDone = normalizeFinancePaymentStatus(camp?.financePaymentStatus) === 'paid';
-  if (paymentDone && !isAdmin) {
+  if (paymentDone && !elevated) {
     return false;
+  }
+
+  // Super Admin override: Financial stage stays editable across any payment/settlement/cancellation status.
+  if (isSuperAdmin && target === 'financial') {
+    if (
+      reached === 'financial'
+      || status === 'cancelled'
+      || isExecutionCancellationForFinance(camp)
+    ) {
+      return true;
+    }
   }
 
   // Admin super-access: any reached stage stays editable (HCW, dates, patients, etc.).
   // Cancelled override: Admin may open Financial once Execution (or Financial) is reached.
-  if (isAdmin) {
+  if (elevated) {
     if (status === 'cancelled') {
       if (target === 'financial') {
         return reached === 'financial' || hasReachedLifecycleStage(reached, 'execution');

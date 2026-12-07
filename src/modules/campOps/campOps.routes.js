@@ -11,6 +11,7 @@ import {
   canPerformCampAction,
   canRecoverCamps,
   isCampAdmin as isCampAdminUser,
+  isCampSuperAdmin,
   requireCampApprove,
   requireCampBulk,
   requireCampConfirmPayment,
@@ -405,10 +406,12 @@ async function enrichCamp(camp) {
 }
 
 /** Extra hours, Client Master snapshot, empty revenue/payout seeds — same for new and existing camps. */
-async function applyCampBusinessLogicToDocument(camp, pricing) {
+async function applyCampBusinessLogicToDocument(camp, pricing, { isSuperAdmin = false } = {}) {
+  const manualOverride = Boolean(isSuperAdmin || camp?.superAdminFinanceOverride);
   let payeeAmount = null;
   if (
-    isCampExecutedForPayout(camp)
+    !manualOverride
+    && isCampExecutedForPayout(camp)
     && !(Number(camp.campAmount) > 0)
     && trimStr(camp.hcwContactId)
   ) {
@@ -423,7 +426,7 @@ async function applyCampBusinessLogicToDocument(camp, pricing) {
       // Contact lookup is best-effort for Camp Payout defaults.
     }
   }
-  return applyCampBusinessLogic(camp, { pricing, payeeAmount });
+  return applyCampBusinessLogic(camp, { pricing, payeeAmount, isSuperAdmin: manualOverride });
 }
 
 /**
@@ -445,17 +448,20 @@ async function saveFinancialChangesLikeForm(camp) {
  * Persist Financial-tab amounts on Confirm/Hold/Unhold so Excel export matches the UI.
  * Confirm Payment previously only flipped paymentSubmitStatus and left unsaved amounts in the browser.
  */
-async function applyFinanceAmountsForPaymentAction(camp, body = {}) {
+async function applyFinanceAmountsForPaymentAction(camp, body = {}, { isSuperAdmin: superAdminOverride = false } = {}) {
   const pricing = await resolveClientMasterPricingForCamp(camp.clientId, {
     campaignType: body?.campaignType ?? camp.campaignType,
     campaignName: body?.campaignName ?? camp.campaignName,
     clientName: camp.clientName,
   });
-  const patch = financePatchFromPaymentActionBody(body, camp, { pricing });
+  const patch = financePatchFromPaymentActionBody(body, camp, { pricing, isSuperAdmin: superAdminOverride });
   if (Object.keys(patch).length) {
     assignPreservingExisting(camp, patch);
+    if (superAdminOverride) {
+      camp.superAdminFinanceOverride = true;
+    }
   }
-  await applyCampBusinessLogicToDocument(camp, pricing);
+  await applyCampBusinessLogicToDocument(camp, pricing, { isSuperAdmin: superAdminOverride });
 }
 
 /** Projection for list queries — exclude heavy blobs.
@@ -645,6 +651,11 @@ function actor(req) {
 /** System Role Admin / Super Admin — Payment Confirmed / stage override (no RBAC *). */
 function isCampAdmin(req) {
   return isCampAdminUser(req.user);
+}
+
+/** Platform System Role Super Admin — full Financial revenue/payout override. */
+function isSuperAdmin(req) {
+  return isCampSuperAdmin(req.user);
 }
 
 function assertAdminIfPaymentConfirmed(camp, req) {
@@ -1008,6 +1019,7 @@ function campPayloadFromBody(body, existing = null, client = null, options = {})
     ...lifecyclePayloadFromBody(body, existing, {
       pricing: options.pricing || null,
       allowExplicitExecutionStatus: options.allowExplicitExecutionStatus === true,
+      isSuperAdmin: options.isSuperAdmin === true,
     }),
   });
 }
@@ -1597,20 +1609,20 @@ router.post(
               campaignName: camp.campaignName,
               clientName: camp.clientName,
             });
-            await applyCampBusinessLogicToDocument(camp, pricing);
+            await applyCampBusinessLogicToDocument(camp, pricing, { isSuperAdmin: isSuperAdmin(req) });
           }
         }
         if (config.action === 'confirmPayment') {
-          await applyFinanceAmountsForPaymentAction(camp, req.body || {});
+          await applyFinanceAmountsForPaymentAction(camp, req.body || {}, { isSuperAdmin: isSuperAdmin(req) });
           applyConfirmPaymentTransition(camp);
         }
         if (config.action === 'hold') {
           assertAdminIfPaymentConfirmed(camp, req);
-          await applyFinanceAmountsForPaymentAction(camp, req.body || {});
+          await applyFinanceAmountsForPaymentAction(camp, req.body || {}, { isSuperAdmin: isSuperAdmin(req) });
           applyHoldTransition(camp, paymentRemark);
         }
         if (config.action === 'unhold') {
-          await applyFinanceAmountsForPaymentAction(camp, req.body || {});
+          await applyFinanceAmountsForPaymentAction(camp, req.body || {}, { isSuperAdmin: isSuperAdmin(req) });
           applyReleaseHoldTransition(camp, paymentRemark);
         }
         if (config.action === 'saveFinancialChanges') {
@@ -2403,7 +2415,8 @@ router.put(
       'request',
     );
     const admin = isCampAdmin(req);
-    const fullStageEdit = canEditLifecycleStage(camp, stage, { isAdmin: admin });
+    const superAdmin = isSuperAdmin(req);
+    const fullStageEdit = canEditLifecycleStage(camp, stage, { isAdmin: admin, isSuperAdmin: superAdmin });
     // Cancelled by Tylo/Client: any Tylo One user may save Other Payouts until Payment Confirmed.
     // Full-record edit stays Admin / Super Admin only via canEditCampRecord.
     const cancelledOtherPayoutsOnly = !fullStageEdit
@@ -2451,6 +2464,7 @@ router.put(
     const payload = campPayloadFromBody(requestBody, camp, client, {
       pricing,
       allowExplicitExecutionStatus: admin && fullStageEdit,
+      isSuperAdmin: superAdmin,
     });
     const executionOnlyKeys = [
       'executionStatus', 'chargeableStatus', 'anyEscalation', 'inTime', 'outTime', 'kmRoundTrip',
@@ -2482,7 +2496,13 @@ router.put(
     delete payload.financeProcessedById;
     delete payload.financeProcessedByEmail;
     delete payload.financePaymentIdempotencyKey;
-    if (stage !== 'financial') {
+    const FINANCE_MODIFY_KEYS = [
+      'campRevenue', 'travelRevenue', 'overtimeRevenue', 'otherRevenue', 'totalRevenue',
+      'campAmount', 'travelling', 'overtimeExpense', 'otherExpenses', 'totalPayout',
+    ];
+    const superAdminTouchedFinance = superAdmin
+      && FINANCE_MODIFY_KEYS.some((key) => req.body?.[key] !== undefined && req.body?.[key] !== '');
+    if (stage !== 'financial' && !superAdminTouchedFinance) {
       delete payload.paymentRemark;
       // Execution / assignment saves must not overwrite finance amounts with form zeros.
       [
@@ -2490,6 +2510,9 @@ router.put(
         'campAmount', 'travelling', 'overtimeExpense', 'otherExpenses',
         'totalRevenue', 'totalPayout', 'netContribution', 'balance',
       ].forEach((key) => { delete payload[key]; });
+    }
+    if (superAdminTouchedFinance) {
+      payload.superAdminFinanceOverride = true;
     }
 
     const clearKeys = resolveClearKeys(requestBody, {
@@ -2691,7 +2714,7 @@ router.put(
       camp.lifecycleStage = 'financial';
     }
 
-    await applyCampBusinessLogicToDocument(camp, pricing);
+    await applyCampBusinessLogicToDocument(camp, pricing, { isSuperAdmin: superAdmin });
 
     // Need-basis device snapshot — no-op unless client/programme mapping is configured.
     try {
@@ -2785,9 +2808,16 @@ router.post(
       campaignName: req.body.campaignName ?? camp.campaignName,
       clientName: camp.clientName,
     });
-    const payload = lifecyclePayloadFromBody(req.body, camp, { pricing });
+    const actorIsSuperAdmin = isSuperAdmin(req);
+    const payload = lifecyclePayloadFromBody(req.body, camp, {
+      pricing,
+      isSuperAdmin: actorIsSuperAdmin,
+    });
     assignPreservingExisting(camp, payload);
-    await applyCampBusinessLogicToDocument(camp, pricing);
+    if (actorIsSuperAdmin && Object.keys(financePatchFromPaymentActionBody(req.body, camp, { pricing, isSuperAdmin: true })).length) {
+      camp.superAdminFinanceOverride = true;
+    }
+    await applyCampBusinessLogicToDocument(camp, pricing, { isSuperAdmin: actorIsSuperAdmin });
 
     const paymentSubmitStatus = normalizePaymentSubmitStatus(camp.paymentSubmitStatus);
     if (paymentSubmitStatus !== 'payment_confirmed') {
@@ -2951,7 +2981,7 @@ async function transitionCamp(req, res, nextStatus, action) {
       campaignName: camp.campaignName,
       clientName: camp.clientName,
     });
-    await applyCampBusinessLogicToDocument(camp, pricing);
+    await applyCampBusinessLogicToDocument(camp, pricing, { isSuperAdmin: isSuperAdmin(req) });
   }
   if (nextStatus === 'cancelled') {
     throw new AppError(
@@ -3158,7 +3188,7 @@ router.post(
         campaignName: camp.campaignName,
         clientName: camp.clientName,
       });
-      await applyCampBusinessLogicToDocument(camp, pricing);
+      await applyCampBusinessLogicToDocument(camp, pricing, { isSuperAdmin: isSuperAdmin(req) });
     }
     {
       const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
@@ -3205,7 +3235,7 @@ router.post(
     const camp = await loadCampForUser(req, req.params.id);
     const before = camp.toObject();
     try {
-      await applyFinanceAmountsForPaymentAction(camp, req.body || {});
+      await applyFinanceAmountsForPaymentAction(camp, req.body || {}, { isSuperAdmin: isSuperAdmin(req) });
       applyConfirmPaymentTransition(camp);
     } catch (err) {
       throw new AppError(err.message || 'Cannot confirm payment', 400, err.code || 'VALIDATION_ERROR');
@@ -3225,7 +3255,7 @@ router.post(
     const remark = trimStr(req.body?.paymentRemark || req.body?.holdRemark || req.body?.remarks);
     const before = camp.toObject();
     try {
-      await applyFinanceAmountsForPaymentAction(camp, req.body || {});
+      await applyFinanceAmountsForPaymentAction(camp, req.body || {}, { isSuperAdmin: isSuperAdmin(req) });
       applyHoldTransition(camp, remark);
     } catch (err) {
       throw new AppError(err.message || 'Cannot put payment on hold', 400, err.code || 'VALIDATION_ERROR');
@@ -3246,7 +3276,7 @@ router.post(
     );
     const before = camp.toObject();
     try {
-      await applyFinanceAmountsForPaymentAction(camp, req.body || {});
+      await applyFinanceAmountsForPaymentAction(camp, req.body || {}, { isSuperAdmin: isSuperAdmin(req) });
       applyReleaseHoldTransition(camp, remark);
     } catch (err) {
       throw new AppError(err.message || 'Cannot release hold', 400, err.code || 'VALIDATION_ERROR');
@@ -5188,6 +5218,36 @@ router.put(
     });
     row.updatedById = actor(req).id;
     await row.save();
+    if (String(before.campType || '') !== String(row.campType || '') && row.clientId) {
+      try {
+        const { syncCampDeviceRequirementSnapshot } = await import('../deviceSchedule/clientMapping.js');
+        const openCamps = await CampOpsCamp.find({
+          clientId: row.clientId,
+          isDeleted: false,
+          status: { $in: ['pending_review', 'approved'] },
+        });
+        for (const openCamp of openCamps || []) {
+          const prevModel = openCamp.serviceModelCanonical;
+          const prevAlloc = openCamp.deviceAllocationStatus;
+          const prevSnapLen = Array.isArray(openCamp.deviceRequirementsSnapshot)
+            ? openCamp.deviceRequirementsSnapshot.length
+            : 0;
+          await syncCampDeviceRequirementSnapshot(openCamp);
+          const nextSnapLen = Array.isArray(openCamp.deviceRequirementsSnapshot)
+            ? openCamp.deviceRequirementsSnapshot.length
+            : 0;
+          if (
+            openCamp.serviceModelCanonical !== prevModel
+            || openCamp.deviceAllocationStatus !== prevAlloc
+            || nextSnapLen !== prevSnapLen
+          ) {
+            await openCamp.save();
+          }
+        }
+      } catch (syncErr) {
+        console.warn('[device-schedule] client-master camp sync skipped:', syncErr?.message || syncErr);
+      }
+    }
     if (req.body.assignedUserEmails !== undefined) {
       await syncAssignedUserEmailsForProgramScope(row, row.assignedUserEmails);
     }

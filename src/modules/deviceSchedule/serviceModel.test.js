@@ -1,11 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import {
+  clearPersistenceCache,
+  configurePersistence,
+  hydratePersistence,
+  saveCollection,
+} from '../../store/persistence.js';
 import {
   canonicalizeClientMasterServiceModel,
   campRequiresDeviceAllocation,
   DEVICE_SERVICE_MODELS,
 } from './serviceModel.js';
 import { computeDeviceAllocationStatus } from './reservationLedger.js';
+import { assertCampApproveDeviceReady } from './campDeviceCoordinator.js';
 
 test('Service Model HCW + Device Light/Heavy maps to hcw_and_device', () => {
   assert.equal(
@@ -59,4 +69,92 @@ test('HCW + Device without confirmed reservations stays pending', () => {
     [],
   );
   assert.equal(status, 'pending');
+});
+
+test('assertCampApproveDeviceReady clears stale device requirement when Client Master Service Model is HCW Only', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'service-model-approve-'));
+  try {
+    configurePersistence({ backend: 'file', dataDirectory: tempDir });
+    await hydratePersistence();
+    clearPersistenceCache();
+
+    await saveCollection('camp_ops_client_masters', [
+      {
+        _id: 'cm-hcw-only',
+        clientId: 'client-1',
+        clientName: 'Alpha Pharma',
+        programName: 'Cardiology',
+        campName: 'BMD',
+        campType: 'HCW Only',
+        isActive: true,
+        isDeleted: false,
+      },
+      {
+        _id: 'cm-with-device',
+        clientId: 'client-2',
+        clientName: 'Beta Pharma',
+        programName: 'Ortho',
+        campName: 'BMD',
+        campType: 'HCW + Device (Light Device)',
+        isActive: true,
+        isDeleted: false,
+      },
+    ], { allowDestructiveSync: true });
+    await saveCollection('device_reservations', [], { allowDestructiveSync: true });
+
+    // Stale camp still carries hcw_and_device + pending from an older save, while Client Master is HCW Only.
+    const staleHcwOnlyCamp = {
+      _id: 'camp-1',
+      clientId: 'client-1',
+      clientName: 'Alpha Pharma',
+      campaignType: 'Cardiology',
+      campaignName: 'BMD',
+      serviceModelCanonical: 'hcw_and_device',
+      serviceModelMappingStatus: 'mapped',
+      deviceAllocationStatus: 'pending',
+      deviceRequirementsSnapshot: [{ deviceMasterId: 'd1', qty: 1, mandatory: true }],
+      isDeleted: false,
+    };
+
+    const status = await assertCampApproveDeviceReady(staleHcwOnlyCamp);
+    assert.equal(status, 'not_required');
+    assert.equal(staleHcwOnlyCamp.serviceModelCanonical, 'hcw_only');
+    assert.equal(staleHcwOnlyCamp.deviceAllocationStatus, 'not_required');
+    assert.deepEqual(staleHcwOnlyCamp.deviceRequirementsSnapshot, []);
+
+    // Fallback by clientName when clientId is missing on legacy camp.
+    const nameOnlyHcwCamp = {
+      _id: 'camp-1b',
+      clientId: '',
+      clientName: 'Alpha Pharma',
+      campaignType: 'Cardiology',
+      campaignName: 'BMD',
+      serviceModelCanonical: 'hcw_and_device',
+      deviceAllocationStatus: 'pending',
+      isDeleted: false,
+    };
+    const statusByName = await assertCampApproveDeviceReady(nameOnlyHcwCamp);
+    assert.equal(statusByName, 'not_required');
+    assert.equal(nameOnlyHcwCamp.serviceModelCanonical, 'hcw_only');
+
+    // Camp with HCW + Device master and 0 confirmed reservations still blocks approval.
+    const deviceCamp = {
+      _id: 'camp-2',
+      clientId: 'client-2',
+      clientName: 'Beta Pharma',
+      campaignType: 'Ortho',
+      campaignName: 'BMD',
+      serviceModelCanonical: 'hcw_and_device',
+      serviceModelMappingStatus: 'mapped',
+      deviceAllocationStatus: 'pending',
+      isDeleted: false,
+    };
+    await assert.rejects(
+      () => assertCampApproveDeviceReady(deviceCamp),
+      (err) => err?.code === 'MANDATORY_ALLOCATION_INCOMPLETE' && err?.status === 400,
+    );
+  } finally {
+    clearPersistenceCache();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 });
