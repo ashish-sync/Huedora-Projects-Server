@@ -34,7 +34,27 @@ export const PRODUCT_EXPORT_HEADERS = [
   'Expiry Applicable',
   'Reorder Level',
   'Status',
+  'Associated Product Codes',
+  'Associated Product Names',
 ];
+
+/** Join associated product labels for Excel cells (semicolon-separated). */
+export function formatAssociatedProductsForExport(products = [], field = 'code') {
+  return (products || [])
+    .map((p) => {
+      if (field === 'name') {
+        const name = String(p?.name || '').trim();
+        if (name) return name;
+        const brand = String(p?.brand || p?.manufacturer || '').trim();
+        const model = String(p?.model || p?.partNumber || '').trim();
+        if (brand && model) return `${brand} — ${model}`;
+        return model || brand || '';
+      }
+      return String(p?.[field] || '').trim();
+    })
+    .filter(Boolean)
+    .join('; ');
+}
 
 export const PRODUCT_HEADERS = PRODUCT_EXPORT_HEADERS;
 

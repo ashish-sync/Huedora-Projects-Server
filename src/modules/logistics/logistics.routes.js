@@ -110,6 +110,7 @@ import {
   PRODUCT_SAMPLE_HEADERS,
   PRODUCT_SAMPLE_ROWS,
   buildProductSampleSheets,
+  formatAssociatedProductsForExport,
 } from './products.excel.js';
 import {
   EXPENSE_CATEGORY_HEADERS,
@@ -406,8 +407,21 @@ function registerMasterCrud({
         const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
         filter.$or = searchFields.map((f) => ({ [f]: re }));
       }
+      // Batch lookup by id (e.g. resolve associatedProductIds missing from catalog page).
+      const idsRaw = req.query.ids;
+      const ids = [
+        ...new Set(
+          (Array.isArray(idsRaw) ? idsRaw : String(idsRaw || '').split(','))
+            .map((v) => String(v || '').trim())
+            .filter((v) => v && v !== 'undefined' && v !== 'null')
+        ),
+      ];
+      if (ids.length) {
+        filter._id = { $in: ids };
+      }
+      const effectiveLimit = ids.length ? Math.max(limit, ids.length) : limit;
       const [data, total] = await Promise.all([
-        Model.find(filter).sort(sort || 'name').skip(skip).limit(limit),
+        Model.find(filter).sort(sort || 'name').skip(ids.length ? 0 : skip).limit(effectiveLimit),
         Model.countDocuments(filter),
       ]);
       res.json(paginated(data.map(present), total, page, limit));
@@ -1124,9 +1138,25 @@ registerMasterCrud({
     prepareExportDocs: async (docs) => {
       const uoms = await LogisticsUom.find({ isDeleted: false });
       const byId = Object.fromEntries(uoms.map((u) => [String(u._id), u]));
+      const assocIds = [
+        ...new Set(
+          (docs || []).flatMap((doc) =>
+            (Array.isArray(doc.associatedProductIds) ? doc.associatedProductIds : [])
+              .map((id) => String(id || '').trim())
+              .filter(Boolean)
+          )
+        ),
+      ];
+      const assocRows = assocIds.length
+        ? await LogisticsProduct.find({ _id: { $in: assocIds }, isDeleted: false })
+        : [];
+      const assocById = Object.fromEntries(assocRows.map((p) => [String(p._id), p]));
       return docs.map((doc) => ({
         ...doc,
         _uom: byId[String(doc.uomId)] || null,
+        _associatedProducts: (Array.isArray(doc.associatedProductIds) ? doc.associatedProductIds : [])
+          .map((id) => assocById[String(id)])
+          .filter(Boolean),
       }));
     },
     rowFromDoc: (r) => {
@@ -1143,6 +1173,7 @@ registerMasterCrud({
             ? 'Batch'
             : 'Serial Number';
       const cascade = decomposeProductTypeForExport(r.productType, r.productClassification);
+      const associated = r._associatedProducts || [];
       return [
         cascade.classification,
         cascade.categoryKind,
@@ -1156,6 +1187,8 @@ registerMasterCrud({
         r.expiryApplicable ? 'Yes' : 'No',
         r.productType === 'Consumable' ? r.reorderLevel ?? r.minStock ?? 0 : '',
         r.isActive === false ? 'Inactive' : 'Active',
+        formatAssociatedProductsForExport(associated, 'code'),
+        formatAssociatedProductsForExport(associated, 'name'),
       ];
     },
     sampleRows: PRODUCT_SAMPLE_ROWS,

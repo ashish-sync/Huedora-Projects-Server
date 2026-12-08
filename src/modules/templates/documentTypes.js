@@ -67,3 +67,11 @@ export function assertDocumentType(value, { field = 'documentType' } = {}) {
   }
   return normalized;
 }
+
+/**
+ * TYLO Training Certificates carry Training Lead / Authorised Signatory art in the DOCX.
+ * Do not overlay Document One's Sender/Receiver PDF footer on that layout.
+ */
+export function shouldStampAgreementSignatureFooter(documentType) {
+  return normalizeDocumentType(documentType) !== 'TYLO_TRAINING_CERTIFICATE';
+}

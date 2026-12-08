@@ -8,6 +8,7 @@ import { convertDocxBufferToPdf, docxPdfEngineLabel } from './docxToPdf.js';
 import { stampSignatureFooterOnPdf } from './pdfSignatureStamp.js';
 import { textToPdfBuffer } from './docxPlaceholders.js';
 import { PdfEngineUnavailableError } from './pdfEngineErrors.js';
+import { shouldStampAgreementSignatureFooter } from './documentTypes.js';
 
 function requireDocxPdfEngine() {
   return String(process.env.DOCX_PDF_REQUIRE_ENGINE || '').toLowerCase() === 'true';
@@ -31,7 +32,10 @@ export async function buildTemplatePdf({
   pdfOptions = {},
   allowPdfKitFallback = true,
 } = {}) {
-  const showSignatures = pdfOptions.showSignatures !== false;
+  const documentType = pdfOptions.documentType || pdfOptions.agreementType || '';
+  const showSignatures =
+    pdfOptions.showSignatures !== false
+    && shouldStampAgreementSignatureFooter(documentType);
 
   if (Buffer.isBuffer(filledDocxBuffer) && filledDocxBuffer.length > 64) {
     const converted = await convertDocxBufferToPdf(filledDocxBuffer);
@@ -39,7 +43,10 @@ export async function buildTemplatePdf({
       let buffer = converted.buffer;
       if (showSignatures) {
         try {
-          buffer = await stampSignatureFooterOnPdf(converted.buffer, pdfOptions);
+          buffer = await stampSignatureFooterOnPdf(converted.buffer, {
+            ...pdfOptions,
+            documentType,
+          });
         } catch (err) {
           console.warn('[buildTemplatePdf] Signature stamp failed:', err?.message || err);
           buffer = converted.buffer;

@@ -42,6 +42,7 @@ import auditRoutes from './modules/audit/audit.routes.js';
 import emailCenterRoutes from './modules/emailCenter/emailCenter.routes.js';
 import supportRoutes from './modules/support/support.routes.js';
 import supportAdminRoutes from './modules/support/support.admin.routes.js';
+import proofRoutes from './modules/proof/proof.routes.js';
 import importRoutes from './modules/imports/import.routes.js';
 import campRoutes from './modules/camps/camp.routes.js';
 import campOpsRoutes from './modules/campOps/campOps.routes.js';
@@ -211,6 +212,7 @@ export function createApp(options = {}) {
   app.use('/api/v1/client-one', clientOneRoutes);
   app.use('/api/v1/support', supportRoutes);
   app.use('/api/v1/support', supportAdminRoutes);
+  app.use('/api/v1/proof', proofRoutes);
   app.use('/api/v1/ingest/whatsapp', campOpsWhatsappRoutes);
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/users', userRoutes);

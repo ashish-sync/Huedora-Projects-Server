@@ -40,6 +40,10 @@ export const Agreement = defineCollection('agreements', {
   recipientAccessToken: null,
   recipientShortCode: null,
   unsignedRmNotifiedAt: null,
+  /** TYLO PROOF — minted once when TYLO_TRAINING_CERTIFICATE reaches COMPLETED. */
+  certificateId: '',
+  certificateIssuedAt: null,
+  certificateProgram: '',
 });
 
 export const AgreementAsset = defineCollection('agreement_assets', {

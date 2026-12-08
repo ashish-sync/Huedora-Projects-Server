@@ -65,6 +65,16 @@ export async function resolveUploadLocation(relativePath) {
     throw new AppError('Invalid file path', 400, 'VALIDATION_ERROR');
   }
 
+  const local = firstLocalUploadKey(objectKey);
+  if (local) {
+    try {
+      await ensureHotStorage(local.key);
+    } catch (err) {
+      console.warn(`[storage] restore before local resolve failed: ${err?.message || err}`);
+    }
+    return { objectKey: local.key, absPath: local.absPath, onDisk: true };
+  }
+
   const keys = await candidateObjectKeys(objectKey);
 
   for (const key of keys) {
@@ -105,6 +115,44 @@ export async function resolveUploadLocation(relativePath) {
   throw new AppError('File not found', 404, 'NOT_FOUND');
 }
 
+function localFileHit(objectKey) {
+  const key = toUploadObjectKey(objectKey);
+  if (!key) return null;
+  try {
+    const absPath = absoluteUploadPath(key);
+    if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+      return { key, absPath };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Disk hit for the exact key or its webp sibling.
+ * Used before any stored_files lookup so Sab Theek thumbs do not touch Mongo.
+ */
+export function firstLocalUploadKey(objectKey = '') {
+  const primary = toUploadObjectKey(objectKey);
+  if (!primary) return null;
+  return localFileHit(primary) || localFileHit(siblingWebpObjectKey(primary));
+}
+
+async function openLocalUpload(hit) {
+  try {
+    await ensureHotStorage(hit.key);
+  } catch (err) {
+    console.warn(`[storage] restore before local open failed: ${err?.message || err}`);
+  }
+  void touchStoredFileAccess(hit.key);
+  return {
+    stream: fs.createReadStream(hit.absPath),
+    contentType: hit.key.endsWith('.webp') ? 'image/webp' : undefined,
+    from: 'disk',
+  };
+}
+
 /** When an image master was rewritten to .webp, map the stale pre-optimize key. */
 export function siblingWebpObjectKey(objectKey = '') {
   const key = String(objectKey || '').replace(/\\/g, '/');
@@ -140,15 +188,11 @@ export async function openUploadReadStream(absOrKey) {
   const primary = toUploadObjectKey(absOrKey);
   if (!primary) throw new AppError('Invalid file path', 400, 'VALIDATION_ERROR');
 
+  const local = firstLocalUploadKey(primary);
+  if (local) return openLocalUpload(local);
+
   const keys = await candidateObjectKeys(primary);
   for (const key of keys) {
-    try {
-      await ensureHotStorage(key);
-    } catch (err) {
-      console.warn(`[storage] restore before open failed: ${err?.message || err}`);
-    }
-    void touchStoredFileAccess(key);
-
     let absPath;
     try {
       absPath = absoluteUploadPath(key);
@@ -157,17 +201,19 @@ export async function openUploadReadStream(absOrKey) {
     }
 
     if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
-      return {
-        stream: fs.createReadStream(absPath),
-        contentType: key.endsWith('.webp') ? 'image/webp' : undefined,
-        from: 'disk',
-      };
+      return openLocalUpload({ key, absPath });
     }
 
     if (isObjectStoreEnabled()) {
       try {
+        await ensureHotStorage(key);
+      } catch (err) {
+        console.warn(`[storage] restore before open failed: ${err?.message || err}`);
+      }
+      try {
         const obj = await getObject(key);
         if (obj?.Body) {
+          void touchStoredFileAccess(key);
           return {
             stream: obj.Body,
             contentType: obj.ContentType || (key.endsWith('.webp') ? 'image/webp' : undefined),

@@ -414,9 +414,9 @@ router.get(
       alerts.push({
         id: 'agreements-expired',
         severity: 'high',
-        label: 'Expired agreements',
-        detail: `${agreementsExpired} agreement${agreementsExpired === 1 ? '' : 's'} expired or past end date`,
-        href: '/agreements',
+        label: 'Expired documents',
+        detail: `${agreementsExpired} document${agreementsExpired === 1 ? '' : 's'} expired or past end date`,
+        href: '/document-one',
         module: 'agreements',
       });
     }
@@ -424,9 +424,9 @@ router.get(
       alerts.push({
         id: 'agreements-expiring',
         severity: 'medium',
-        label: 'Agreements expiring in 30 days',
-        detail: `${agreementsExpiring} active agreement${agreementsExpiring === 1 ? '' : 's'} due within 30 days`,
-        href: '/agreements',
+        label: 'Documents expiring in 30 days',
+        detail: `${agreementsExpiring} active document${agreementsExpiring === 1 ? '' : 's'} due within 30 days`,
+        href: '/document-one',
         module: 'agreements',
       });
     }
@@ -458,9 +458,9 @@ router.get(
       {
         id: 'agreements',
         label: 'Document One',
-        href: '/agreements',
+        href: '/document-one',
         primary: agreementsActive + agreementsExpiring + agreementsExpired,
-        primaryLabel: 'Agreements',
+        primaryLabel: 'Documents',
         secondary: agreementsExpiring + agreementsExpired,
         secondaryLabel: 'Expiring / expired',
         status: agreementsExpired > 0 ? 'critical' : agreementsExpiring > 0 ? 'warn' : 'ok',
@@ -775,7 +775,7 @@ router.get(
           ['Exported At', exportedAt],
           ['Asset Registry', assetCount],
           ['Contacts', contactCount],
-          ['Agreements', agreementCount],
+          ['Documents', agreementCount],
           ['Document Templates', templateCount],
           ['Signatures', signatureCount],
           ['Roles', roleCount],
@@ -791,7 +791,7 @@ router.get(
         rows: assetsByStatus.map((x) => [x._id || '-', x.count]),
       },
       {
-        name: 'Agreements by Status',
+        name: 'Documents by Status',
         headers: ['Status', 'Count'],
         rows: agreementsByStatus.map((x) => [x._id || '-', x.count]),
       },

@@ -41,7 +41,9 @@ import {
   DOCUMENT_TYPES,
   normalizeDocumentType,
   resolveTemplateDocumentType,
+  shouldStampAgreementSignatureFooter,
 } from './documentTypes.js';
+import { applySystemPlaceholderDefaults } from './systemPlaceholders.js';
 
 const templateRoot = uploadDir('templates');
 
@@ -602,11 +604,14 @@ router.post(
       await tpl.save();
     }
 
-    const values = mergeLineValuesIntoPlaceholders(
-      req.body.values || {},
+    const values = applySystemPlaceholderDefaults(
       placeholders,
-      repeatableTables,
-      lineRows
+      mergeLineValuesIntoPlaceholders(
+        req.body.values || {},
+        placeholders,
+        repeatableTables,
+        lineRows
+      )
     );
     const missing = placeholders.filter((p) => {
       const v = values[p.key] ?? values[p.label];
@@ -709,6 +714,7 @@ router.post(
       req.body.signingType === 'NON_SIGNING' || tpl.signingType === 'NON_SIGNING'
         ? 'NON_SIGNING'
         : 'SIGNING';
+    const documentType = tpl.documentType || tpl.agreementType || '';
     let pdfBuffer;
     let pdfEngine;
     try {
@@ -719,7 +725,9 @@ router.post(
         blocks,
         pdfOptions: {
           signingType,
-          showSignatures: signingType === 'SIGNING',
+          documentType,
+          showSignatures:
+            signingType === 'SIGNING' && shouldStampAgreementSignatureFooter(documentType),
           senderSample: tpl.defaultSenderSignature?.name || 'Sender',
         },
         allowPdfKitFallback: true,

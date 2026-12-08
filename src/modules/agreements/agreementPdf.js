@@ -3,6 +3,7 @@ import fs from 'fs';
 import { AgreementDocument } from './agreement.model.js';
 import { parseDocxBufferBlocks, textToPdfBuffer } from '../templates/docxPlaceholders.js';
 import { buildTemplatePdf } from '../templates/buildTemplatePdf.js';
+import { shouldStampAgreementSignatureFooter } from '../templates/documentTypes.js';
 import { uploadDir } from '../../config/paths.js';
 
 export const agreementUploadRoot = uploadDir('agreements');
@@ -54,12 +55,17 @@ export async function buildAgreementPdfBuffer(agreement, pdfOptions = {}) {
         ''
     ).trim();
 
+  const documentType = agreement.type || agreement.documentType || '';
   const options = {
     signingType: agreement.signingType === 'NON_SIGNING' ? 'NON_SIGNING' : 'SIGNING',
-    showSignatures: true,
+    showSignatures: shouldStampAgreementSignatureFooter(documentType),
+    documentType,
     senderSample: 'Sender',
     ...pdfOptions,
   };
+  if (!shouldStampAgreementSignatureFooter(documentType)) {
+    options.showSignatures = false;
+  }
 
   // Prefer filled Word (keeps tables + bold) when regenerating with signature footer.
   const filledDocx =
@@ -125,9 +131,11 @@ export function pdfOptionsFromAgreement(agreement) {
   const receiver =
     partySigner(agreement.signers, 'RECEIVER') ||
     (agreement.signers || []).find((s) => s.role === 'SIGNER' || s.role === 'RECIPIENT');
+  const documentType = agreement.type || agreement.documentType || '';
   return {
     signingType: agreement.signingType === 'NON_SIGNING' ? 'NON_SIGNING' : 'SIGNING',
-    showSignatures: true,
+    showSignatures: shouldStampAgreementSignatureFooter(documentType),
+    documentType,
     senderSample: sender?.name || 'Sender',
     senderSignature: isDone(sender) ? sender : null,
     receiverSignature: isDone(receiver) ? receiver : null,

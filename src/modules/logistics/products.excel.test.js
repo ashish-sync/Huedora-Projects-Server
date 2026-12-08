@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   PRODUCT_SAMPLE_HEADERS,
   PRODUCT_SAMPLE_ROWS,
+  PRODUCT_EXPORT_HEADERS,
   PRODUCT_IMPORT_COLUMNS,
   buildProductDropdownOptionRows,
   buildProductSampleSheets,
+  formatAssociatedProductsForExport,
 } from './products.excel.js';
 
 test('products.excel uses the Product Master cascade headers on Sheet 1', () => {
@@ -53,4 +55,26 @@ test('products.excel builds a two-sheet sample workbook definition', () => {
   assert.equal(sheets[1].name, 'Dropdown Options');
   assert.deepEqual(sheets[0].headers, PRODUCT_SAMPLE_HEADERS);
   assert.ok(sheets[1].rows.length > 20);
+});
+
+test('products.excel export headers include associated product columns', () => {
+  assert.ok(PRODUCT_EXPORT_HEADERS.includes('Associated Product Codes'));
+  assert.ok(PRODUCT_EXPORT_HEADERS.includes('Associated Product Names'));
+  assert.equal(
+    PRODUCT_EXPORT_HEADERS[PRODUCT_EXPORT_HEADERS.length - 2],
+    'Associated Product Codes'
+  );
+  assert.equal(
+    PRODUCT_EXPORT_HEADERS[PRODUCT_EXPORT_HEADERS.length - 1],
+    'Associated Product Names'
+  );
+});
+
+test('formatAssociatedProductsForExport joins codes and names', () => {
+  const rows = [
+    { code: 'CON0001', name: 'Probe A', brand: 'Acme', model: 'P1' },
+    { code: 'PER0002', name: '', brand: 'Acme', model: 'Cable' },
+  ];
+  assert.equal(formatAssociatedProductsForExport(rows, 'code'), 'CON0001; PER0002');
+  assert.equal(formatAssociatedProductsForExport(rows, 'name'), 'Probe A; Acme — Cable');
 });

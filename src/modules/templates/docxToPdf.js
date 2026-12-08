@@ -32,8 +32,11 @@ export const WINWORD_CANDIDATES = [
   'C:\\Program Files\\Microsoft Office\\Office16\\WINWORD.EXE',
   'C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\WINWORD.EXE',
   'C:\\Program Files (x86)\\Microsoft Office\\Office16\\WINWORD.EXE',
+  // MSI / older Office installs (not only Click-to-Run under root\Office15).
+  'C:\\Program Files\\Microsoft Office\\Office15\\WINWORD.EXE',
   'C:\\Program Files\\Microsoft Office\\root\\Office15\\WINWORD.EXE',
   'C:\\Program Files (x86)\\Microsoft Office\\Office15\\WINWORD.EXE',
+  'C:\\Program Files (x86)\\Microsoft Office\\root\\Office15\\WINWORD.EXE',
 ].filter(Boolean);
 
 let cachedLibre = undefined;

@@ -168,6 +168,12 @@ export async function stampSignatureFooterOnPdf(pdfBuffer, options = {}) {
       : 'SIGNING';
   if (options.showSignatures === false) return pdfBuffer;
 
+  // Training certificates keep in-DOCX signatures; never paint Sender/Receiver footer.
+  const { shouldStampAgreementSignatureFooter } = await import('./documentTypes.js');
+  if (!shouldStampAgreementSignatureFooter(options.documentType || options.agreementType)) {
+    return pdfBuffer;
+  }
+
   const pdfDoc = await PDFDocument.load(pdfBuffer, { ignoreEncryption: true });
   const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const helveticaBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);

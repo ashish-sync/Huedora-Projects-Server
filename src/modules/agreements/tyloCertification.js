@@ -1,14 +1,17 @@
 import { Contact } from '../contacts/contact.model.js';
+import { ensureTrainingCertificateId } from '../proof/proofCertificateId.js';
 
 export const TYLO_TRAINING_CERTIFICATE_TYPE = 'TYLO_TRAINING_CERTIFICATE';
 
 /**
  * When a Document One TYLO Training Certificate agreement reaches COMPLETED,
- * mark the linked Contact as TYLO Certified (double-tick in Contact Directory).
+ * mint a PROOF certificate ID (once) and mark the linked Contact as TYLO Certified.
  */
 export async function markContactTyloCertifiedFromAgreement(agreement = {}) {
   const type = String(agreement?.type || '').trim().toUpperCase();
   if (type !== TYLO_TRAINING_CERTIFICATE_TYPE) return null;
+
+  await ensureTrainingCertificateId(agreement);
 
   const contactId = agreement?.contactId;
   if (!contactId) return null;

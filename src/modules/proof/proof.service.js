@@ -1,0 +1,69 @@
+import { Agreement } from '../agreements/agreement.model.js';
+import {
+  CERTIFICATE_ID_RE,
+  formatProofIssuedDate,
+  isTyloTrainingCertificateType,
+  normalizeCertificateId,
+  normalizeRecipientName,
+} from './proofCertificateId.js';
+
+const UNABLE = Object.freeze({ outcome: 'unable_to_verify' });
+
+const VERIFY_STATUSES = new Set(['COMPLETED', 'ACTIVE']);
+
+/**
+ * Public PROOF verification. Always returns a safe outcome object (no leak why).
+ */
+export async function verifyTrainingCertificate({ certificateId, recipientName } = {}) {
+  const id = normalizeCertificateId(certificateId);
+  const name = normalizeRecipientName(recipientName);
+
+  if (!id || !name || !CERTIFICATE_ID_RE.test(id)) {
+    return { ...UNABLE };
+  }
+
+  const agreement = await Agreement.findOne({
+    certificateId: id,
+    isDeleted: false,
+  });
+
+  if (!agreement) {
+    console.info('[proof] verify miss', { idHash: hashHint(id) });
+    return { ...UNABLE };
+  }
+
+  if (!isTyloTrainingCertificateType(agreement.type)) {
+    return { ...UNABLE };
+  }
+
+  if (!VERIFY_STATUSES.has(String(agreement.status || '').toUpperCase())) {
+    return { ...UNABLE };
+  }
+
+  if (normalizeRecipientName(agreement.partyName) !== name) {
+    console.info('[proof] verify name mismatch', { idHash: hashHint(id) });
+    return { ...UNABLE };
+  }
+
+  const issuedAt = formatProofIssuedDate(
+    agreement.certificateIssuedAt || agreement.completedAt,
+  );
+
+  return {
+    outcome: 'verified',
+    certificateId: normalizeCertificateId(agreement.certificateId),
+    recipientName: String(agreement.partyName || '').trim(),
+    program: String(agreement.certificateProgram || agreement.title || '').trim(),
+    issuedAt,
+    documentType: 'TYLO Training Certificate',
+    verifyPath: `/proof?id=${encodeURIComponent(normalizeCertificateId(agreement.certificateId))}`,
+  };
+}
+
+function hashHint(value) {
+  // Short non-reversible hint for logs (not a security hash).
+  let h = 0;
+  const s = String(value || '');
+  for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
