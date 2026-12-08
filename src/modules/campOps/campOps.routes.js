@@ -2000,6 +2000,7 @@ router.post(
 /**
  * Reconnect stale In/Out selfie URLs to existing camp-ops GS masters (disk/R2).
  * Super Admin only. Default dry-run; pass { apply: true } to persist.
+ * Saves in parallel batches; one summary audit (not per-camp) for speed at scale.
  */
 router.post(
   '/camps/recovery/heal-selfies',
@@ -2008,6 +2009,8 @@ router.post(
     const apply = req.body?.apply === true || req.body?.apply === '1';
     const limitRaw = Number(req.body?.limit ?? req.query?.limit ?? 5000);
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.floor(limitRaw)), 10000) : 5000;
+    const skipRaw = Number(req.body?.skip ?? req.query?.skip ?? 0);
+    const skip = Number.isFinite(skipRaw) ? Math.max(0, Math.floor(skipRaw)) : 0;
     const campIdFilter = Array.isArray(req.body?.campIds)
       ? req.body.campIds.map((id) => trimStr(id)).filter(Boolean)
       : [];
@@ -2024,16 +2027,18 @@ router.post(
         'executionDocuments',
         'isDeleted',
       ].join(' '))
+      .skip(skip)
       .limit(limit);
 
     const healed = [];
-    const unchanged = [];
+    const toSave = [];
+    let unchangedCount = 0;
     for (const camp of camps || []) {
       const beforeIn = String(camp.inTimeSelfieUrl || '').trim();
       const beforeOut = String(camp.outTimeSelfieUrl || '').trim();
       const result = await healCampSelfieRefs(camp);
       if (!result.changed) {
-        unchanged.push(camp.campId || String(camp._id));
+        unchangedCount += 1;
         continue;
       }
       healed.push({
@@ -2044,25 +2049,31 @@ router.post(
           outTimeSelfieUrl: result.outTimeSelfieUrl,
         },
       });
-      if (apply) {
-        await camp.save();
-        await audit(req, 'camp_ops.selfie_heal', 'camp_ops_camp', camp._id, {
-          inTimeSelfieUrl: beforeIn,
-          outTimeSelfieUrl: beforeOut,
-        }, {
-          inTimeSelfieUrl: result.inTimeSelfieUrl,
-          outTimeSelfieUrl: result.outTimeSelfieUrl,
-        });
+      if (apply) toSave.push(camp);
+    }
+
+    if (apply && toSave.length) {
+      const batchSize = 25;
+      for (let i = 0; i < toSave.length; i += batchSize) {
+        const batch = toSave.slice(i, i + batchSize);
+        await Promise.all(batch.map((camp) => camp.save()));
       }
+      await audit(req, 'camp_ops.selfie_heal', 'camp_ops_camp', 'bulk', null, {
+        healedCount: healed.length,
+        skip,
+        limit,
+        sampleCampIds: healed.slice(0, 20).map((h) => h.campId),
+      });
     }
 
     res.json({
       data: {
         apply,
+        skip,
         scanned: (camps || []).length,
         healedCount: healed.length,
-        unchangedCount: unchanged.length,
-        healed,
+        unchangedCount,
+        healed: healed.slice(0, 50),
       },
     });
   }),
