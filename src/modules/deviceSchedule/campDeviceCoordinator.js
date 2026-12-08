@@ -44,8 +44,12 @@ export async function assertCampApproveDeviceReady(camp) {
 
 /**
  * Assignment→Execution / Mark Executed / Mark Complete device readiness.
+ * Syncs Client Master Service Model first so stale HCW Only camps clear device gates
+ * (same as Approve — otherwise Mark Executed still sees pending device rows).
  */
 export async function assertCampOperationalDeviceReady(camp) {
+  const { syncCampDeviceRequirementSnapshot } = await import('./clientMapping.js');
+  await syncCampDeviceRequirementSnapshot(camp);
   const reservations = await listConfirmedReservationsForCamp(camp._id);
   const status = computeDeviceAllocationStatus(camp, reservations);
   if (status === 'blocked_config') {

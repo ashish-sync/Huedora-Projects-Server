@@ -15,7 +15,10 @@ import {
   DEVICE_SERVICE_MODELS,
 } from './serviceModel.js';
 import { computeDeviceAllocationStatus } from './reservationLedger.js';
-import { assertCampApproveDeviceReady } from './campDeviceCoordinator.js';
+import {
+  assertCampApproveDeviceReady,
+  assertCampOperationalDeviceReady,
+} from './campDeviceCoordinator.js';
 
 test('Service Model HCW + Device Light/Heavy maps to hcw_and_device', () => {
   assert.equal(
@@ -152,6 +155,80 @@ test('assertCampApproveDeviceReady clears stale device requirement when Client M
     await assert.rejects(
       () => assertCampApproveDeviceReady(deviceCamp),
       (err) => err?.code === 'MANDATORY_ALLOCATION_INCOMPLETE' && err?.status === 400,
+    );
+  } finally {
+    clearPersistenceCache();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('assertCampOperationalDeviceReady clears stale device requirement when Client Master Service Model is HCW Only', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'service-model-execute-'));
+  try {
+    configurePersistence({ backend: 'file', dataDirectory: tempDir });
+    await hydratePersistence();
+    clearPersistenceCache();
+
+    await saveCollection('camp_ops_client_masters', [
+      {
+        _id: 'cm-hcw-only-exec',
+        clientId: 'client-1',
+        clientName: 'Alpha Pharma',
+        programName: 'Cardiology',
+        campName: 'BMD',
+        campType: 'HCW Only',
+        isActive: true,
+        isDeleted: false,
+      },
+      {
+        _id: 'cm-with-device-exec',
+        clientId: 'client-2',
+        clientName: 'Beta Pharma',
+        programName: 'Ortho',
+        campName: 'BMD',
+        campType: 'HCW + Device (Light Device)',
+        isActive: true,
+        isDeleted: false,
+      },
+    ], { allowDestructiveSync: true });
+    await saveCollection('device_reservations', [], { allowDestructiveSync: true });
+
+    const staleHcwOnlyCamp = {
+      _id: 'camp-exec-1',
+      clientId: 'client-1',
+      clientName: 'Alpha Pharma',
+      campaignType: 'Cardiology',
+      campaignName: 'BMD',
+      serviceModelCanonical: 'hcw_and_device',
+      serviceModelMappingStatus: 'mapped',
+      deviceAllocationStatus: 'pending',
+      deviceRequirementsSnapshot: [{ deviceMasterId: 'd1', qty: 1, mandatory: true }],
+      isDeleted: false,
+    };
+
+    const status = await assertCampOperationalDeviceReady(staleHcwOnlyCamp);
+    assert.equal(status, 'not_required');
+    assert.equal(staleHcwOnlyCamp.serviceModelCanonical, 'hcw_only');
+    assert.equal(staleHcwOnlyCamp.deviceAllocationStatus, 'not_required');
+    assert.deepEqual(staleHcwOnlyCamp.deviceRequirementsSnapshot, []);
+
+    const deviceCamp = {
+      _id: 'camp-exec-2',
+      clientId: 'client-2',
+      clientName: 'Beta Pharma',
+      campaignType: 'Ortho',
+      campaignName: 'BMD',
+      serviceModelCanonical: 'hcw_and_device',
+      serviceModelMappingStatus: 'mapped',
+      deviceAllocationStatus: 'pending',
+      deviceRequirementsSnapshot: [{ deviceMasterId: 'd1', qty: 1, mandatory: true }],
+      isDeleted: false,
+    };
+    await assert.rejects(
+      () => assertCampOperationalDeviceReady(deviceCamp),
+      (err) => err?.code === 'MANDATORY_ALLOCATION_INCOMPLETE'
+        && err?.message === 'Mandatory devices must be allocated before this stage'
+        && err?.status === 400,
     );
   } finally {
     clearPersistenceCache();
