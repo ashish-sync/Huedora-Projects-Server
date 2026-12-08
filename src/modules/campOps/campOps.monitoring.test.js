@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MONITORING_EXCEPTION,
+  attachClientCodesToMonitoringCamps,
   buildMonitoringPayload,
   isMonitoringCohortCamp,
   projectCampMonitoring,
@@ -91,6 +92,28 @@ test('Poor Punctuality stays separate from Missing In Selfie', () => {
   assert.equal(poor.exceptions.some((e) => e.code === MONITORING_EXCEPTION.MISSING_IN_SELFIE), false);
   assert.equal(poor.attendanceStatus, 'late');
   assert.equal(poor.selfieUploadedAt, '2026-12-07T04:50:00.000Z');
+});
+
+test('attachClientCodesToMonitoringCamps resolves code by normalized clientId and name fallback', () => {
+  const camps = [
+    { clientId: 'F6342ABCDEF0123456789ABC', clientName: 'Acme Health', clientCode: '' },
+    { clientId: '', clientName: 'Beta Labs', clientCode: '' },
+    { clientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', clientName: 'Ghost', clientCode: '' },
+  ];
+  attachClientCodesToMonitoringCamps(camps, [
+    { _id: 'f6342abcdef0123456789abc', code: 'acme' },
+    { _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', name: 'Beta Labs', clientCode: 'beta' },
+  ]);
+  assert.equal(camps[0].clientCode, 'ACME');
+  assert.equal(camps[1].clientCode, 'BETA');
+  assert.equal(camps[2].clientCode, '');
+
+  const projected = projectCampMonitoring(
+    baseCamp({ clientCode: 'ACME', campaignType: 'Demo Screening Program' }),
+    NOW_1010_IST,
+  );
+  assert.equal(projected.clientCode, 'ACME');
+  assert.equal(projected.division, 'Demo Screening Program');
 });
 
 test('buildMonitoringPayload sorts by scheduled time and summarizes', () => {

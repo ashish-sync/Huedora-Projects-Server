@@ -69,8 +69,28 @@ function isOwnedExecutionDocName(existing, storedName) {
   );
 }
 
+function executionDocMatchId(doc) {
+  return [
+    doc?.fileId,
+    doc?.id,
+    doc?._id,
+    doc?.storedName,
+    doc?.fileName,
+    doc?.url,
+  ]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+}
+
 async function appendExecutionDocs(camp, { files, docType, docNote }) {
-  const existing = Array.isArray(camp.executionDocuments) ? camp.executionDocuments : [];
+  const prior = Array.isArray(camp.executionDocuments) ? camp.executionDocuments : [];
+  // GPS selfies are single-slot — replacing avoids a stuck "Captured" ghost after delete/recapture.
+  const replacedGps = isGpsSelfieDocType(docType)
+    ? prior.filter((doc) => normalizeExecutionDocType(doc?.docType) === docType)
+    : [];
+  const existing = isGpsSelfieDocType(docType)
+    ? prior.filter((doc) => normalizeExecutionDocType(doc?.docType) !== docType)
+    : prior;
   const uploadedAt = new Date().toISOString();
   const usedNames = existing.flatMap((doc) => [doc.fileName, doc.storedName]).filter(Boolean);
   const added = [];
@@ -86,8 +106,8 @@ async function appendExecutionDocs(camp, { files, docType, docNote }) {
       isTaken: ({ storedName: candidate }) => {
         const finalPath = path.join(campUploadRoot, candidate);
         if (!fs.existsSync(finalPath)) return false;
-        // Owned by this camp → allow replace (unlink happens below).
-        if (isOwnedExecutionDocName(existing, candidate)) return false;
+        // Owned by this camp (including selfie being replaced) → allow overwrite.
+        if (isOwnedExecutionDocName(prior, candidate)) return false;
         // Orphaned/foreign file on disk → bump to -2, -3, …
         return true;
       },
@@ -97,7 +117,7 @@ async function appendExecutionDocs(camp, { files, docType, docNote }) {
     const tempPath = path.join(campUploadRoot, file.filename);
     const finalPath = path.join(campUploadRoot, storedName);
     if (tempPath !== finalPath && fs.existsSync(finalPath)) {
-      if (!isOwnedExecutionDocName(existing, storedName)) {
+      if (!isOwnedExecutionDocName(prior, storedName)) {
         throw new AppError(
           `Execution document name conflict for ${displayName}`,
           409,
@@ -129,9 +149,18 @@ async function appendExecutionDocs(camp, { files, docType, docNote }) {
   }
 
   camp.executionDocuments = [...existing, ...added];
+  if (typeof camp.markModified === 'function') camp.markModified('executionDocuments');
   const selfie = added[added.length - 1];
   if (docType === 'gps_selfie' && selfie?.url) camp.inTimeSelfieUrl = selfie.url;
   if (docType === 'gps_selfie_out' && selfie?.url) camp.outTimeSelfieUrl = selfie.url;
+
+  // Remove prior GPS files that were replaced (same slot, different stored name).
+  for (const old of replacedGps) {
+    const oldName = String(old?.storedName || '').trim();
+    if (!oldName) continue;
+    if (added.some((doc) => doc.storedName === oldName)) continue;
+    await deleteLocalUpload(path.join(campUploadRoot, oldName)).catch(() => {});
+  }
   return added;
 }
 
@@ -247,23 +276,22 @@ router.delete(
     const { invite, camp } = await resolveExecutionInvite(req.params.token);
     await assertInviteEditable(invite, camp);
     const fileId = String(req.params.fileId || '').trim();
+    if (!fileId) throw new AppError('Document id required', 400, 'VALIDATION_ERROR');
     const before = camp.toObject();
     const docs = Array.isArray(camp.executionDocuments) ? camp.executionDocuments : [];
-    const removed = docs.find((doc) => {
-      const id = String(doc.fileId || doc.id || doc.storedName || doc.url || '');
-      return id === fileId;
-    });
-    const next = docs.filter((doc) => {
-      const id = String(doc.fileId || doc.id || doc.storedName || doc.url || '');
-      return id !== fileId;
-    });
+    const removed = docs.find((doc) => executionDocMatchId(doc).includes(fileId));
+    const next = docs.filter((doc) => !executionDocMatchId(doc).includes(fileId));
     if (next.length === docs.length) throw new AppError('Document not found', 404, 'NOT_FOUND');
     camp.executionDocuments = next;
-    if (!next.some((d) => normalizeExecutionDocType(d.docType) === 'gps_selfie')) {
+    if (typeof camp.markModified === 'function') camp.markModified('executionDocuments');
+    const removedType = normalizeExecutionDocType(removed?.docType);
+    if (removedType === 'gps_selfie' && !next.some((d) => normalizeExecutionDocType(d.docType) === 'gps_selfie')) {
       camp.inTimeSelfieUrl = '';
+      camp.executorGps = null;
     }
-    if (!next.some((d) => normalizeExecutionDocType(d.docType) === 'gps_selfie_out')) {
+    if (removedType === 'gps_selfie_out' && !next.some((d) => normalizeExecutionDocType(d.docType) === 'gps_selfie_out')) {
       camp.outTimeSelfieUrl = '';
+      camp.executorGpsOut = null;
     }
     await camp.save();
     if (removed?.storedName) {

@@ -12,6 +12,10 @@ import {
   resolveInTimeSelfieUrl,
   resolvePunctuality,
 } from './campOps.lifecycle.js';
+import {
+  normalizeClientId,
+  normalizeClientNameKey,
+} from './clientMaster.liveResolve.js';
 
 export const MONITORING_MISSING_IN_SELFIE_GRACE_MINUTES = 5;
 
@@ -200,8 +204,10 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
     _id: camp._id,
     clientId: camp.clientId || null,
     clientName: camp.clientName || '',
+    clientCode: trim(camp.clientCode).toUpperCase(),
     programName: camp.programName || '',
-    division: camp.division || camp.campaignType || '',
+    // Client Master Division / Therapy → camp.campaignType (programName is the same concept on masters).
+    division: camp.division || camp.campaignType || camp.programName || '',
     campName: camp.campName || camp.campaignName || '',
     city: camp.city || '',
     state: camp.state || '',
@@ -254,21 +260,50 @@ export function summarizeMonitoringRows(rows = []) {
   return summary;
 }
 
+/**
+ * Stamp Client Master `code` onto camp rows for Division / Client Code.
+ * Uses normalized clientId keys and falls back to unique client name matches.
+ */
+export function attachClientCodesToMonitoringCamps(camps = [], clients = []) {
+  const list = Array.isArray(camps) ? camps : [];
+  if (!list.length) return list;
+
+  const codeById = new Map();
+  const codeByName = new Map();
+  for (const client of clients || []) {
+    const plain = client?.toObject ? client.toObject() : client;
+    const id = normalizeClientId(plain?._id || plain?.id);
+    const code = trim(plain?.code || plain?.clientCode).toUpperCase();
+    if (!code) continue;
+    if (id) codeById.set(id, code);
+    const nameKey = normalizeClientNameKey(plain?.name);
+    if (nameKey) {
+      if (!codeByName.has(nameKey)) codeByName.set(nameKey, code);
+      else if (codeByName.get(nameKey) !== code) codeByName.set(nameKey, ''); // ambiguous
+    }
+  }
+
+  for (const camp of list) {
+    const id = normalizeClientId(camp?.clientId);
+    const fromId = id ? codeById.get(id) : '';
+    const fromName = !fromId
+      ? (codeByName.get(normalizeClientNameKey(camp?.clientName)) || '')
+      : '';
+    camp.clientCode = fromId || fromName || trim(camp?.clientCode).toUpperCase() || '';
+  }
+  return list;
+}
+
 function matchesFilter(row, filters = {}) {
   const client = trim(filters.client || filters.clientId || filters.clientName).toLowerCase();
   if (client) {
-    const hay = `${row.clientId || ''} ${row.clientName || ''}`.toLowerCase();
+    const hay = `${row.clientId || ''} ${row.clientName || ''} ${row.clientCode || ''}`.toLowerCase();
     if (!hay.includes(client)) return false;
   }
   const programme = trim(filters.programme || filters.programName).toLowerCase();
   if (programme) {
-    const hay = `${row.programName || ''} ${row.campName || ''}`.toLowerCase();
+    const hay = `${row.division || ''} ${row.clientCode || ''} ${row.programName || ''} ${row.campName || ''}`.toLowerCase();
     if (!hay.includes(programme)) return false;
-  }
-  const division = trim(filters.division || filters.campaignType).toLowerCase();
-  if (division) {
-    const hay = `${row.division || ''}`.toLowerCase();
-    if (!hay.includes(division)) return false;
   }
   const city = trim(filters.city).toLowerCase();
   if (city && !String(row.city || '').toLowerCase().includes(city)) return false;

@@ -236,7 +236,7 @@ import { enrichCampsAssignedHcwForExport } from './campAssignedHcwExport.js';
 import { getRequestStageBlockers, assertRequestStageComplete } from './campOps.requestValidation.js';
 import { assertHistoricalCampDatesAllowed, assertRequestDateNotFuture, localTodayIso } from './campDatePolicy.js';
 import { istTodayIso } from './istTime.js';
-import { buildMonitoringPayload } from './campOps.monitoring.js';
+import { attachClientCodesToMonitoringCamps, buildMonitoringPayload } from './campOps.monitoring.js';
 import { assertHcwAssignmentGap } from './hcwAssignmentGap.js';
 import {
   createCampEnsuringNoDuplicate,
@@ -263,6 +263,7 @@ import {
 import {
   appendClientNameHistory,
   enrichRowsWithLiveClientNames,
+  normalizeClientId,
   propagateClientRename,
 } from './clientMaster.liveResolve.js';
 import {
@@ -1275,6 +1276,8 @@ router.get(
       isDeleted: false,
       campDate: today,
     });
+    // Lean select — skip executionDocuments (large) and skip per-camp selfie heal
+    // (heal does disk/registry scans and was timing out this poll endpoint).
     const camps = await CampOpsCamp.find(baseFilter)
       .select([
         '_id',
@@ -1302,14 +1305,36 @@ router.get(
         'inTime',
         'inTimeSelfieUrl',
         'executorGps',
-        'executionDocuments',
         'isDeleted',
       ].join(' '))
       .limit(2000);
 
     const raw = (camps || []).map((row) => (row?.toObject ? row.toObject() : row));
-    // Reconnect denormalized selfie URLs to existing camp-ops GS masters when paths drifted.
-    await Promise.all(raw.map((camp) => healCampSelfieRefs(camp)));
+    const clientIds = [
+      ...new Set(raw.map((camp) => normalizeClientId(camp.clientId)).filter(Boolean)),
+    ];
+    let clients = [];
+    if (clientIds.length) {
+      clients = await CampOpsClient.find({
+        isDeleted: false,
+        _id: { $in: clientIds },
+      }).select('_id name code clientCode');
+    }
+    attachClientCodesToMonitoringCamps(raw, clients);
+    const missingNames = [
+      ...new Set(
+        raw
+          .filter((camp) => !trimStr(camp.clientCode) && trimStr(camp.clientName))
+          .map((camp) => trimStr(camp.clientName)),
+      ),
+    ];
+    if (missingNames.length) {
+      const byName = await CampOpsClient.find({
+        isDeleted: false,
+        name: { $in: missingNames },
+      }).select('_id name code clientCode');
+      if (byName?.length) attachClientCodesToMonitoringCamps(raw, byName);
+    }
     const payload = buildMonitoringPayload(raw, {
       now: new Date(),
       filters: {
@@ -1327,7 +1352,7 @@ router.get(
       inTimeSelfieUrl: row.inTimeSelfieUrl ? signStoredUploadUrl(row.inTimeSelfieUrl) : '',
     }));
 
-    res.set('Cache-Control', 'private, max-age=15');
+    res.set('Cache-Control', 'private, max-age=20');
     res.json({
       data: {
         date: payload.date,
