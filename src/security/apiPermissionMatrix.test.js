@@ -24,6 +24,8 @@ const PUBLIC_ROUTE_FILES = new Set([
   'file.routes.js', // signed JWT file links + authenticate on path catch-all
   // Public support intake (POST /requests + ticket lookup). Admin triage lives in support.admin.routes.js.
   'support.routes.js',
+  // Public PROOF certificate verification (no login). Rate-limited; read-only verify only.
+  'proof.routes.js',
 ]);
 
 function walk(dir, out = []) {
