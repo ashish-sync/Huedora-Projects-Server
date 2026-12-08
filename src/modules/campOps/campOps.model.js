@@ -171,6 +171,8 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   assignmentNote: '',
   createdById: null,
   createdByEmail: '',
+  /** Client One User Base member who raised this camp (device booking / portal). */
+  clientOneRaisedByMemberId: null,
   approvedById: null,
   approvedByEmail: '',
   executedById: null,

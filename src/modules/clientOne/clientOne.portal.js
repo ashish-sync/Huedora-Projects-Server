@@ -375,11 +375,8 @@ export async function appendClientOnePoFiles(access, uploaded = [], poId = '') {
 
   if (poId) {
     // Explicit target: append all files onto that PO.
-    let entry = orders.find((po) => String(po.id) === String(poId));
-    if (!entry) {
-      entry = createEmptyPoEntry(poId);
-      orders.push(entry);
-    }
+    const entry = orders.find((po) => String(po.id) === String(poId));
+    if (!entry) throw new AppError('Purchase order not found', 404, 'NOT_FOUND');
     const files = ensurePoFiles(entry);
     for (const file of uploaded) files.push(buildPoFileMeta(file));
     entry.files = files;
@@ -407,7 +404,7 @@ export async function appendClientOnePoFiles(access, uploaded = [], poId = '') {
 export async function sendClientOnePoFile(res, access, poId, fileId) {
   const master = await loadClientMasterOrThrow(access.clientMasterId);
   const orders = ensurePurchaseOrders(master);
-  const entry = orders.find((po) => String(po.id) === String(poId)) || orders[0];
+  const entry = orders.find((po) => String(po.id) === String(poId));
   if (!entry) throw new AppError('Purchase order not found', 404, 'NOT_FOUND');
   const files = ensurePoFiles(entry);
   const doc = fileId

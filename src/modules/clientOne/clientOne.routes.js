@@ -7,6 +7,7 @@ import { createUploadStorage } from '../../storage/createUploadStorage.js';
 import { ensureUploadCommit } from '../../storage/uploadLifecycle.js';
 import { multerStoredUploadFileNameWithPurpose } from '../../storage/uploadKeys.js';
 import { CampOpsCamp } from '../campOps/campOps.model.js';
+import { normalizeCampName } from '../campOps/campOps.constants.js';
 import { GeoCity, GeoState } from '../geo/geo.model.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
 import { assertCanBookCamps, assertClientOneFeature } from './clientOne.features.js';
@@ -15,6 +16,7 @@ import {
   computeClientOneKpis,
   defaultDashboardWindow,
   changeClientOnePin,
+  changeClientOnePassword,
   computeClientOneDashboardAnalytics,
   loadClientMasterOrThrow,
   loadScopedCamps,
@@ -111,6 +113,18 @@ async function requireClientOneSession(req, _res, next) {
       member,
       isPreview: isClientOnePreviewToken(decoded) || access.isPreview === true,
     };
+    const passwordChange = req.method === 'POST' && req.path === '/account/password';
+    if (
+      !req.clientOne.isPreview
+      && req.clientOne.member?.mustChangePassword
+      && !passwordChange
+    ) {
+      throw new AppError(
+        'Change your password before continuing',
+        403,
+        'PASSWORD_CHANGE_REQUIRED',
+      );
+    }
     next();
   } catch (err) {
     next(err);
@@ -254,6 +268,47 @@ router.post(
   }),
 );
 
+router.post(
+  '/account/password',
+  requireClientOneSession,
+  asyncHandler(async (req, res) => {
+    if (req.clientOne.isPreview) {
+      throw new AppError('Password cannot be changed in staff preview', 403, 'FORBIDDEN');
+    }
+    if (!req.clientOne.member?._id) {
+      throw new AppError('Sign in required', 401, 'UNAUTHORIZED');
+    }
+    const member = await changeClientOnePassword(req.clientOne.member, {
+      currentPassword: req.body?.currentPassword,
+      newPassword: req.body?.newPassword || req.body?.password,
+    });
+    await writeAudit({
+      action: 'CLIENT_ONE.PASSWORD_SELF_UPDATE',
+      entityType: 'client_one_member',
+      entityId: member._id,
+      after: { memberId: String(member._id), mustChangePassword: false },
+      source: 'UI',
+      actorType: 'USER',
+      actorEmail: `client-one-member:${member._id}`,
+      ip: req.ip,
+      requestId: req.requestId,
+    });
+    const master = await masterForAccess(req.clientOne.access);
+    const session = signClientOneSession(req.clientOne.access, {
+      master,
+      member,
+    });
+    res.json({
+      data: {
+        ok: true,
+        mustChangePassword: false,
+        member: session.member,
+        client: session.client,
+      },
+    });
+  }),
+);
+
 router.get(
   '/dashboard',
   requireClientOneSession,
@@ -292,7 +347,7 @@ router.get(
   requireClientOneSession,
   requireFeature('campTracker'),
   asyncHandler(async (req, res) => {
-    const { page, limit, skip } = parsePagination(req.query);
+    const { page, limit, skip } = parsePagination(req.query, { maxLimit: 2000 });
     const { from, to } = rangeFromQuery(req);
     const { applyMemberCampVisibility } = await import('./clientOne.members.js');
     let filter = buildCampScopeFilter(req.clientOne.access);
@@ -1030,8 +1085,9 @@ router.post(
         contactPersons: req.body?.contactPersons,
         hq: req.body?.hq,
         expectedPatients: req.body?.expectedPatients,
-        campaignType: req.body?.campaignType || req.clientOne.access.campName,
-        campName: req.body?.campName || req.clientOne.access.campName,
+        campaignType: req.clientOne.access.programName,
+        campaignName: normalizeCampName(req.clientOne.access.campName || 'BMD'),
+        campName: normalizeCampName(req.clientOne.access.campName || 'BMD'),
         remarks: req.body?.remarks,
       },
       actor: {
@@ -1039,6 +1095,9 @@ router.post(
         email: req.clientOne.member?._id
           ? `client-one-member:${req.clientOne.member._id}`
           : `client-one:${req.clientOne.access.accessId}`,
+        clientOneRaisedByMemberId: req.clientOne.member?._id
+          ? String(req.clientOne.member._id)
+          : null,
       },
       requestId: req.requestId,
     });
@@ -1072,6 +1131,32 @@ router.delete(
       softLockToken: req.params.token,
       reason: req.body?.reason || 'Client released soft lock',
     });
+    res.json({ data });
+  }),
+);
+
+router.get(
+  '/clinic-insights/today',
+  requireClientOneSession,
+  requireFeature('clinicInsights'),
+  asyncHandler(async (req, res) => {
+    const { buildClientOneClinicInsights } = await import('./clientOne.clinicInsights.js');
+    const data = await buildClientOneClinicInsights(
+      {
+        access: req.clientOne.access,
+        member: req.clientOne.member || null,
+        isPreview: Boolean(req.clientOne.isPreview),
+      },
+      {
+        filters: {
+          city: String(req.query.city || '').trim(),
+          hcw: String(req.query.hcw || req.query.hcwName || '').trim(),
+          attendance: String(req.query.attendance || req.query.attendanceStatus || '').trim(),
+          selfie: String(req.query.selfie || req.query.selfieStatus || '').trim(),
+        },
+      },
+    );
+    res.set('Cache-Control', 'private, max-age=20');
     res.json({ data });
   }),
 );

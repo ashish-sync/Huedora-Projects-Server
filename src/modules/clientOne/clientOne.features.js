@@ -13,6 +13,7 @@ export const CLIENT_ONE_FEATURE_KEYS = [
   'poUpload',
   'deviceBooking',
   'deviceBookingManage',
+  'clinicInsights',
 ];
 
 export const DEFAULT_CLIENT_ONE_FEATURES = Object.freeze({
@@ -28,6 +29,8 @@ export const DEFAULT_CLIENT_ONE_FEATURES = Object.freeze({
   /** Off until programme explicitly enables Device Scheduling for Client One. */
   deviceBooking: false,
   deviceBookingManage: false,
+  /** Same-day clinic monitoring insights for Client One (Sab Theek–based). */
+  clinicInsights: true,
 });
 
 /**

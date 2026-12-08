@@ -1,8 +1,10 @@
 import { AppError } from '../../utils/helpers.js';
 import { ClientOneAccess, ClientOneMember } from './clientOne.model.js';
 import {
+  clientOneDefaultPasswordHash,
   hashClientOnePassword,
   hashClientOnePin,
+  isClientOneDefaultPassword,
   mintClientOnePin,
   normalizeClientOnePin,
   resolveClientOnePinInput,
@@ -190,7 +192,7 @@ export function actorCapabilities(session = {}) {
   return { canManage: true, role: 'programme', actorMemberId: null, maxCreateLevel: 'ho' };
 }
 
-function collectDescendantIds(members, rootId) {
+export function collectDescendantIds(members, rootId) {
   const byParent = new Map();
   for (const row of members) {
     const pid = row.parentId ? String(row.parentId) : '';
@@ -314,7 +316,7 @@ function validateHierarchyPayload({ level, designation, parent, regions, locatio
   // territory / location
   if (tier === 'territory') {
     const parentTier = normalizeTier(parent?.level || parent?.designation);
-    if (!parent || (parentTier !== 'area' && parentTier !== 'regional')) {
+    if (!parent || parentTier !== 'area') {
       throw new AppError('Territory users must report to an active Area user', 400, 'VALIDATION_ERROR');
     }
     // Geographical access restriction: states and cities must be within parent's assigned scope
@@ -350,17 +352,23 @@ function assertActorMayWrite(caps, { level, designation, parentId, target } = {}
   if (!caps.canManage) {
     throw new AppError('You do not have permission to manage users', 403, 'FORBIDDEN');
   }
-  const tier = normalizeTier(designation || level);
+  const tier = normalizeTier(designation || level || target?.designation || target?.level);
+  if (caps.role === 'regional' || caps.role === 'area') {
+    if (!tier) {
+      throw new AppError('You do not have permission to manage this user', 403, 'FORBIDDEN');
+    }
+  }
   if (caps.role === 'regional') {
-    if (tier && tier !== 'area' && tier !== 'territory' && tier !== 'location') {
+    if (tier !== 'area' && tier !== 'territory' && tier !== 'location') {
       throw new AppError('Regional users may only create Area or Territory users', 403, 'FORBIDDEN');
     }
   }
   if (caps.role === 'area') {
-    if (tier && tier !== 'territory' && tier !== 'location') {
+    if (tier !== 'territory' && tier !== 'location') {
       throw new AppError('Area users may only create Territory users', 403, 'FORBIDDEN');
     }
   }
+  void parentId;
 }
 
 export async function createMember(access, session, body = {}) {
@@ -393,9 +401,12 @@ export async function createMember(access, session, body = {}) {
   const { pin, pinHash } = await mintUniqueMemberPin({
     excludeAccessId: access._id,
   });
-  const passwordHash = trimStr(body.password)
-    ? await hashClientOnePassword(body.password)
-    : '';
+  const rawPassword = trimStr(body.password);
+  const useDefault = !rawPassword || isClientOneDefaultPassword(rawPassword);
+  const passwordHash = useDefault
+    ? await clientOneDefaultPasswordHash()
+    : await hashClientOnePassword(rawPassword);
+  const mustChangePassword = useDefault;
 
   const now = new Date().toISOString();
   const clientHqIds = await resolveClientHqIdsForClient(
@@ -418,6 +429,7 @@ export async function createMember(access, session, body = {}) {
     clientHqIds,
     pinHash,
     passwordHash,
+    mustChangePassword,
     status: body.status === 'inactive' ? 'inactive' : 'active',
     failedAttempts: 0,
     lockedUntil: null,
@@ -620,7 +632,11 @@ export async function rotateMemberPin(access, session, memberId) {
     clientMasterId: access.clientMasterId,
   });
   if (!row) throw new AppError('User not found', 404, 'NOT_FOUND');
-  assertActorMayWrite(caps, { target: row });
+  assertActorMayWrite(caps, {
+    target: row,
+    level: row.level,
+    designation: row.designation,
+  });
   if (row.status === 'inactive') {
     throw new AppError('Activate the user before rotating the PIN', 400, 'VALIDATION_ERROR');
   }
@@ -658,10 +674,7 @@ export async function ensureSpocMemberForAccess(access, master, { pinHash = '' }
   const members = await ClientOneMember.find({
     clientMasterId: access.clientMasterId,
   });
-  let row = (members || []).find((m) => m.source === 'client_master_spoc')
-    || (email && (members || []).find((m) => trimStr(m.email).toLowerCase() === email))
-    || (mobile.length >= 10 && (members || []).find((m) => normalizeMobile(m.mobile) === mobile))
-    || null;
+  let row = (members || []).find((m) => m.source === 'client_master_spoc') || null;
 
   const now = new Date().toISOString();
   if (row) {
@@ -684,6 +697,10 @@ export async function ensureSpocMemberForAccess(access, master, { pinHash = '' }
       row.failedAttempts = 0;
       row.lockedUntil = null;
     }
+    if (!String(row.passwordHash || '').trim()) {
+      row.passwordHash = await clientOneDefaultPasswordHash();
+      row.mustChangePassword = true;
+    }
     row.updatedAt = now;
     await row.save();
     return row;
@@ -697,25 +714,8 @@ export async function ensureSpocMemberForAccess(access, master, { pinHash = '' }
     if (mobileClash && String(mobileClash.clientMasterId) !== String(access.clientMasterId)) {
       throw new AppError('SPOC mobile is already used by another Client One programme', 409, 'MOBILE_IN_USE');
     }
-    if (mobileClash) {
-      row = mobileClash;
-      row.fullName = fullName;
-      if (email) row.email = email;
-      row.accessId = access.accessId || '';
-      row.source = 'client_master_spoc';
-      row.status = 'active';
-      if (pinHash) {
-        await assertPinHashAvailable(pinHash, {
-          excludeMemberId: row._id,
-          excludeAccessId: access._id,
-        });
-        row.pinHash = pinHash;
-        row.failedAttempts = 0;
-        row.lockedUntil = null;
-      }
-      row.updatedAt = now;
-      await row.save();
-      return row;
+    if (mobileClash && mobileClash.source !== 'client_master_spoc') {
+      return null;
     }
   }
 
@@ -739,7 +739,8 @@ export async function ensureSpocMemberForAccess(access, master, { pinHash = '' }
     regions: [],
     locations: [],
     pinHash,
-    passwordHash: '',
+    passwordHash: await clientOneDefaultPasswordHash(),
+    mustChangePassword: true,
     status: 'active',
     failedAttempts: 0,
     lockedUntil: null,
@@ -841,9 +842,12 @@ export async function findActiveMemberByLoginIdentifier(rawIdentifier, { accessI
   // Match full normalized mobile, or the last 10 digits (common +91 / 0-prefix forms).
   const mobile = id.value;
   const last10 = mobile.length > 10 ? mobile.slice(-10) : mobile;
-  filter.$or = mobile === last10
-    ? [{ mobile }]
-    : [{ mobile }, { mobile: last10 }];
+  const variants = new Set([mobile, last10]);
+  if (last10.length === 10) {
+    variants.add(`91${last10}`);
+    variants.add(`0${last10}`);
+  }
+  filter.$or = [...variants].map((value) => ({ mobile: value }));
   return ClientOneMember.findOne(filter);
 }
 
@@ -867,23 +871,40 @@ export async function changeMemberPin(member, { currentPin, newPin } = {}) {
   return { memberId: String(member._id), pin };
 }
 
+function escapeNameRegex(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Case-insensitive name match. An empty list matches no camps. */
+function nameScope(values) {
+  const list = [];
+  const seen = new Set();
+  for (const raw of values || []) {
+    const name = String(raw || '').trim();
+    const key = name.toLowerCase();
+    if (!name || seen.has(key)) continue;
+    seen.add(key);
+    list.push(escapeNameRegex(name));
+  }
+  if (!list.length) return { $in: [] };
+  return { $regex: `^(?:${list.join('|')})$`, $options: 'i' };
+}
+
 /** Narrow camp filters for regional/area/territory members. */
 export function applyMemberCampVisibility(filter, member) {
   if (!member) return filter;
   const tier = normalizeTier(member.level || member.designation);
   if (tier === 'zonal' || tier === 'ho') return filter;
   const next = { ...filter };
+  const regions = Array.isArray(member.regions) ? member.regions.filter(Boolean) : [];
+  const locations = Array.isArray(member.locations) ? member.locations.filter(Boolean) : [];
   if (tier === 'regional') {
-    const regions = Array.isArray(member.regions) ? member.regions.filter(Boolean) : [];
-    if (regions.length) next.state = { $in: regions };
-  } else if (tier === 'area') {
-    const locations = Array.isArray(member.locations) ? member.locations.filter(Boolean) : [];
-    const regions = Array.isArray(member.regions) ? member.regions.filter(Boolean) : [];
-    if (locations.length) next.city = { $in: locations };
-    else if (regions.length) next.state = { $in: regions };
-  } else if (tier === 'territory' || tier === 'location') {
-    const locations = Array.isArray(member.locations) ? member.locations.filter(Boolean) : [];
-    if (locations.length) next.city = { $in: locations };
+    next.state = nameScope(regions);
+  } else if (tier === 'area' || tier === 'territory' || tier === 'location') {
+    if (locations.length) next.city = nameScope(locations);
+    else next.state = nameScope(regions);
+  } else {
+    next.state = nameScope([]);
   }
   return next;
 }

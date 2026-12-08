@@ -64,6 +64,17 @@ export function mintClientOnePin(length = PIN_LENGTH) {
 /** Client One member password — lighter than staff (12) but still usable. */
 export const CLIENT_ONE_PASSWORD_MIN_LENGTH = 8;
 
+/** Shared starting password for SPOC and User Base members. Never returned in API payloads. */
+export const CLIENT_ONE_DEFAULT_PASSWORD = '87654321';
+
+export function isClientOneDefaultPassword(raw) {
+  return normalizeClientOnePassword(raw) === CLIENT_ONE_DEFAULT_PASSWORD;
+}
+
+export async function clientOneDefaultPasswordHash() {
+  return hashClientOnePassword(CLIENT_ONE_DEFAULT_PASSWORD);
+}
+
 export function normalizeClientOnePassword(raw) {
   return String(raw || '');
 }
@@ -432,6 +443,38 @@ export async function changeClientOnePin(access, { currentPin, newPin, member = 
   return { accessId: row.accessId, pin };
 }
 
+/** Fill empty passwordHash with the default and require a reset on next login. */
+export async function applyClientOneDefaultPassword(member) {
+  if (!member || trimStr(member.passwordHash)) return member;
+  member.passwordHash = await clientOneDefaultPasswordHash();
+  member.mustChangePassword = true;
+  if (typeof member.save === 'function') await member.save();
+  return member;
+}
+
+/** Authenticated member self-service password change (clears mustChangePassword). */
+export async function changeClientOnePassword(member, { currentPassword, newPassword } = {}) {
+  if (!member?._id) {
+    throw new AppError('Sign in required', 401, 'UNAUTHORIZED');
+  }
+  const current = normalizeClientOnePassword(currentPassword);
+  const next = assertClientOnePasswordShape(newPassword);
+  if (!(await verifyClientOnePassword(current, member.passwordHash))) {
+    throw new AppError('Current password is incorrect', 401, 'INVALID_PASSWORD');
+  }
+  if (isClientOneDefaultPassword(next)) {
+    throw new AppError('Choose a password other than the default temporary password', 400, 'VALIDATION_ERROR');
+  }
+  if (await verifyClientOnePassword(next, member.passwordHash)) {
+    throw new AppError('New password must be different from the current password', 400, 'VALIDATION_ERROR');
+  }
+  const row = await ClientOneMember.findOne({ _id: member._id });
+  if (!row) throw new AppError('Member not found', 404, 'NOT_FOUND');
+  row.passwordHash = await hashClientOnePassword(next);
+  row.mustChangePassword = false;
+  await row.save();
+  return row;
+}
 
 function isMemberLocked(member) {
   if (!member?.lockedUntil) return false;
@@ -505,17 +548,26 @@ export async function verifyClientOnePin({
     throw new AppError('Too many attempts. Try again later.', 429, 'PIN_LOCKED');
   }
 
-  let access = await findActiveAccessForMaster(member.clientMasterId)
-    || (trimStr(accessId) ? await getAccessByAccessId(accessId) : null)
-    || (member.accessId ? await getAccessByAccessId(member.accessId) : null);
+  const ownActive = await findActiveAccessForMaster(member.clientMasterId);
+  const ownStored = member.accessId ? await getAccessByAccessId(member.accessId) : null;
+  let access = ownActive
+    || (ownStored && String(ownStored.clientMasterId) === String(member.clientMasterId) ? ownStored : null);
+  if (trimStr(accessId)) {
+    const requested = await getAccessByAccessId(accessId);
+    if (!requested || String(requested.clientMasterId) !== String(member.clientMasterId)) {
+      throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
+    }
+    access = ownActive || requested;
+  }
 
   let ok = false;
   if (usingPin) {
     ok = member.pinHash === pinHash;
-    // Accept programme PIN for the SPOC/User Base member on this access.
-    if (!ok && access?.pinHash && access.pinHash === pinHash) {
+    // Programme PIN is the Client Master SPOC credential. It must not sign in
+    // another User Base member or replace that member's personal PIN.
+    const isSpoc = member.source === 'client_master_spoc';
+    if (!ok && isSpoc && access?.pinHash && access.pinHash === pinHash) {
       ok = true;
-      member.pinHash = pinHash;
     }
   } else {
     ok = await verifyClientOnePassword(rawPassword, member.passwordHash);
@@ -524,6 +576,7 @@ export async function verifyClientOnePin({
     await registerFailedMemberPin(member);
     throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
   }
+  await applyClientOneDefaultPassword(member);
   if (!access || access.isActive === false || access.revokedAt) {
     throw new AppError('Programme access is not active', 403, 'ACCESS_INACTIVE');
   }
@@ -585,6 +638,7 @@ export function signClientOneSession(access, { preview = false, actor = null, ma
       locations: Array.isArray(member.locations) ? member.locations : [],
       clientHqIds: Array.isArray(member.clientHqIds) ? member.clientHqIds.map(String) : [],
       status: member.status === 'inactive' ? 'inactive' : 'active',
+      mustChangePassword: member.mustChangePassword === true,
     }
     : null;
   return {
@@ -744,28 +798,60 @@ export function toClientOneCampDto(camp) {
     attire: row.attire || '',
     actualPatients: row.actualPatients ?? null,
     cancellationBy: row.cancellationBy || row.cancelledBy || '',
+    cancelledBy: row.cancelledBy || row.cancellationBy || '',
+    requestDate: row.requestDate || '',
+    submittedAt: row.submittedAt || '',
+    closureReasonCategory: row.closureReasonCategory || '',
+    closureSubReason: row.closureSubReason || row.closureReasonCode || '',
     isOverdue: Boolean(row.isOverdue),
+    analytics: clientOneCampAnalytics(row),
   };
 }
 
-function startOfUtcDay(d) {
-  const x = new Date(d);
-  x.setUTCHours(0, 0, 0, 0);
-  return x;
+/** Same buckets the dashboard charts count, so drill-down rows match the cards. */
+function clientOneCampAnalytics(camp = {}) {
+  const clinicRaw = classifyExecutedClinicBucket(camp);
+  const status = String(camp.status || '').toLowerCase();
+  let hero = 'Planned';
+  if (clinicRaw === 'Executed' || status === 'executed') hero = 'Executed';
+  else if (
+    clinicRaw === 'Cancelled by Client'
+    || clinicRaw === 'Cancelled by Tylo'
+    || status === 'cancelled'
+    || status === 'rejected'
+  ) hero = 'Cancelled';
+  return {
+    hero,
+    clinic: clinicRaw || 'Planned',
+    billing: classifyFinalBillingBucket(camp),
+    requestTimeline: classifyRequestTimelineBucket(camp) || '',
+    extraHours: classifyExtraHoursBucket(camp) || '',
+    punctuality: classifyPunctualityBucket(camp) || '',
+    tyloReason: clinicRaw === 'Cancelled by Tylo' ? resolveTyloCancellationReasonLabel(camp) : '',
+  };
 }
 
-function ymd(d) {
-  const x = new Date(d);
-  const y = x.getUTCFullYear();
-  const m = String(x.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(x.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+function indiaYmd(d = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+function addCalendarDays(isoDay, days) {
+  const [y, m, d] = String(isoDay).split('-').map(Number);
+  const next = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + days));
+  const yy = next.getUTCFullYear();
+  const mm = String(next.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(next.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
 }
 
 export function defaultDashboardWindow(now = new Date()) {
-  const end = startOfUtcDay(now);
-  const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
-  return { from: ymd(start), to: ymd(end) };
+  const today = indiaYmd(now);
+  return { from: `${today.slice(0, 8)}01`, to: today };
 }
 
 export async function loadScopedCamps(access, { from, to, member = null } = {}) {
@@ -929,10 +1015,8 @@ function leaderboardFromMap(map, limit = 3) {
 }
 
 export function computeClientOneKpis(camps = [], { from, to, now = new Date() } = {}) {
-  const today = ymd(now);
-  const in7 = new Date(now);
-  in7.setUTCDate(in7.getUTCDate() + 7);
-  const until = ymd(in7);
+  const today = indiaYmd(now);
+  const until = addCalendarDays(today, 7);
 
   let total = 0;
   let approved = 0;

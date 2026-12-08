@@ -61,6 +61,8 @@ export const ClientOneMember = defineCollection('client_one_members', {
   pinHash: '',
   /** Optional bcrypt password (alternative to 6-digit PIN at login). */
   passwordHash: '',
+  /** True while the member is still on the shared starting password. */
+  mustChangePassword: false,
   /** active | inactive */
   status: 'active',
   failedAttempts: 0,

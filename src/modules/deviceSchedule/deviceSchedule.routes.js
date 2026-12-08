@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { asyncHandler, AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
+import { canRequestCamps } from '../campOps/campOps.auth.js';
 import { Asset } from '../assets/asset.model.js';
 import { AssetLocationVerification } from './deviceSchedule.model.js';
 import { verifyAssetPhysicalLocation, transferAssetOperationalGeo } from './locationVerification.js';
@@ -32,6 +33,19 @@ import { DeviceMaster } from '../devices/device.model.js';
 
 const router = Router();
 router.use(authenticate);
+
+/** Program Config editors use Camp system roles, not device-schedule:manage. */
+function requireProgrammeDeviceEditor(req, res, next) {
+  if (!req.user) return next(new AppError('Authentication required', 401, 'UNAUTHORIZED'));
+  if (canRequestCamps(req.user)) return next();
+  return requirePermission(
+    PERMISSIONS.DEVICE_SCHEDULE_MANAGE,
+    PERMISSIONS.CAMPS_APPROVE,
+    PERMISSIONS.CAMPS_REQUEST,
+    PERMISSIONS.HQ_MASTER,
+    PERMISSIONS.DEVICES_WRITE,
+  )(req, res, next);
+}
 
 router.get(
   '/meta',
@@ -322,7 +336,7 @@ router.get(
 
 router.put(
   '/programmes/:clientMasterId/device-requirements',
-  requirePermission(PERMISSIONS.DEVICE_SCHEDULE_MANAGE, PERMISSIONS.CAMPS_APPROVE, PERMISSIONS.HQ_MASTER),
+  requireProgrammeDeviceEditor,
   asyncHandler(async (req, res) => {
     const rows = await replaceProgrammeDeviceRequirements({
       clientMasterId: req.params.clientMasterId,

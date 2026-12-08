@@ -104,13 +104,19 @@ test('applyMemberCampVisibility scopes regional and location', () => {
     level: 'regional',
     regions: ['Maharashtra', 'Goa'],
   });
-  assert.deepEqual(regional.state.$in, ['Maharashtra', 'Goa']);
+  assert.match(regional.state.$regex, /Maharashtra/);
+  assert.match(regional.state.$regex, /Goa/);
+  assert.equal(regional.state.$options, 'i');
 
   const location = applyMemberCampVisibility(base, {
     level: 'location',
     locations: ['Pune', 'Nashik'],
   });
-  assert.deepEqual(location.city.$in, ['Pune', 'Nashik']);
+  assert.match(location.city.$regex, /Pune/);
+  assert.match(location.city.$regex, /Nashik/);
+
+  const unscoped = applyMemberCampVisibility(base, { level: 'regional', regions: [] });
+  assert.deepEqual(unscoped.state.$in, []);
 
   const ho = applyMemberCampVisibility(base, { level: 'ho' });
   assert.equal(ho.state, undefined);

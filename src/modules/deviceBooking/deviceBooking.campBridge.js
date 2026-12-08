@@ -1,4 +1,5 @@
 import { AppError } from '../../utils/helpers.js';
+import { normalizeCampName } from '../campOps/campOps.constants.js';
 import { CampOpsCamp, CampOpsClient } from '../campOps/campOps.model.js';
 import {
   captureSubmissionTracking,
@@ -151,6 +152,15 @@ export async function confirmHoldAsCamp({
       requestDate: tracking.submittedAt?.slice(0, 10) || campDate,
       createdById: actor?._id || null,
       createdByEmail: actor?.email || 'device-booking',
+      clientOneRaisedByMemberId: trimStr(
+        campInput.clientOneRaisedByMemberId
+          || actor?.clientOneRaisedByMemberId
+          || (String(actor?.email || '').startsWith('client-one-member:')
+            ? String(actor.email).slice('client-one-member:'.length)
+            : '')
+          || actor?._id
+          || '',
+      ) || null,
       ...tracking,
       remarks: trimStr(campInput.remarks) || 'Created from Client One device booking',
     }, {
