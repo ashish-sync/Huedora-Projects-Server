@@ -123,6 +123,7 @@ const ACTION_TITLES = {
   'camp_ops.camp_delete': 'Deleted a camp',
   'camp_ops.camp_restore': 'Restored a soft-deleted camp',
   'camp_ops.camp_rehydrate': 'Rehydrated a historical camp from verified evidence',
+  'camp_ops.selfie_heal': 'Reconnected a camp GPS selfie to an existing storage master',
   'camp_ops.approve': 'Approved a camp',
   'camp_ops.reject': 'Refused a camp',
   'camp_ops.execute': 'Marked a camp as executed',

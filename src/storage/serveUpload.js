@@ -33,6 +33,15 @@ async function candidateObjectKeys(objectKey) {
   } catch {
     /* registry optional during early boot / tests */
   }
+  // Camp GPS selfies: reconnect to another {campId}__*GS* master when the exact key 404s.
+  try {
+    const { alternateCampOpsGpsSelfieKeys } = await import('../modules/campOps/healCampSelfie.js');
+    for (const alt of await alternateCampOpsGpsSelfieKeys(objectKey)) {
+      push(alt);
+    }
+  } catch {
+    /* heal helper optional during early boot / tests */
+  }
   return keys;
 }
 

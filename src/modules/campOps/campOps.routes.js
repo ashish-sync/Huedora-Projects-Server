@@ -117,6 +117,7 @@ import {
   recoveryInventoryToCsv,
 } from './campRecoveryInventory.js';
 import { rehydrateHistoricalCamps } from './campHistoricalRehydrate.js';
+import { healCampSelfieRefs } from './healCampSelfie.js';
 import { matchesExecutionFilter } from './campStageFilters.js';
 import {
   enrichCampList,
@@ -393,6 +394,7 @@ async function enrichCamp(camp) {
   const obj = withRequestReview(withCampLifecycle(withCampSchedule(camp), { pricing }));
   // Live Client Master brand name by permanent clientId (legacy name-only rows unchanged).
   await enrichRowsWithLiveClientNames([obj]);
+  await healCampSelfieRefs(obj);
   obj.inTimeSelfieUrl = resolveInTimeSelfieUrl(obj);
   obj.outTimeSelfieUrl = resolveOutTimeSelfieUrl(obj);
   const approvalBlockers = getRequestStageBlockers(obj);
@@ -1306,6 +1308,8 @@ router.get(
       .limit(2000);
 
     const raw = (camps || []).map((row) => (row?.toObject ? row.toObject() : row));
+    // Reconnect denormalized selfie URLs to existing camp-ops GS masters when paths drifted.
+    await Promise.all(raw.map((camp) => healCampSelfieRefs(camp)));
     const payload = buildMonitoringPayload(raw, {
       now: new Date(),
       filters: {
@@ -1990,6 +1994,77 @@ router.post(
       campIds,
     });
     res.json({ data: result });
+  }),
+);
+
+/**
+ * Reconnect stale In/Out selfie URLs to existing camp-ops GS masters (disk/R2).
+ * Super Admin only. Default dry-run; pass { apply: true } to persist.
+ */
+router.post(
+  '/camps/recovery/heal-selfies',
+  requireCampRecover,
+  asyncHandler(async (req, res) => {
+    const apply = req.body?.apply === true || req.body?.apply === '1';
+    const limitRaw = Number(req.body?.limit ?? req.query?.limit ?? 500);
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.floor(limitRaw)), 2000) : 500;
+    const campIdFilter = Array.isArray(req.body?.campIds)
+      ? req.body.campIds.map((id) => trimStr(id)).filter(Boolean)
+      : [];
+
+    const filter = { isDeleted: false };
+    if (campIdFilter.length) filter.campId = { $in: campIdFilter };
+
+    const camps = await CampOpsCamp.find(filter)
+      .select([
+        '_id',
+        'campId',
+        'inTimeSelfieUrl',
+        'outTimeSelfieUrl',
+        'executionDocuments',
+        'isDeleted',
+      ].join(' '))
+      .limit(limit);
+
+    const healed = [];
+    const unchanged = [];
+    for (const camp of camps || []) {
+      const beforeIn = String(camp.inTimeSelfieUrl || '').trim();
+      const beforeOut = String(camp.outTimeSelfieUrl || '').trim();
+      const result = await healCampSelfieRefs(camp);
+      if (!result.changed) {
+        unchanged.push(camp.campId || String(camp._id));
+        continue;
+      }
+      healed.push({
+        campId: camp.campId || String(camp._id),
+        before: { inTimeSelfieUrl: beforeIn, outTimeSelfieUrl: beforeOut },
+        after: {
+          inTimeSelfieUrl: result.inTimeSelfieUrl,
+          outTimeSelfieUrl: result.outTimeSelfieUrl,
+        },
+      });
+      if (apply) {
+        await camp.save();
+        await audit(req, 'camp_ops.selfie_heal', 'camp_ops_camp', camp._id, {
+          inTimeSelfieUrl: beforeIn,
+          outTimeSelfieUrl: beforeOut,
+        }, {
+          inTimeSelfieUrl: result.inTimeSelfieUrl,
+          outTimeSelfieUrl: result.outTimeSelfieUrl,
+        });
+      }
+    }
+
+    res.json({
+      data: {
+        apply,
+        scanned: (camps || []).length,
+        healedCount: healed.length,
+        unchangedCount: unchanged.length,
+        healed,
+      },
+    });
   }),
 );
 
