@@ -155,6 +155,13 @@ function durablePublicUrl(urlOrKey = '') {
   return relative ? publicUploadPath(relative) : '';
 }
 
+function isCompatibleSelfieKey(objectKey = '', docType = 'gps_selfie') {
+  const key = toUploadObjectKey(objectKey) || durableUploadRelativePath(objectKey);
+  if (!key) return false;
+  if (docType === 'gps_selfie_out') return isCampOpsGpsOutSelfieObjectKey(key);
+  return isCampOpsGpsSelfieObjectKey(key);
+}
+
 async function resolveExistingSelfieUrl(camp = {}, { urlKey, docType } = {}) {
   const candidates = collectSelfieCandidateUrls(camp, { urlKey, docType });
   // Never invent a selfie URL when the camp has no prior In/Out reference for this slot.
@@ -162,9 +169,14 @@ async function resolveExistingSelfieUrl(camp = {}, { urlKey, docType } = {}) {
 
   for (const url of candidates) {
     const durable = durablePublicUrl(url);
-    if (durable && (await uploadExists(durable))) return durable;
+    // Ignore cross-slot links (e.g. GS master wrongly stored on outTimeSelfieUrl).
+    if (durable && isCompatibleSelfieKey(durable, docType) && (await uploadExists(durable))) {
+      return durable;
+    }
     const webp = siblingWebpObjectKey(durableUploadRelativePath(url));
-    if (webp && (await uploadExists(webp))) return publicUploadPath(webp);
+    if (webp && isCompatibleSelfieKey(webp, docType) && (await uploadExists(webp))) {
+      return publicUploadPath(webp);
+    }
   }
 
   const kind = docType === 'gps_selfie_out' ? 'go' : 'gs';
@@ -225,10 +237,13 @@ export async function healCampSelfieRefs(camp = {}) {
   } else if (outUrl && beforeOut !== outUrl) {
     camp.outTimeSelfieUrl = outUrl;
     changed = true;
-  } else if (!outUrl && beforeOut && /GS(?:-\d+)?\./i.test(beforeOutDurable)) {
-    // Undo accidental In→Out copy from an earlier heal.
-    camp.outTimeSelfieUrl = '';
-    changed = true;
+  } else if (!outUrl && beforeOut) {
+    // Clear empty/wrong-slot Out values (including accidental GS copied onto outTime).
+    const beforeOutKey = durableUploadRelativePath(beforeOut) || beforeOutDurable;
+    if (!beforeOutKey || !isCompatibleSelfieKey(beforeOutKey, 'gps_selfie_out')) {
+      camp.outTimeSelfieUrl = '';
+      changed = true;
+    }
   }
 
   return {
