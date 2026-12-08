@@ -2031,32 +2031,46 @@ router.post(
       .limit(limit);
 
     const healed = [];
-    const toSave = [];
+    const toPersist = [];
     let unchangedCount = 0;
     for (const camp of camps || []) {
       const beforeIn = String(camp.inTimeSelfieUrl || '').trim();
       const beforeOut = String(camp.outTimeSelfieUrl || '').trim();
-      const result = await healCampSelfieRefs(camp);
+      const plain = camp?.toObject ? camp.toObject() : { ...camp };
+      const result = await healCampSelfieRefs(plain);
       if (!result.changed) {
         unchangedCount += 1;
         continue;
       }
       healed.push({
-        campId: camp.campId || String(camp._id),
+        campId: plain.campId || String(plain._id),
         before: { inTimeSelfieUrl: beforeIn, outTimeSelfieUrl: beforeOut },
         after: {
           inTimeSelfieUrl: result.inTimeSelfieUrl,
           outTimeSelfieUrl: result.outTimeSelfieUrl,
         },
       });
-      if (apply) toSave.push(camp);
+      if (apply) {
+        toPersist.push({
+          id: plain._id,
+          patch: {
+            inTimeSelfieUrl: result.inTimeSelfieUrl,
+            outTimeSelfieUrl: result.outTimeSelfieUrl,
+            ...(Array.isArray(plain.executionDocuments)
+              ? { executionDocuments: plain.executionDocuments }
+              : {}),
+          },
+        });
+      }
     }
 
-    if (apply && toSave.length) {
+    if (apply && toPersist.length) {
       const batchSize = 25;
-      for (let i = 0; i < toSave.length; i += batchSize) {
-        const batch = toSave.slice(i, i + batchSize);
-        await Promise.all(batch.map((camp) => camp.save()));
+      for (let i = 0; i < toPersist.length; i += batchSize) {
+        const batch = toPersist.slice(i, i + batchSize);
+        await Promise.all(
+          batch.map((row) => CampOpsCamp.updateOne({ _id: row.id }, row.patch)),
+        );
       }
       await audit(req, 'camp_ops.selfie_heal', 'camp_ops_camp', 'bulk', null, {
         healedCount: healed.length,
