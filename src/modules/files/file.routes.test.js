@@ -7,6 +7,7 @@ import {
   relativeUploadPathFromSignedUrl,
   signUploadFileUrl,
   toSignedUploadUrl,
+  toDurableUploadUrl,
 } from './file.routes.js';
 import { env } from '../../config/env.js';
 import { createApp } from '../../app.js';
@@ -63,6 +64,18 @@ describe('file upload URL signing', () => {
     const payload = jwt.verify(token, env.jwtAccessSecret);
     assert.equal(payload.kind, 'file');
     assert.equal(payload.path, 'logistics/demo.pdf');
+  });
+
+  it('decodes oddly-cased signed selfie links and stores durable /uploads paths', () => {
+    const token = jwt.sign(
+      { kind: 'file', path: 'camp-ops/26-10-0001__KUMARGS.webp' },
+      env.jwtAccessSecret,
+      { expiresIn: '1h' },
+    );
+    const weird = `/Api/V1/Files/Signed?token=${encodeURIComponent(token)}`;
+    assert.equal(relativeUploadPathFromSignedUrl(weird), 'camp-ops/26-10-0001__KUMARGS.webp');
+    assert.equal(toDurableUploadUrl(weird), '/uploads/camp-ops/26-10-0001__KUMARGS.webp');
+    assert.match(toSignedUploadUrl(weird), /^\/api\/v1\/files\/signed\?token=/);
   });
 
   it('re-mints a fresh signed URL from an expired signed token', () => {

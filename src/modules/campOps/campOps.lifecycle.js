@@ -16,9 +16,18 @@ import {
   seedCampRevenueFromPricing,
 } from './campOps.clientMasterPricing.js';
 import { clearCampHcwAssignment } from './hcwAssignmentGap.js';
+import { toDurableUploadUrl } from '../files/file.routes.js';
 
 function localTrim(v) {
   return v == null ? '' : String(v).trim();
+}
+
+/** Camp updates must store durable /uploads keys, never signed view JWTs. */
+function pickDurableUploadUrl(body, key, existingValue = '') {
+  if (body?.[key] === undefined) return existingValue || '';
+  const raw = localTrim(body[key]);
+  if (!raw) return '';
+  return toDurableUploadUrl(raw) || (raw.startsWith('/uploads/') ? raw : '');
 }
 
 export const CAMP_LIFECYCLE_STAGES = [
@@ -674,13 +683,17 @@ export function lifecyclePayloadFromBody(body, existing = null, { pricing = null
     })(),
     inTimeSelfieUrl:
       body.inTimeSelfieUrl !== undefined
-        ? pickStr('inTimeSelfieUrl')
-        : existing?.inTimeSelfieUrl || resolveInTimeSelfieUrl(existing || {}),
+        ? pickDurableUploadUrl(body, 'inTimeSelfieUrl')
+        : toDurableUploadUrl(existing?.inTimeSelfieUrl)
+          || existing?.inTimeSelfieUrl
+          || resolveInTimeSelfieUrl(existing || {}),
     outTime: pickStr('outTime'),
     outTimeSelfieUrl:
       body.outTimeSelfieUrl !== undefined
-        ? pickStr('outTimeSelfieUrl')
-        : existing?.outTimeSelfieUrl || resolveOutTimeSelfieUrl(existing || {}),
+        ? pickDurableUploadUrl(body, 'outTimeSelfieUrl')
+        : toDurableUploadUrl(existing?.outTimeSelfieUrl)
+          || existing?.outTimeSelfieUrl
+          || resolveOutTimeSelfieUrl(existing || {}),
     kmRoundTrip: pickNum('kmRoundTrip'),
     kmRoundTripSource: ['auto', 'manual'].includes(pickStr('kmRoundTripSource'))
       ? pickStr('kmRoundTripSource')

@@ -73,15 +73,16 @@ export function relativeUploadPathFromUrl(urlOrPath = '') {
  */
 export function relativeUploadPathFromSignedUrl(urlOrPath = '') {
   const raw = String(urlOrPath || '').trim();
-  if (!raw || !raw.includes('/files/signed')) return '';
+  // Case-insensitive: some persisted links used /Api/V1/Files/Signed?...
+  if (!raw || !/\/files\/signed/i.test(raw)) return '';
   try {
     let token = '';
     if (/^https?:\/\//i.test(raw) || raw.startsWith('/')) {
       const u = new URL(raw, 'http://local.invalid');
       token = u.searchParams.get('token') || '';
     }
-    if (!token && raw.includes('token=')) {
-      token = decodeURIComponent(String(raw.split('token=')[1] || '').split('&')[0] || '');
+    if (!token && /token=/i.test(raw)) {
+      token = decodeURIComponent(String(raw.split(/token=/i)[1] || '').split('&')[0] || '');
     }
     if (!token) return '';
     const payload = jwt.decode(token);
@@ -125,10 +126,16 @@ export function toSignedUploadUrl(urlOrPath, opts) {
   const relative = durableUploadRelativePath(raw);
   if (!relative) {
     // Non-upload API paths (e.g. document download) stay unchanged.
-    if (raw.includes('/files/signed')) return '';
+    if (/\/files\/signed/i.test(raw)) return '';
     return raw;
   }
   return signUploadFileUrl(relative, opts);
+}
+
+/** Persist only durable `/uploads/...` keys — never JWT signed view links. */
+export function toDurableUploadUrl(urlOrPath = '') {
+  const relative = durableUploadRelativePath(urlOrPath);
+  return relative ? `/uploads/${relative}` : '';
 }
 
 router.post(

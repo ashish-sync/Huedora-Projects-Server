@@ -2006,8 +2006,8 @@ router.post(
   requireCampRecover,
   asyncHandler(async (req, res) => {
     const apply = req.body?.apply === true || req.body?.apply === '1';
-    const limitRaw = Number(req.body?.limit ?? req.query?.limit ?? 500);
-    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.floor(limitRaw)), 2000) : 500;
+    const limitRaw = Number(req.body?.limit ?? req.query?.limit ?? 5000);
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.floor(limitRaw)), 10000) : 5000;
     const campIdFilter = Array.isArray(req.body?.campIds)
       ? req.body.campIds.map((id) => trimStr(id)).filter(Boolean)
       : [];

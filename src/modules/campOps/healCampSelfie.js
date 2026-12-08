@@ -1,6 +1,6 @@
 /**
  * Reconnect stale In/Out selfie URLs to existing camp-ops GPS selfie masters.
- * Common after jpg→webp optimize, semantic rename, or denormalized URL drift.
+ * Common after signed JWTs were persisted, jpg→webp optimize, or rename drift.
  */
 import fs from 'fs';
 import path from 'path';
@@ -8,8 +8,36 @@ import { uploadDir } from '../../config/paths.js';
 import { publicUploadPath, toUploadObjectKey } from '../../storage/uploadKeys.js';
 import { siblingWebpObjectKey, uploadExists } from '../../storage/serveUpload.js';
 
+/** Durable key from /uploads path or signed JWT (case-insensitive /files/signed). */
+function durableUploadRelativePath(urlOrPath = '') {
+  const raw = String(urlOrPath || '').trim();
+  if (!raw) return '';
+  const direct = toUploadObjectKey(raw);
+  if (direct) return direct;
+  if (!/\/files\/signed/i.test(raw)) return '';
+  try {
+    let token = '';
+    if (/^https?:\/\//i.test(raw) || raw.startsWith('/')) {
+      const u = new URL(raw, 'http://local.invalid');
+      token = u.searchParams.get('token') || '';
+    }
+    if (!token && /token=/i.test(raw)) {
+      token = decodeURIComponent(String(raw.split(/token=/i)[1] || '').split('&')[0] || '');
+    }
+    if (!token) return '';
+    const payload = JSON.parse(
+      Buffer.from(String(token).split('.')[1] || '', 'base64url').toString('utf8'),
+    );
+    if (payload?.kind !== 'file' || !payload?.path) return '';
+    return toUploadObjectKey(String(payload.path));
+  } catch {
+    return '';
+  }
+}
+
 const CAMP_ID_RE = /^(\d{2}-\d{2}-\d+)/;
 const GS_BASENAME_RE = /GS(?:-\d+)?\.(jpe?g|png|webp|gif)$/i;
+const GO_BASENAME_RE = /GO(?:-\d+)?\.(jpe?g|png|webp|gif)$/i;
 
 export function campIdFromCampOpsObjectKey(objectKey = '') {
   const key = String(objectKey || '').replace(/\\/g, '/');
@@ -22,23 +50,28 @@ export function isCampOpsGpsSelfieObjectKey(objectKey = '') {
   return GS_BASENAME_RE.test(base);
 }
 
+export function isCampOpsGpsOutSelfieObjectKey(objectKey = '') {
+  const base = path.posix.basename(String(objectKey || '').replace(/\\/g, '/'));
+  return GO_BASENAME_RE.test(base);
+}
+
 function normalizeCampId(campId = '') {
   const raw = String(campId || '').trim();
   const m = raw.match(CAMP_ID_RE);
   return m ? m[1] : '';
 }
 
-/** Local camp-ops GPS selfie object keys for a campId (newest mtime first). */
-export function listLocalCampOpsGpsSelfieKeys(campId = '') {
+function listLocalCampOpsKeys(campId = '', kind = 'gs') {
   const id = normalizeCampId(campId);
   if (!id) return [];
   const dir = uploadDir('camp-ops');
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return [];
 
   const prefix = `${id}__`;
+  const re = kind === 'go' ? GO_BASENAME_RE : GS_BASENAME_RE;
   const rows = [];
   for (const name of fs.readdirSync(dir)) {
-    if (!name.startsWith(prefix) || !GS_BASENAME_RE.test(name)) continue;
+    if (!name.startsWith(prefix) || !re.test(name)) continue;
     const abs = path.join(dir, name);
     try {
       const st = fs.statSync(abs);
@@ -52,16 +85,22 @@ export function listLocalCampOpsGpsSelfieKeys(campId = '') {
   return rows.map((r) => r.key);
 }
 
-async function listRegistryCampOpsGpsSelfieKeys(campId = '') {
+/** Local camp-ops In-selfie (GS) object keys for a campId (newest mtime first). */
+export function listLocalCampOpsGpsSelfieKeys(campId = '') {
+  return listLocalCampOpsKeys(campId, 'gs');
+}
+
+async function listRegistryCampOpsKeys(campId = '', kind = 'gs') {
   const id = normalizeCampId(campId);
   if (!id) return [];
   try {
     const { StoredFile } = await import('../files/storedFile.model.js');
     const needle = `camp-ops/${id}__`;
+    const match = kind === 'go' ? isCampOpsGpsOutSelfieObjectKey : isCampOpsGpsSelfieObjectKey;
     const rows = await StoredFile.find({ isDeleted: false });
     return (rows || [])
       .map((row) => String(row?.objectKey || '').replace(/\\/g, '/'))
-      .filter((key) => key.startsWith(needle) && isCampOpsGpsSelfieObjectKey(key));
+      .filter((key) => key.startsWith(needle) && match(key));
   } catch {
     return [];
   }
@@ -71,23 +110,25 @@ async function listRegistryCampOpsGpsSelfieKeys(campId = '') {
  * Candidate alternate keys when a camp-ops GPS selfie master is missing.
  * Prefer local disk (mtime), then registry keys.
  */
-export async function alternateCampOpsGpsSelfieKeys(objectKey = '', campIdHint = '') {
-  const primary = toUploadObjectKey(objectKey);
+export async function alternateCampOpsGpsSelfieKeys(objectKey = '', campIdHint = '', kind = 'gs') {
+  const primary = toUploadObjectKey(objectKey) || durableUploadRelativePath(objectKey);
   const campId = campIdFromCampOpsObjectKey(primary) || normalizeCampId(campIdHint);
   if (!campId) return [];
-  if (primary && !isCampOpsGpsSelfieObjectKey(primary) && !campIdHint) return [];
+
+  const match = kind === 'go' ? isCampOpsGpsOutSelfieObjectKey : isCampOpsGpsSelfieObjectKey;
+  if (primary && !match(primary) && !campIdHint) return [];
 
   const seen = new Set();
   const out = [];
   const push = (key) => {
     const k = toUploadObjectKey(key);
-    if (!k || k === primary || seen.has(k) || !isCampOpsGpsSelfieObjectKey(k)) return;
+    if (!k || k === primary || seen.has(k) || !match(k)) return;
     seen.add(k);
     out.push(k);
   };
 
-  for (const key of listLocalCampOpsGpsSelfieKeys(campId)) push(key);
-  for (const key of await listRegistryCampOpsGpsSelfieKeys(campId)) push(key);
+  for (const key of listLocalCampOpsKeys(campId, kind)) push(key);
+  for (const key of await listRegistryCampOpsKeys(campId, kind)) push(key);
   return out;
 }
 
@@ -109,25 +150,35 @@ function collectSelfieCandidateUrls(camp = {}, { urlKey, docType } = {}) {
   return urls;
 }
 
+function durablePublicUrl(urlOrKey = '') {
+  const relative = durableUploadRelativePath(urlOrKey);
+  return relative ? publicUploadPath(relative) : '';
+}
+
 async function resolveExistingSelfieUrl(camp = {}, { urlKey, docType } = {}) {
   const candidates = collectSelfieCandidateUrls(camp, { urlKey, docType });
+  // Never invent a selfie URL when the camp has no prior In/Out reference for this slot.
+  if (!candidates.length) return '';
+
   for (const url of candidates) {
-    if (await uploadExists(url)) return publicUploadPath(toUploadObjectKey(url)) || url;
-    const webp = siblingWebpObjectKey(toUploadObjectKey(url));
+    const durable = durablePublicUrl(url);
+    if (durable && (await uploadExists(durable))) return durable;
+    const webp = siblingWebpObjectKey(durableUploadRelativePath(url));
     if (webp && (await uploadExists(webp))) return publicUploadPath(webp);
   }
 
+  const kind = docType === 'gps_selfie_out' ? 'go' : 'gs';
   const campId = normalizeCampId(camp?.campId);
-  const altKeys = await alternateCampOpsGpsSelfieKeys(candidates[0] || '', campId);
+  const altKeys = await alternateCampOpsGpsSelfieKeys(candidates[0] || '', campId, kind);
   for (const key of altKeys) {
     if (await uploadExists(key)) return publicUploadPath(key);
   }
-  return candidates[0] || '';
+  return '';
 }
 
 /**
  * Mutates camp in memory: point denormalized selfie URLs (+ matching docs) at a
- * file that still exists on disk/R2 when the stored path 404s.
+ * durable /uploads key that still exists on disk/R2.
  * @returns {{ changed: boolean, inTimeSelfieUrl: string, outTimeSelfieUrl: string }}
  */
 export async function healCampSelfieRefs(camp = {}) {
@@ -137,6 +188,8 @@ export async function healCampSelfieRefs(camp = {}) {
 
   const beforeIn = String(camp.inTimeSelfieUrl || '').trim();
   const beforeOut = String(camp.outTimeSelfieUrl || '').trim();
+  const beforeInDurable = durablePublicUrl(beforeIn) || beforeIn;
+  const beforeOutDurable = durablePublicUrl(beforeOut) || beforeOut;
 
   const inUrl = await resolveExistingSelfieUrl(camp, {
     urlKey: 'inTimeSelfieUrl',
@@ -148,21 +201,33 @@ export async function healCampSelfieRefs(camp = {}) {
   });
 
   let changed = false;
-  if (inUrl && inUrl !== beforeIn) {
+  if (inUrl && inUrl !== beforeInDurable) {
     camp.inTimeSelfieUrl = inUrl;
     changed = true;
     const docs = Array.isArray(camp.executionDocuments) ? camp.executionDocuments : [];
     for (const doc of docs) {
       if (doc?.docType !== 'gps_selfie') continue;
-      const key = toUploadObjectKey(doc.url || doc.storedName || '');
+      const key = durableUploadRelativePath(doc.url || '') || toUploadObjectKey(doc.url || doc.storedName || '');
       if (!key || !(await uploadExists(key))) {
         doc.url = inUrl;
         doc.storedName = path.posix.basename(toUploadObjectKey(inUrl));
       }
     }
+  } else if (inUrl && beforeIn !== inUrl) {
+    // Same durable file, but DB still held a signed JWT — rewrite to durable.
+    camp.inTimeSelfieUrl = inUrl;
+    changed = true;
   }
-  if (outUrl && outUrl !== beforeOut) {
+
+  if (outUrl && outUrl !== beforeOutDurable) {
     camp.outTimeSelfieUrl = outUrl;
+    changed = true;
+  } else if (outUrl && beforeOut !== outUrl) {
+    camp.outTimeSelfieUrl = outUrl;
+    changed = true;
+  } else if (!outUrl && beforeOut && /GS(?:-\d+)?\./i.test(beforeOutDurable)) {
+    // Undo accidental In→Out copy from an earlier heal.
+    camp.outTimeSelfieUrl = '';
     changed = true;
   }
 
