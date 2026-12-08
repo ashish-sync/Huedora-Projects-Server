@@ -9,6 +9,8 @@ import {
   healCampSelfieRefs,
   isCampOpsGpsSelfieObjectKey,
   listLocalCampOpsGpsSelfieKeys,
+  resetCampOpsUploadDirCache,
+  storedFileQueryForCampSelfies,
 } from './healCampSelfie.js';
 
 test('campIdFromCampOpsObjectKey extracts semantic camp id', () => {
@@ -31,7 +33,8 @@ test('listLocalCampOpsGpsSelfieKeys finds GS masters for a camp', async () => {
   fs.writeFileSync(b, Buffer.from('selfie-b'));
   fs.writeFileSync(other, Buffer.from('not-selfie'));
   try {
-    const keys = listLocalCampOpsGpsSelfieKeys('26-99-0001');
+    resetCampOpsUploadDirCache();
+    const keys = await listLocalCampOpsGpsSelfieKeys('26-99-0001');
     assert.ok(keys.includes('camp-ops/26-99-0001__DOCGS.webp'));
     assert.ok(keys.includes('camp-ops/26-99-0001__DOCGS-2.webp'));
     assert.equal(keys.some((k) => k.includes('PF')), false);
@@ -45,6 +48,14 @@ test('listLocalCampOpsGpsSelfieKeys finds GS masters for a camp', async () => {
       try { fs.unlinkSync(f); } catch { /* ignore */ }
     }
   }
+});
+
+test('selfie registry lookup is prefix-scoped and never a full collection scan', () => {
+  const query = storedFileQueryForCampSelfies('26-12-0001');
+  assert.equal(query.isDeleted, false);
+  assert.equal(query.objectKey.$regex, '^camp-ops/26-12-0001__');
+  assert.equal(storedFileQueryForCampSelfies(''), null);
+  assert.equal(storedFileQueryForCampSelfies('not-a-camp'), null);
 });
 
 test('healCampSelfieRefs reconnects stale jpg URL to local webp GS master', async () => {

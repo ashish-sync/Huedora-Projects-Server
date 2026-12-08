@@ -61,20 +61,72 @@ function normalizeCampId(campId = '') {
   return m ? m[1] : '';
 }
 
-function listLocalCampOpsKeys(campId = '', kind = 'gs') {
+const CAMP_OPS_DIR_CACHE_MS = 20_000;
+let campOpsDirCache = { at: 0, names: null };
+let campOpsDirInflight = null;
+
+/** Drop the shared camp-ops directory listing (tests write files between calls). */
+export function resetCampOpsUploadDirCache() {
+  campOpsDirCache = { at: 0, names: null };
+  campOpsDirInflight = null;
+}
+
+/**
+ * One shared directory read. Parallel selfie lookups must not each call readdirSync
+ * — that blocks the event loop and stalls every other API request.
+ */
+async function listCampOpsUploadNames() {
+  const now = Date.now();
+  if (campOpsDirCache.names && now - campOpsDirCache.at < CAMP_OPS_DIR_CACHE_MS) {
+    return campOpsDirCache.names;
+  }
+  if (campOpsDirInflight) return campOpsDirInflight;
+  const dir = uploadDir('camp-ops');
+  campOpsDirInflight = fs.promises.readdir(dir).then(
+    (names) => {
+      campOpsDirCache = { at: Date.now(), names: Array.isArray(names) ? names : [] };
+      return campOpsDirCache.names;
+    },
+    () => {
+      campOpsDirCache = { at: Date.now(), names: [] };
+      return campOpsDirCache.names;
+    },
+  ).finally(() => {
+    campOpsDirInflight = null;
+  });
+  return campOpsDirInflight;
+}
+
+function escapeRegExp(value = '') {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Prefix query for one camp's selfie masters.
+ * Must stay keyed by objectKey — `{ isDeleted: false }` loads the entire registry.
+ */
+export function storedFileQueryForCampSelfies(campId = '') {
+  const id = normalizeCampId(campId);
+  if (!id) return null;
+  return {
+    isDeleted: false,
+    objectKey: { $regex: `^camp-ops/${escapeRegExp(id)}__` },
+  };
+}
+
+async function listLocalCampOpsKeys(campId = '', kind = 'gs') {
   const id = normalizeCampId(campId);
   if (!id) return [];
-  const dir = uploadDir('camp-ops');
-  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return [];
-
+  const names = await listCampOpsUploadNames();
   const prefix = `${id}__`;
   const re = kind === 'go' ? GO_BASENAME_RE : GS_BASENAME_RE;
+  const dir = uploadDir('camp-ops');
   const rows = [];
-  for (const name of fs.readdirSync(dir)) {
+  for (const name of names) {
     if (!name.startsWith(prefix) || !re.test(name)) continue;
     const abs = path.join(dir, name);
     try {
-      const st = fs.statSync(abs);
+      const st = await fs.promises.stat(abs);
       if (!st.isFile() || !st.size) continue;
       rows.push({ key: `camp-ops/${name}`, mtimeMs: st.mtimeMs });
     } catch {
@@ -86,18 +138,19 @@ function listLocalCampOpsKeys(campId = '', kind = 'gs') {
 }
 
 /** Local camp-ops In-selfie (GS) object keys for a campId (newest mtime first). */
-export function listLocalCampOpsGpsSelfieKeys(campId = '') {
+export async function listLocalCampOpsGpsSelfieKeys(campId = '') {
   return listLocalCampOpsKeys(campId, 'gs');
 }
 
 async function listRegistryCampOpsKeys(campId = '', kind = 'gs') {
   const id = normalizeCampId(campId);
-  if (!id) return [];
+  const filter = storedFileQueryForCampSelfies(id);
+  if (!filter) return [];
   try {
     const { StoredFile } = await import('../files/storedFile.model.js');
     const needle = `camp-ops/${id}__`;
     const match = kind === 'go' ? isCampOpsGpsOutSelfieObjectKey : isCampOpsGpsSelfieObjectKey;
-    const rows = await StoredFile.find({ isDeleted: false });
+    const rows = await StoredFile.find(filter).select('objectKey').limit(40);
     return (rows || [])
       .map((row) => String(row?.objectKey || '').replace(/\\/g, '/'))
       .filter((key) => key.startsWith(needle) && match(key));
@@ -127,7 +180,7 @@ export async function alternateCampOpsGpsSelfieKeys(objectKey = '', campIdHint =
     out.push(k);
   };
 
-  for (const key of listLocalCampOpsKeys(campId, kind)) push(key);
+  for (const key of await listLocalCampOpsKeys(campId, kind)) push(key);
   for (const key of await listRegistryCampOpsKeys(campId, kind)) push(key);
   return out;
 }

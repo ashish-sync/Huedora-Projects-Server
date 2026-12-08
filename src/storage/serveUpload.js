@@ -33,7 +33,10 @@ async function candidateObjectKeys(objectKey) {
   } catch {
     /* registry optional during early boot / tests */
   }
-  // Camp GPS selfies: reconnect to another {campId}__*GS* master when the exact key 404s.
+  // Exact key (or its webp sibling) is the hot path. Directory + registry scans
+  // run only after a miss — Camp-wise Monitoring loads one thumb per row, and a
+  // full stored_files scan on each of those requests stalls the whole API.
+  if (await anyKeyPresent(keys)) return keys;
   try {
     const { alternateCampOpsGpsSelfieKeys } = await import('../modules/campOps/healCampSelfie.js');
     for (const alt of await alternateCampOpsGpsSelfieKeys(objectKey)) {
@@ -43,6 +46,13 @@ async function candidateObjectKeys(objectKey) {
     /* heal helper optional during early boot / tests */
   }
   return keys;
+}
+
+async function anyKeyPresent(keys = []) {
+  for (const key of keys) {
+    if (await uploadExists(key)) return true;
+  }
+  return false;
 }
 
 /**

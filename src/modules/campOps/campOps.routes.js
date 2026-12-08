@@ -1307,7 +1307,10 @@ router.get(
         'executorGps',
         'isDeleted',
       ].join(' '))
-      .limit(2000);
+      .limit(2000)
+      .maxTime(8000);
+
+    if (req.destroyed || res.writableEnded) return;
 
     const raw = (camps || []).map((row) => (row?.toObject ? row.toObject() : row));
     const clientIds = [

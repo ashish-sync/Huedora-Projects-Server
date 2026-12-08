@@ -529,6 +529,12 @@ export async function ensureListIndexes() {
       ],
     },
     {
+      name: 'stored_files',
+      indexes: [
+        { key: { objectKey: 1, isDeleted: 1 }, name: 'lookup_object_key' },
+      ],
+    },
+    {
       name: 'qie_verifications',
       indexes: [
         {

@@ -308,6 +308,7 @@ class Query {
     this._limit = null;
     this._populate = [];
     this._select = null;
+    this._maxTimeMS = 0;
   }
 
   sort(s) {
@@ -336,6 +337,13 @@ class Query {
   }
 
   lean() {
+    return this;
+  }
+
+  /** Mongo server-side time limit so a stuck read releases the pool. Ignored in file mode. */
+  maxTime(ms) {
+    const n = Number(ms);
+    this._maxTimeMS = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
     return this;
   }
 
@@ -369,6 +377,7 @@ class Query {
         skip: this._skip,
         limit: this._limit,
         projection: this._populate.length ? null : projection,
+        maxTimeMS: this._maxTimeMS || undefined,
       });
       let rows = data.map((r) => clone(r));
       for (const p of this._populate) {
