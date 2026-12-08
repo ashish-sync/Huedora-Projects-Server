@@ -2069,7 +2069,7 @@ router.post(
       for (let i = 0; i < toPersist.length; i += batchSize) {
         const batch = toPersist.slice(i, i + batchSize);
         await Promise.all(
-          batch.map((row) => CampOpsCamp.updateOne({ _id: row.id }, row.patch)),
+          batch.map((row) => CampOpsCamp.updateOne({ _id: row.id }, { $set: row.patch })),
         );
       }
       await audit(req, 'camp_ops.selfie_heal', 'camp_ops_camp', 'bulk', null, {
