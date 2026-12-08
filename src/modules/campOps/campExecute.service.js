@@ -282,7 +282,7 @@ export async function assertInviteEditable(invite, camp) {
 
 export { resolveCapturedInTime } from './campOps.helpers.js';
 
-/** In Time on the Activity Form follows GPS selfie capture; floored at start on/after cutover. */
+/** In Time on the Activity Form follows GPS selfie capture; floored at camp start. */
 export function applyGpsCaptureInTime(camp, inTime) {
   const clock = resolveCapturedInTime(inTime, camp?.startTime, camp);
   if (!clock || !camp) return camp;

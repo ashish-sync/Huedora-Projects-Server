@@ -12,7 +12,6 @@ import { resolveContactPersonFields } from './campContactPersons.js';
 import { cleanSpaces, formatTextValue } from '../../utils/textFormat.js';
 import { formatDurationHhMm, normalizeTimeOfDay } from '../../utils/dateFormat.js';
 import { resolveZoneNameForState } from '../geo/geo.zones.js';
-import { isOnOrAfterCampOpsRulesCutover } from './campOps.rulesCutover.js';
 import { normalizeImportSource } from './import/importRowEnrichment.js';
 import { applyArchiveListFilter } from '../retention/archivePolicy.js';
 import { istDateTimeParts } from './istTime.js';
@@ -44,14 +43,12 @@ export function escapeRegex(value) {
 }
 
 /**
- * In Time (Activity Form or manual).
- * On/after cutover: max(actual clock, camp start).
- * Before cutover / missing campDate: store actual clock only (legacy).
+ * In Time (Activity Form or manual): max(actual clock, camp start).
+ * Third arg kept for call-site compatibility (campDate no longer gates behavior).
  */
-export function resolveCapturedInTime(actualClock, campStartTime, campDateOrCamp = null) {
+export function resolveCapturedInTime(actualClock, campStartTime, _campDateOrCamp = null) {
   const actual = normalizeTimeOfDay(actualClock);
   if (!actual) return '';
-  if (!isOnOrAfterCampOpsRulesCutover(campDateOrCamp)) return actual;
   const start = normalizeTimeOfDay(campStartTime);
   if (!start) return actual;
   const actualMins = parseTimeToMinutes(actual);

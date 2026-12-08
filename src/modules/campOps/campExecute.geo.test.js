@@ -45,17 +45,12 @@ test('applyGpsCaptureInTime sets In Time from the phone clock string', () => {
   assert.equal(camp.inTime, '09:02');
 });
 
-test('applyGpsCaptureInTime floors early capture to camp start on/after cutover', () => {
+test('applyGpsCaptureInTime floors early capture to camp start', () => {
   const camp = { campDate: '2026-12-01', startTime: '09:00', inTime: '' };
   applyGpsCaptureInTime(camp, '08:15');
   assert.equal(camp.inTime, '09:00');
 });
 
-test('applyGpsCaptureInTime does not floor early capture before cutover', () => {
-  const camp = { campDate: '2026-11-30', startTime: '09:00', inTime: '' };
-  applyGpsCaptureInTime(camp, '08:15');
-  assert.equal(camp.inTime, '08:15');
-});
 
 test('applyGpsCaptureInTime keeps late capture as the actual clock', () => {
   const camp = { campDate: '2026-12-01', startTime: '09:00', inTime: '' };

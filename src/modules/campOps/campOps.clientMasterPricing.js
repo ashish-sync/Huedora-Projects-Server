@@ -19,7 +19,6 @@
 
 import { CampOpsClientMaster } from './campOps.model.js';
 import { normalizeCampName } from './campOps.constants.js';
-import { isOnOrAfterCampOpsRulesCutover } from './campOps.rulesCutover.js';
 
 function trimStr(value) {
   return String(value ?? '').trim();
@@ -71,17 +70,14 @@ export function formatHoursAsCampDuration(hours) {
 
 /**
  * Extra Hours = Total Hours − Program Configuration Camp Duration.
- * On/after cutover: never use scheduled durationHours.
- * Before cutover: fall back to durationHours when Program Config duration is missing.
+ * Never falls back to scheduled durationHours.
  */
 export function computeOvertimeHours(totalHours, {
   campDuration = '',
-  durationHours = 0,
-  campDate = null,
+  durationHours: _durationHours = 0,
+  campDate: _campDate = null,
 } = {}) {
-  const useLegacyDurationFallback = !isOnOrAfterCampOpsRulesCutover(campDate);
-  const billedHours = parseCampDurationToHours(campDuration)
-    || (useLegacyDurationFallback ? num(durationHours, 0) : 0);
+  const billedHours = parseCampDurationToHours(campDuration);
   const hours = num(totalHours, NaN);
   if (!Number.isFinite(hours) || billedHours <= 0) return 0;
   return Math.max(0, Math.round((hours - billedHours) * 100) / 100);
@@ -254,18 +250,15 @@ export function computeCampRevenueFromPricing(camp = {}, pricing = null) {
 
   const cancelled = isCampCancelledForRevenue(camp);
   const partial = isCampPartialChargeable(camp);
-  const afterCutover = isOnOrAfterCampOpsRulesCutover(camp);
 
-  // On/after cutover: Non-Chargeable → everything zero.
-  // Before cutover: only Cancelled + Non-Chargeable zeros everything.
-  if (isCampNonChargeable(camp) && (afterCutover || cancelled)) {
+  // Non-Chargeable → everything zero.
+  if (isCampNonChargeable(camp)) {
     return empty;
   }
 
-  // Partial (on/after cutover) → Camp Revenue blank/manual.
-  // Before cutover Partial follows Chargeable unit path.
+  // Partial → Camp Revenue blank/manual.
   let campRevenue = 0;
-  if (!(partial && afterCutover)) {
+  if (!partial) {
     if (isCampNonChargeable(camp)) {
       campRevenue = 0;
     } else if (cancelled) {
@@ -317,9 +310,7 @@ export function computeCampRevenueFromPricing(camp = {}, pricing = null) {
 export function seedCampRevenueFromPricing(camp, pricing) {
   if (!camp || !pricing) return camp;
 
-  const afterCutover = isOnOrAfterCampOpsRulesCutover(camp);
-  const cancelled = isCampCancelledForRevenue(camp);
-  if (isCampNonChargeable(camp) && (afterCutover || cancelled)) {
+  if (isCampNonChargeable(camp)) {
     camp.campRevenue = 0;
     camp.travelRevenue = 0;
     camp.overtimeRevenue = 0;
@@ -328,7 +319,7 @@ export function seedCampRevenueFromPricing(camp, pricing) {
     return camp;
   }
 
-  const partial = isCampPartialChargeable(camp) && afterCutover;
+  const partial = isCampPartialChargeable(camp);
   const seedKeys = partial
     ? ['travelRevenue', 'overtimeRevenue', 'otherRevenue']
     : ['campRevenue', 'travelRevenue', 'overtimeRevenue', 'otherRevenue'];

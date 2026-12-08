@@ -935,7 +935,7 @@ export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = nul
     camp.clientMasterCampDuration = localTrim(pricing.campDuration);
   }
 
-  // In Time never earlier than camp start on/after cutover (Activity Form + manual).
+  // In Time never earlier than camp start (Activity Form + manual).
   if (localTrim(camp.inTime)) {
     const clampedIn = resolveCapturedInTime(camp.inTime, camp.startTime, camp);
     if (clampedIn) camp.inTime = clampedIn;
