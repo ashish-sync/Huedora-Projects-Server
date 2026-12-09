@@ -284,6 +284,27 @@ test('resolveEmailNotificationPolicy keeps fewer meaningful emails', () => {
   assert.deepEqual(resolveEmailNotificationPolicy('routine'), { inApp: true, email: 'none' });
 });
 
+test('EmailDelivery._wrap restores save for native Mongo claim docs', async () => {
+  setupStore();
+  const plain = {
+    _id: 'delivery-plain-1',
+    status: 'queued',
+    to: ['wrap@example.com'],
+    subject: 'Wrap test',
+    html: '<p>Hi</p>',
+    text: 'Hi',
+    attempts: 0,
+    maxAttempts: 3,
+    isDeleted: false,
+  };
+  const wrapped = EmailDelivery._wrap(plain);
+  assert.equal(typeof wrapped.save, 'function');
+  wrapped.status = 'sending';
+  await wrapped.save();
+  const stored = await EmailDelivery.findById('delivery-plain-1');
+  assert.equal(stored.status, 'sending');
+});
+
 test('composeDirectEmail queues contact mail through Email Centre', async () => {
   setupStore();
   process.env.EMAIL_SMTP_HOST = 'smtp.example.com';

@@ -432,9 +432,10 @@ async function claimDueDeliveries(limit = 20) {
           returnDocument: 'after',
         },
       );
-      const row = result?.value || result;
-      if (!row || !row._id) break;
-      claimed.push(row);
+      const raw = result?.value || result;
+      if (!raw || !raw._id) break;
+      // Native Mongo findOneAndUpdate returns a plain doc — wrap so .save() works.
+      claimed.push(EmailDelivery._wrap(raw));
     }
     return claimed;
   }
