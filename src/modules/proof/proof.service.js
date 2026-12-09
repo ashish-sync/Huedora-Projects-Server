@@ -5,6 +5,7 @@ import {
   isTyloTrainingCertificateType,
   normalizeCertificateId,
   normalizeRecipientName,
+  recipientNameMatchesProof,
 } from './proofCertificateId.js';
 
 const UNABLE = Object.freeze({ outcome: 'unable_to_verify' });
@@ -46,23 +47,28 @@ export async function verifyTrainingCertificate({ certificateId, recipientName }
     return { ...UNABLE };
   }
 
-  if (normalizeRecipientName(agreement.partyName) !== name) {
+  if (!recipientNameMatchesProof(name, agreement)) {
     console.info('[proof] verify name mismatch', { idHash: hashHint(id) });
     return { ...UNABLE };
   }
 
+  const resolvedId =
+    normalizeCertificateId(agreement.certificateId) ||
+    normalizeCertificateId(agreement.agreementNumber);
+  const displayId = CERTIFICATE_ID_RE.test(resolvedId) ? resolvedId : id;
+
   const issuedAt = formatProofIssuedDate(
-    agreement.certificateIssuedAt || agreement.completedAt,
+    agreement.certificateIssuedAt || agreement.completedAt || agreement.activatedAt,
   );
 
   return {
     outcome: 'verified',
-    certificateId: normalizeCertificateId(agreement.certificateId),
+    certificateId: displayId,
     recipientName: String(agreement.partyName || '').trim(),
     program: String(agreement.certificateProgram || agreement.title || '').trim(),
     issuedAt,
     documentType: 'Training Certificate',
-    verifyPath: `/proof?id=${encodeURIComponent(normalizeCertificateId(agreement.certificateId))}`,
+    verifyPath: `/proof?id=${encodeURIComponent(displayId)}`,
   };
 }
 

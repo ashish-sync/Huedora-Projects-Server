@@ -14,7 +14,9 @@ import { markContactTyloCertifiedFromAgreement } from '../agreements/tyloCertifi
 import {
   CERTIFICATE_ID_RE,
   ensureTrainingCertificateId,
+  normalizeCertificateId,
   normalizeRecipientName,
+  recipientNameMatchesProof,
 } from './proofCertificateId.js';
 import { verifyTrainingCertificate } from './proof.service.js';
 
@@ -156,10 +158,81 @@ test('verifyTrainingCertificate requires matching CRT id and recipient name', as
     recipientName: 'Sapna Nova',
   });
   assert.deepEqual(legacyTcTrain, { outcome: 'unable_to_verify' });
+
+  const withHashPrefix = await verifyTrainingCertificate({
+    certificateId: '# CRT-000487',
+    recipientName: 'Sapna Nova',
+  });
+  assert.equal(withHashPrefix.outcome, 'verified');
+});
+
+test('verify accepts printed first name when partyName is longer', async () => {
+  clearPersistenceCache();
+  await saveCollection('agreements', [
+    {
+      _id: 'agr-v-ravi',
+      type: 'TYLO_TRAINING_CERTIFICATE',
+      status: 'ACTIVE',
+      partyName: 'Ravi Technician',
+      title: 'Apple',
+      agreementNumber: 'CRT-000002',
+      certificateId: 'CRT-000002',
+      certificateIssuedAt: '2026-12-09T02:08:40.159Z',
+      certificateProgram: 'Apple',
+      bodyHtml:
+        'CERTIFICATE\nTHIS CERTIFIES THAT\nRavi\n\nThis is to certify that the recipient has successfully completed',
+      signers: [{ role: 'RECEIVER', name: 'Ravi Technician' }],
+      isDeleted: false,
+    },
+  ], { allowDestructiveSync: true });
+
+  const byPrinted = await verifyTrainingCertificate({
+    certificateId: 'CRT-000002',
+    recipientName: 'Ravi',
+  });
+  assert.equal(byPrinted.outcome, 'verified');
+  assert.equal(byPrinted.certificateId, 'CRT-000002');
+  assert.equal(byPrinted.recipientName, 'Ravi Technician');
+
+  const byFull = await verifyTrainingCertificate({
+    certificateId: '#CRT-000002',
+    recipientName: 'Ravi Technician',
+  });
+  assert.equal(byFull.outcome, 'verified');
+});
+
+test('normalizeCertificateId strips hash and extracts CRT token', () => {
+  assert.equal(normalizeCertificateId('# CRT-000002'), 'CRT-000002');
+  assert.equal(normalizeCertificateId('Certificate ID: CRT-000010'), 'CRT-000010');
 });
 
 test('normalizeRecipientName collapses whitespace', () => {
   assert.equal(normalizeRecipientName('  Sapna   Nova '), 'sapna nova');
+});
+
+test('recipientNameMatchesProof accepts printed and directory names', () => {
+  const agreement = {
+    partyName: 'Ravi Technician',
+    bodyHtml: 'THIS CERTIFIES THAT\nRavi\n\nRest',
+    signers: [{ role: 'RECEIVER', name: 'Ravi Technician' }],
+  };
+  assert.equal(recipientNameMatchesProof('Ravi', agreement), true);
+  assert.equal(recipientNameMatchesProof('Ravi Technician', agreement), true);
+  assert.equal(recipientNameMatchesProof('Someone Else', agreement), false);
+});
+
+test('ensureTrainingCertificateId replaces legacy TC-TRAIN ids with CRT', async () => {
+  const agreement = {
+    type: 'TYLO_TRAINING_CERTIFICATE',
+    agreementNumber: 'CRT-000001',
+    certificateId: 'TC-TRAIN-2026-00001',
+    title: 'Basic Nutrition',
+    async save() {
+      return this;
+    },
+  };
+  await ensureTrainingCertificateId(agreement);
+  assert.equal(agreement.certificateId, 'CRT-000001');
 });
 
 void Agreement;
