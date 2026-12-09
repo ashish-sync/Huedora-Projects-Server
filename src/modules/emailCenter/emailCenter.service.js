@@ -22,7 +22,11 @@ let queueDraining = false;
 let testTransportFactory = null;
 
 function getSmtpPassword() {
-  return String(process.env.SMTP_PASS || process.env.EMAIL_SMTP_PASSWORD || '').trim();
+  // Strip accidental wrapping quotes from .env (e.g. SMTP_PASS="p@ss#1").
+  // Unquoted values with # are truncated by dotenv — keep passwords quoted on the VPS.
+  return String(process.env.SMTP_PASS || process.env.EMAIL_SMTP_PASSWORD || '')
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
 }
 
 function normalizeEmail(value) {

@@ -6,8 +6,15 @@ export const TYLO_SYSTEM_FROM_EMAIL = 'updates@tylocare.com';
 export const TYLO_SYSTEM_FROM_NAME = 'Tylo Care';
 
 export function getSystemEmailIdentity() {
-  const fromEmail = String(process.env.EMAIL_SMTP_FROM || TYLO_SYSTEM_FROM_EMAIL).trim()
-    || TYLO_SYSTEM_FROM_EMAIL;
+  // Prefer EMAIL_SMTP_FROM; accept legacy EMAIL_SMTP_FROM_EMAIL alias.
+  // support@tylo.systems is the Support inbox only — not the system From identity.
+  const fromEmail =
+    String(
+      process.env.EMAIL_SMTP_FROM ||
+        process.env.EMAIL_SMTP_FROM_EMAIL ||
+        TYLO_SYSTEM_FROM_EMAIL,
+    )
+      .trim() || TYLO_SYSTEM_FROM_EMAIL;
   const fromName = String(process.env.EMAIL_SMTP_FROM_NAME || TYLO_SYSTEM_FROM_NAME).trim()
     || TYLO_SYSTEM_FROM_NAME;
   const replyTo = String(process.env.EMAIL_SMTP_REPLY_TO || fromEmail).trim() || fromEmail;

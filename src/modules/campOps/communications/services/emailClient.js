@@ -7,7 +7,7 @@ import { getAllowedEmailDomains } from '../utils/emailParser.js';
 import { buildImapFetchQuery, describeImapFetchQuery, logEmailProcessSince } from './emailIngestSince.js';
 
 export function isEmailReplyConfigured() {
-  // From defaults to support@tylo.systems when EMAIL_SMTP_FROM is unset.
+  // From defaults to updates@tylocare.com when EMAIL_SMTP_FROM is unset (see systemEmail.js).
   return Boolean(process.env.EMAIL_SMTP_HOST && getSystemFromEmail());
 }
 
