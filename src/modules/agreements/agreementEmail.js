@@ -50,26 +50,46 @@ export function resolveAgreementRecipient(agreement) {
   return { email, name, receiver };
 }
 
-function defaultEnvelopeCopy(agreement, actionUrl) {
-  const nonSigning = String(agreement?.signingType || '').toUpperCase() === 'NON_SIGNING';
-  const status = String(agreement?.status || '').toUpperCase();
-  const title = String(agreement?.title || agreement?.agreementNumber || 'document').trim();
-  const typeLabel = documentTypeLabel(agreement?.type || agreement?.documentType);
+export function isNonSigningAgreement(agreement) {
+  return String(agreement?.signingType || '').toUpperCase() === 'NON_SIGNING';
+}
 
-  if (actionUrl && (status === 'SENT' || status === 'PARTIALLY_SIGNED' || status === 'DRAFT')) {
-    return nonSigning
-      ? `Please open and acknowledge “${title}” (${typeLabel}).`
-      : `Please open and sign “${title}” (${typeLabel}).`;
-  }
+/** Default body copy for Document One envelope emails (Training Certificate-ready). */
+export function defaultEnvelopeCopy(agreement) {
+  const typeLabel = documentTypeLabel(agreement?.type || agreement?.documentType);
+  const nonSigning = isNonSigningAgreement(agreement);
+  const status = String(agreement?.status || '').toUpperCase();
+
   if (status === 'COMPLETED' || status === 'ACTIVE') {
-    return `“${title}” (${typeLabel}) is complete. Keep this email for your records.`;
+    return `Your ${typeLabel} is complete. Keep this email for your records.`;
   }
-  return `Please review “${title}” (${typeLabel}).`;
+
+  return nonSigning
+    ? `Your ${typeLabel} is ready for review and acknowledgement.`
+    : `Your ${typeLabel} is ready for review and signature.`;
+}
+
+export function envelopeClosingText(agreement) {
+  const nonSigning = isNonSigningAgreement(agreement);
+  const status = String(agreement?.status || '').toUpperCase();
+  if (status === 'COMPLETED' || status === 'ACTIVE') {
+    return 'No further action is required.';
+  }
+  return nonSigning
+    ? 'Please review the document and complete the acknowledgement.'
+    : 'Please review the document and complete the signature.';
+}
+
+export function envelopeActionLabel(agreement) {
+  return isNonSigningAgreement(agreement)
+    ? 'Open & Acknowledge Document'
+    : 'Open & Sign Document';
 }
 
 /**
  * Queue (and optionally flush) a Document One envelope email via Email Centre SMTP.
  * Works for every document type that has a recipient email on file.
+ * Reference ID in the template is the Document One number (e.g. CRT-######).
  */
 export async function emailAgreementDocument({
   agreement,
@@ -96,12 +116,14 @@ export async function emailAgreementDocument({
   const documentNumber = String(agreement?.agreementNumber || '').trim() || '—';
   const typeLabel = documentTypeLabel(agreement?.type || agreement?.documentType);
   const senderName = String(actor?.fullName || actor?.name || actor?.email || 'TYLO ONE').trim();
-  const message = String(customMessage || '').trim() || defaultEnvelopeCopy(agreement, actionUrl);
-  const subject = `${documentNumber}: ${documentTitle}`.slice(0, 180);
+  const message = String(customMessage || '').trim() || defaultEnvelopeCopy(agreement);
+  const closingText = envelopeClosingText(agreement);
+  const actionLabel = envelopeActionLabel(agreement);
+  const subject = `${documentNumber}: ${typeLabel}`.slice(0, 180);
   const actionButtonHtml = actionUrl
-    ? `<p style="margin:0;"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:10px 16px;border-radius:8px;background:#2563EB;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;">Open document</a></p><p style="margin:10px 0 0;font-size:12px;color:#6B7280;word-break:break-all;">${escapeHtml(actionUrl)}</p>`
+    ? `<p style="margin:0;"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:10px 16px;border-radius:8px;background:#2563EB;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;">${escapeHtml(actionLabel)}</a></p><p style="margin:10px 0 0;font-size:12px;color:#6B7280;word-break:break-all;">${escapeHtml(actionUrl)}</p>`
     : '';
-  const actionText = actionUrl ? `Open document: ${actionUrl}` : '';
+  const actionText = actionUrl ? `${actionLabel}: ${actionUrl}` : '';
 
   const queued = await queueEmail({
     triggerCode: 'document-one-envelope',
@@ -110,7 +132,7 @@ export async function emailAgreementDocument({
     subject,
     payload: {
       subject,
-      title: documentTitle,
+      title: typeLabel,
       documentTypeLabel: typeLabel,
       recipientName: name || email,
       message,
@@ -119,6 +141,7 @@ export async function emailAgreementDocument({
       documentNumber,
       actionButtonHtml,
       actionText,
+      closingText,
       senderName,
     },
     priority: 'important',

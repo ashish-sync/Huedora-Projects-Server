@@ -590,6 +590,19 @@ router.post(
     }
     await agreement.save();
 
+    // Training Certificate: Certificate ID is the Document One number (CRT-######).
+    // Stamp it into the filled Word/PDF immediately so the file never stays as CRTPENDING.
+    if (String(type || '').toUpperCase() === 'TYLO_TRAINING_CERTIFICATE') {
+      try {
+        const { ensureTrainingCertificateId } = await import('../proof/proofCertificateId.js');
+        const { stampTrainingCertificateArtifacts } = await import('./stampTrainingCertificateId.js');
+        await ensureTrainingCertificateId(agreement);
+        await stampTrainingCertificateArtifacts(agreement, req.user._id);
+      } catch {
+        /* create still succeeds; stamp can retry on complete/view */
+      }
+    }
+
     await logActivity(
       agreement._id,
       req,

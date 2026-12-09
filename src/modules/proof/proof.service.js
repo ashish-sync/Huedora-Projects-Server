@@ -22,10 +22,16 @@ export async function verifyTrainingCertificate({ certificateId, recipientName }
     return { ...UNABLE };
   }
 
-  const agreement = await Agreement.findOne({
-    certificateId: id,
-    isDeleted: false,
-  });
+  const agreement =
+    (await Agreement.findOne({
+      certificateId: id,
+      isDeleted: false,
+    })) ||
+    (await Agreement.findOne({
+      agreementNumber: id,
+      type: 'TYLO_TRAINING_CERTIFICATE',
+      isDeleted: false,
+    }));
 
   if (!agreement) {
     console.info('[proof] verify miss', { idHash: hashHint(id) });

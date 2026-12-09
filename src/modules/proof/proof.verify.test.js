@@ -14,7 +14,6 @@ import { markContactTyloCertifiedFromAgreement } from '../agreements/tyloCertifi
 import {
   CERTIFICATE_ID_RE,
   ensureTrainingCertificateId,
-  istCalendarYear,
   normalizeRecipientName,
 } from './proofCertificateId.js';
 import { verifyTrainingCertificate } from './proof.service.js';
@@ -32,15 +31,15 @@ test.after(() => {
   if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
-test('certificate id format uses IST year and five digits', async () => {
+test('certificate id binds to Document One CRT number', async () => {
   clearPersistenceCache();
   await saveCollection('counters', [], { allowDestructiveSync: true });
   await saveCollection('agreements', [], { allowDestructiveSync: true });
 
-  const year = istCalendarYear(new Date('2026-12-08T10:00:00.000Z'));
   const agreement = {
     _id: 'agr-mint-1',
     type: 'TYLO_TRAINING_CERTIFICATE',
+    agreementNumber: 'CRT-000042',
     title: 'Basic Nutrition, Hygiene, and Healthcare Activation',
     completedAt: '2026-12-08T10:00:00.000Z',
     async save() {
@@ -50,7 +49,7 @@ test('certificate id format uses IST year and five digits', async () => {
 
   await ensureTrainingCertificateId(agreement);
   assert.match(agreement.certificateId, CERTIFICATE_ID_RE);
-  assert.equal(agreement.certificateId.startsWith(`TC-TRAIN-${year}-`), true);
+  assert.equal(agreement.certificateId, 'CRT-000042');
   assert.equal(agreement.certificateProgram, 'Basic Nutrition, Hygiene, and Healthcare Activation');
 
   const firstId = agreement.certificateId;
@@ -58,7 +57,7 @@ test('certificate id format uses IST year and five digits', async () => {
   assert.equal(agreement.certificateId, firstId);
 });
 
-test('markContactTyloCertifiedFromAgreement mints certificate id', async () => {
+test('markContactTyloCertifiedFromAgreement mints certificate id from CRT number', async () => {
   clearPersistenceCache();
   await saveCollection('counters', [], { allowDestructiveSync: true });
   await saveCollection('contacts', [
@@ -74,6 +73,7 @@ test('markContactTyloCertifiedFromAgreement mints certificate id', async () => {
   const agreement = {
     _id: 'agr-proof-1',
     type: 'TYLO_TRAINING_CERTIFICATE',
+    agreementNumber: 'CRT-000007',
     title: 'Basic Nutrition',
     contactId: 'c-proof-1',
     status: 'COMPLETED',
@@ -86,10 +86,10 @@ test('markContactTyloCertifiedFromAgreement mints certificate id', async () => {
 
   const certified = await markContactTyloCertifiedFromAgreement(agreement);
   assert.equal(certified.tyloCertified, true);
-  assert.match(agreement.certificateId, CERTIFICATE_ID_RE);
+  assert.equal(agreement.certificateId, 'CRT-000007');
 });
 
-test('verifyTrainingCertificate requires matching id and recipient name', async () => {
+test('verifyTrainingCertificate requires matching CRT id and recipient name', async () => {
   clearPersistenceCache();
   await saveCollection('agreements', [
     {
@@ -98,7 +98,8 @@ test('verifyTrainingCertificate requires matching id and recipient name', async 
       status: 'COMPLETED',
       partyName: 'Sapna Nova',
       title: 'Basic Nutrition',
-      certificateId: 'TC-TRAIN-2026-00487',
+      agreementNumber: 'CRT-000487',
+      certificateId: 'CRT-000487',
       certificateIssuedAt: '2026-12-03T10:00:00.000Z',
       certificateProgram: 'Basic Nutrition, Hygiene, and Healthcare Activation',
       completedAt: '2026-12-03T10:00:00.000Z',
@@ -109,36 +110,37 @@ test('verifyTrainingCertificate requires matching id and recipient name', async 
       type: 'TYLO_TRAINING_CERTIFICATE',
       status: 'TERMINATED',
       partyName: 'Old Trainee',
-      certificateId: 'TC-TRAIN-2026-00001',
+      agreementNumber: 'CRT-000001',
+      certificateId: 'CRT-000001',
       isDeleted: false,
     },
   ], { allowDestructiveSync: true });
 
   const ok = await verifyTrainingCertificate({
-    certificateId: 'tc-train-2026-00487',
+    certificateId: 'crt-000487',
     recipientName: '  Sapna   Nova ',
   });
   assert.equal(ok.outcome, 'verified');
-  assert.equal(ok.certificateId, 'TC-TRAIN-2026-00487');
+  assert.equal(ok.certificateId, 'CRT-000487');
   assert.equal(ok.recipientName, 'Sapna Nova');
   assert.equal(ok.program, 'Basic Nutrition, Hygiene, and Healthcare Activation');
   assert.equal(ok.issuedAt, '03-12-2026');
   assert.equal(ok.documentType, 'Training Certificate');
 
   const wrongName = await verifyTrainingCertificate({
-    certificateId: 'TC-TRAIN-2026-00487',
+    certificateId: 'CRT-000487',
     recipientName: 'Someone Else',
   });
   assert.deepEqual(wrongName, { outcome: 'unable_to_verify' });
 
   const unknown = await verifyTrainingCertificate({
-    certificateId: 'TC-TRAIN-2026-99999',
+    certificateId: 'CRT-009999',
     recipientName: 'Sapna Nova',
   });
   assert.deepEqual(unknown, { outcome: 'unable_to_verify' });
 
   const terminated = await verifyTrainingCertificate({
-    certificateId: 'TC-TRAIN-2026-00001',
+    certificateId: 'CRT-000001',
     recipientName: 'Old Trainee',
   });
   assert.deepEqual(terminated, { outcome: 'unable_to_verify' });
@@ -148,11 +150,16 @@ test('verifyTrainingCertificate requires matching id and recipient name', async 
     recipientName: 'Sapna Nova',
   });
   assert.deepEqual(badFormat, { outcome: 'unable_to_verify' });
+
+  const legacyTcTrain = await verifyTrainingCertificate({
+    certificateId: 'TC-TRAIN-2026-00487',
+    recipientName: 'Sapna Nova',
+  });
+  assert.deepEqual(legacyTcTrain, { outcome: 'unable_to_verify' });
 });
 
 test('normalizeRecipientName collapses whitespace', () => {
   assert.equal(normalizeRecipientName('  Sapna   Nova '), 'sapna nova');
 });
 
-// Touch Agreement import so model stays loaded for findOne in file backend.
 void Agreement;

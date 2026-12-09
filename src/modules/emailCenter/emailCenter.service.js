@@ -112,7 +112,20 @@ export async function ensureEmailCenterDefaults(actor = null) {
 
   for (const row of DEFAULT_EMAIL_TEMPLATES) {
     const existing = await EmailTemplate.findOne({ code: row.code, isDeleted: false });
-    if (!existing) await EmailTemplate.create(row);
+    if (!existing) {
+      await EmailTemplate.create(row);
+      continue;
+    }
+    // Keep seeded system templates aligned with code defaults (copy/branding).
+    existing.name = row.name;
+    existing.description = row.description;
+    existing.category = row.category;
+    existing.subject = row.subject;
+    existing.html = row.html;
+    existing.text = row.text;
+    existing.placeholders = Array.isArray(row.placeholders) ? [...row.placeholders] : [];
+    existing.isActive = true;
+    await existing.save();
   }
 
   for (const row of DEFAULT_EMAIL_TRIGGERS) {

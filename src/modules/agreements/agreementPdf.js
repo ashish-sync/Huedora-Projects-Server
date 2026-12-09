@@ -5,6 +5,11 @@ import { parseDocxBufferBlocks, textToPdfBuffer } from '../templates/docxPlaceho
 import { buildTemplatePdf } from '../templates/buildTemplatePdf.js';
 import { shouldStampAgreementSignatureFooter } from '../templates/documentTypes.js';
 import { uploadDir } from '../../config/paths.js';
+import {
+  stampCertificateIdInDocxBuffer,
+  stampCertificateIdInText,
+} from './stampTrainingCertificateId.js';
+import { normalizeCertificateId } from '../proof/proofCertificateId.js';
 
 export const agreementUploadRoot = uploadDir('agreements');
 
@@ -47,13 +52,17 @@ export async function buildAgreementPdfBuffer(agreement, pdfOptions = {}) {
     isDeleted: false,
   });
 
-  const bodyText =
+  const certificateId = normalizeCertificateId(agreement.certificateId);
+  const rawBody =
     String(agreement.bodyHtml || '').trim() ||
     String(
       documents.find((d) => d.isPrimary && d.textContent)?.textContent ||
         documents.find((d) => d.textContent)?.textContent ||
         ''
     ).trim();
+  const bodyText = certificateId
+    ? stampCertificateIdInText(rawBody, certificateId)
+    : rawBody;
 
   const documentType = agreement.type || agreement.documentType || '';
   const options = {
@@ -67,6 +76,23 @@ export async function buildAgreementPdfBuffer(agreement, pdfOptions = {}) {
     options.showSignatures = false;
   }
 
+  async function pdfFromDocxBuffer(docxBuf, fallbackText = '') {
+    let bufferToUse = docxBuf;
+    if (certificateId) {
+      bufferToUse = await stampCertificateIdInDocxBuffer(docxBuf, certificateId);
+    }
+    const { plain, blocks } = await parseDocxBufferBlocks(bufferToUse);
+    const { buffer } = await buildTemplatePdf({
+      title: agreement.title,
+      filledDocxBuffer: bufferToUse,
+      filledText: plain || fallbackText || bodyText,
+      blocks,
+      pdfOptions: options,
+      allowPdfKitFallback: true,
+    });
+    return buffer;
+  }
+
   // Prefer filled Word (keeps tables + bold) when regenerating with signature footer.
   const filledDocx =
     documents.find((d) => isWordDocument(d) && /filled/i.test(String(d.name || d.storageKey || ''))) ||
@@ -76,17 +102,7 @@ export async function buildAgreementPdfBuffer(agreement, pdfOptions = {}) {
   if (filledDocx?.storageKey) {
     const full = path.join(agreementUploadRoot, filledDocx.storageKey);
     if (fs.existsSync(full)) {
-      const docxBuf = fs.readFileSync(full);
-      const { plain, blocks } = await parseDocxBufferBlocks(docxBuf);
-      const { buffer } = await buildTemplatePdf({
-        title: agreement.title,
-        filledDocxBuffer: docxBuf,
-        filledText: plain || bodyText,
-        blocks,
-        pdfOptions: options,
-        allowPdfKitFallback: true,
-      });
-      return buffer;
+      return pdfFromDocxBuffer(fs.readFileSync(full), bodyText);
     }
   }
 
@@ -108,17 +124,7 @@ export async function buildAgreementPdfBuffer(agreement, pdfOptions = {}) {
         return fs.readFileSync(full);
       }
       if (isWordDocument(fileDoc)) {
-        const docxBuf = fs.readFileSync(full);
-        const { plain, blocks } = await parseDocxBufferBlocks(docxBuf);
-        const { buffer } = await buildTemplatePdf({
-          title: agreement.title,
-          filledDocxBuffer: docxBuf,
-          filledText: plain,
-          blocks,
-          pdfOptions: options,
-          allowPdfKitFallback: true,
-        });
-        return buffer;
+        return pdfFromDocxBuffer(fs.readFileSync(full));
       }
     }
   }

@@ -1,19 +1,8 @@
-import { nextSequence } from '../../utils/counters.js';
-
 /** Keep in sync with agreements/tyloCertification.js */
 const TYLO_TRAINING_CERTIFICATE_TYPE = 'TYLO_TRAINING_CERTIFICATE';
 
-export const CERTIFICATE_ID_RE = /^TC-TRAIN-\d{4}-\d{5}$/i;
-
-/** IST calendar year for TC-TRAIN-{YYYY}-##### minting. */
-export function istCalendarYear(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-  }).formatToParts(date);
-  const year = Number(parts.find((p) => p.type === 'year')?.value);
-  return Number.isFinite(year) ? year : date.getUTCFullYear();
-}
+/** Document One Training Certificate ID = CRT-###### (same as agreementNumber). */
+export const CERTIFICATE_ID_RE = /^CRT-\d{6,}$/i;
 
 export function normalizeCertificateId(value = '') {
   return String(value || '')
@@ -34,24 +23,21 @@ export function isTyloTrainingCertificateType(type) {
 }
 
 /**
- * Mint TC-TRAIN-{YYYY}-{#####} (5 digits). Idempotent when certificateId already set.
- * Persists via agreement.save when available.
+ * Bind Certificate ID to the Document One number (CRT-######).
+ * Idempotent when certificateId already set. No separate TC-TRAIN sequence.
  */
 export async function ensureTrainingCertificateId(agreement = {}) {
   if (!isTyloTrainingCertificateType(agreement?.type)) return agreement;
   if (normalizeCertificateId(agreement.certificateId)) return agreement;
 
-  const year = istCalendarYear(
-    agreement.completedAt ? new Date(agreement.completedAt) : new Date(),
-  );
-  const certificateId = await nextSequence(
-    `tyloTrainingCertificate.${year}`,
-    `TC-TRAIN-${year}`,
-    { digits: 5 },
-  );
+  const fromNumber = normalizeCertificateId(agreement.agreementNumber);
+  if (!CERTIFICATE_ID_RE.test(fromNumber)) return agreement;
 
-  agreement.certificateId = certificateId;
-  agreement.certificateIssuedAt = agreement.completedAt || new Date().toISOString();
+  agreement.certificateId = fromNumber;
+  agreement.certificateIssuedAt =
+    agreement.certificateIssuedAt ||
+    agreement.completedAt ||
+    new Date().toISOString();
   if (!String(agreement.certificateProgram || '').trim()) {
     agreement.certificateProgram = String(agreement.title || '').trim();
   }

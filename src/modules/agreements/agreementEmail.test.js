@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAgreementRecipientUrl,
+  defaultEnvelopeCopy,
   documentTypeLabel,
+  envelopeActionLabel,
+  envelopeClosingText,
   resolveAgreementRecipient,
 } from './agreementEmail.js';
 
@@ -12,6 +15,23 @@ test('documentTypeLabel covers all Document One kinds', () => {
   assert.equal(documentTypeLabel('LETTER'), 'Letter');
   assert.equal(documentTypeLabel('OTHER'), 'Document');
   assert.equal(documentTypeLabel('TYLO_TRAINING_CERTIFICATE'), 'Training Certificate');
+});
+
+test('Training Certificate envelope copy matches acknowledgement template', () => {
+  const cert = {
+    type: 'TYLO_TRAINING_CERTIFICATE',
+    signingType: 'NON_SIGNING',
+    status: 'SENT',
+  };
+  assert.equal(
+    defaultEnvelopeCopy(cert),
+    'Your Training Certificate is ready for review and acknowledgement.'
+  );
+  assert.equal(
+    envelopeClosingText(cert),
+    'Please review the document and complete the acknowledgement.'
+  );
+  assert.equal(envelopeActionLabel(cert), 'Open & Acknowledge Document');
 });
 
 test('resolveAgreementRecipient prefers receiver signer email', () => {
