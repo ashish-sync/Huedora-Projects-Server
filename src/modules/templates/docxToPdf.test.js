@@ -4,11 +4,22 @@ import {
   convertDocxBufferToPdf,
   docxPdfEngineLabel,
   microsoftWordAvailable,
+  preferredDocxPdfEngines,
   WINWORD_CANDIDATES,
 } from './docxToPdf.js';
 
 test('docxPdfEngineLabel is one of the known engines', () => {
   assert.ok(['msword', 'libreoffice', 'pdfkit'].includes(docxPdfEngineLabel()));
+});
+
+test('preferredDocxPdfEngines defaults to LibreOffice first for speed', () => {
+  const prev = process.env.DOCX_PDF_ENGINE;
+  delete process.env.DOCX_PDF_ENGINE;
+  assert.deepEqual(preferredDocxPdfEngines(), ['libreoffice', 'msword']);
+  process.env.DOCX_PDF_ENGINE = 'msword';
+  assert.deepEqual(preferredDocxPdfEngines(), ['msword', 'libreoffice']);
+  if (prev === undefined) delete process.env.DOCX_PDF_ENGINE;
+  else process.env.DOCX_PDF_ENGINE = prev;
 });
 
 test('tiny buffers are not converted', async () => {

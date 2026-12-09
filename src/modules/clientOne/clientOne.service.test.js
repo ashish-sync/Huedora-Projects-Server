@@ -114,6 +114,48 @@ test('toClientOneCampDto strips finance fields', () => {
   assert.equal(dto.paidAmount, undefined);
 });
 
+test('toClientOneCampDto exposes rebook seed fields without cloning identity', () => {
+  const dto = toClientOneCampDto({
+    _id: 'camp-2',
+    campId: '26-12-0042',
+    campDate: '2026-12-01',
+    startTime: '09:00',
+    endTime: '13:00',
+    doctorName: 'Dr Mehta',
+    doctorCode: 'DOC-9',
+    speciality: 'Cardiologist',
+    campAddress: '12 Clinic Road',
+    pincode: '400001',
+    city: 'Mumbai',
+    cityId: 'city-1',
+    state: 'Maharashtra',
+    stateId: 'st-1',
+    district: 'Mumbai',
+    districtId: 'dist-1',
+    zone: 'West',
+    hq: 'Mumbai HQ',
+    expectedPatients: 40,
+    remarks: 'Follow-up BMD',
+    contactPersonLevel: 'MR',
+    fieldPersonName: 'Asha',
+    fieldPersonPhone: '9876543210',
+    contactPersons: [{ level: 'MR', name: 'Asha', phone: '9876543210' }],
+    payoutAmount: 1200,
+  });
+  assert.equal(dto.doctorCode, 'DOC-9');
+  assert.equal(dto.speciality, 'Cardiologist');
+  assert.equal(dto.cityId, 'city-1');
+  assert.equal(dto.stateId, 'st-1');
+  assert.equal(dto.districtId, 'dist-1');
+  assert.equal(dto.zone, 'West');
+  assert.equal(dto.hq, 'Mumbai HQ');
+  assert.equal(dto.expectedPatients, 40);
+  assert.equal(dto.remarks, 'Follow-up BMD');
+  assert.equal(dto.contactPersonLevel, 'MR');
+  assert.equal(dto.payoutAmount, undefined);
+  assert.equal(dto.campId, '26-12-0042');
+});
+
 test('computeClientOneKpis counts statuses and upcoming', () => {
   const now = new Date('2026-11-10T12:00:00.000Z');
   const kpis = computeClientOneKpis(

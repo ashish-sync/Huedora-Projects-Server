@@ -28,6 +28,8 @@ import {
   canBookCamps,
   normalizeCampBookers,
   normalizeClientOneFeatures,
+  normalizeModuleVisibility,
+  resolveEffectiveFeatures,
 } from './clientOne.features.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 
@@ -183,6 +185,7 @@ export function publicAccessSummary(row) {
     lastLoginAt: row.lastLoginAt || null,
     features: normalizeClientOneFeatures(row.features),
     campBookers: normalizeCampBookers(row.campBookers),
+    moduleVisibility: normalizeModuleVisibility(row.moduleVisibility),
     deviceGeoGrants: Array.isArray(row.deviceGeoGrants) ? row.deviceGeoGrants : [],
     ...clientOnePublicUrls(row.accessId),
   };
@@ -191,7 +194,7 @@ export function publicAccessSummary(row) {
 export async function updateClientOneAccessFeatures(
   masterId,
   featuresPatch = {},
-  { deviceGeoGrants, campBookers } = {},
+  { deviceGeoGrants, campBookers, moduleVisibility } = {},
 ) {
   const row = await findActiveAccessForMaster(masterId);
   if (!row) throw new AppError('Client One access is not active for this programme', 404, 'NOT_FOUND');
@@ -201,6 +204,9 @@ export async function updateClientOneAccessFeatures(
   });
   if (campBookers !== undefined) {
     row.campBookers = normalizeCampBookers(campBookers);
+  }
+  if (moduleVisibility !== undefined) {
+    row.moduleVisibility = normalizeModuleVisibility(moduleVisibility);
   }
   if (deviceGeoGrants !== undefined) {
     const next = Array.isArray(deviceGeoGrants) ? deviceGeoGrants : [];
@@ -592,8 +598,12 @@ export async function verifyClientOnePin({
 }
 
 export function signClientOneSession(access, { preview = false, actor = null, master = null, member = null } = {}) {
-  const features = normalizeClientOneFeatures(access.features);
+  const programmeFeatures = normalizeClientOneFeatures(access.features);
+  const features = preview
+    ? programmeFeatures
+    : resolveEffectiveFeatures(access, member);
   const campBookers = normalizeCampBookers(access.campBookers);
+  const moduleVisibility = normalizeModuleVisibility(access.moduleVisibility);
   const bookCampsAllowed = canBookCamps(access, member);
   const isPreview = preview === true;
   const keys = master ? programmeKeysFromMaster(master) : null;
@@ -655,13 +665,17 @@ export function signClientOneSession(access, { preview = false, actor = null, ma
       accessId: access.accessId,
       clientMasterId: String(access.clientMasterId),
       features,
+      programmeFeatures,
       campBookers,
+      moduleVisibility,
       canBookCamps: bookCampsAllowed,
       member: memberDto,
     },
     member: memberDto,
     features,
+    programmeFeatures,
     campBookers,
+    moduleVisibility,
     canBookCamps: bookCampsAllowed,
   };
 }
@@ -782,9 +796,20 @@ export function toClientOneCampDto(camp) {
     campaignName: row.campaignName || '',
     campAddress: row.campAddress || '',
     city: row.city || '',
+    cityId: row.cityId || '',
     state: row.state || '',
+    stateId: row.stateId || '',
+    district: row.district || '',
+    districtId: row.districtId || '',
+    zone: row.zone || '',
     pincode: row.pincode || '',
     doctorName: row.doctorName || '',
+    doctorCode: row.doctorCode || '',
+    speciality: row.speciality || '',
+    hq: row.hq || '',
+    expectedPatients: row.expectedPatients ?? null,
+    remarks: row.remarks || '',
+    contactPersonLevel: row.contactPersonLevel || '',
     hcwName: row.hcwName || '',
     hcwContact: row.hcwContact || '',
     hcwCategory: row.hcwCategory || '',

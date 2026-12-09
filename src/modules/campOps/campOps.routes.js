@@ -237,6 +237,10 @@ import { getRequestStageBlockers, assertRequestStageComplete } from './campOps.r
 import { assertHistoricalCampDatesAllowed, assertRequestDateNotFuture, localTodayIso } from './campDatePolicy.js';
 import { istTodayIso } from './istTime.js';
 import { attachClientCodesToMonitoringCamps, buildMonitoringPayload } from './campOps.monitoring.js';
+import {
+  buildCampMonitoringDigest,
+  runCampMonitoringDigest,
+} from './campOps.monitoringDigest.js';
 import { assertHcwAssignmentGap } from './hcwAssignmentGap.js';
 import {
   createCampEnsuringNoDuplicate,
@@ -1363,6 +1367,46 @@ router.get(
         rows,
       },
     });
+  }),
+);
+
+/** Preview today's camp monitoring digest body (no send). */
+router.get(
+  '/monitoring/digest/preview',
+  canRead,
+  asyncHandler(async (_req, res) => {
+    const digest = await buildCampMonitoringDigest({ now: new Date() });
+    res.json({
+      data: {
+        date: digest.date,
+        subject: digest.subject,
+        title: digest.title,
+        analysis: digest.analysis,
+        summary: digest.summary,
+        total: digest.total,
+        attentionCount: digest.attentionCount,
+        digestText: digest.digestText,
+        clientIds: digest.clientIds,
+      },
+    });
+  }),
+);
+
+/** Manually queue today's camp monitoring digest emails (force, bypasses 18:00 IST gate). */
+router.post(
+  '/monitoring/digest/run',
+  canRead,
+  asyncHandler(async (req, res) => {
+    if (!isCampAdmin(req)) {
+      throw new AppError('Only camp admins can send the monitoring digest', 403, 'FORBIDDEN');
+    }
+    const result = await runCampMonitoringDigest({
+      now: new Date(),
+      force: true,
+      actor: req.user,
+    });
+    await audit(req, 'CAMP_MONITORING.DIGEST_RUN', 'camp_ops_monitoring', null, null, result);
+    res.json({ data: result });
   }),
 );
 
@@ -5174,11 +5218,13 @@ router.patch(
     const updated = await updateClientOneAccessFeatures(row._id, req.body?.features || {}, {
       deviceGeoGrants: req.body?.deviceGeoGrants,
       campBookers: req.body?.campBookers,
+      moduleVisibility: req.body?.moduleVisibility,
     });
     await audit(req, 'CLIENT_ONE.ACCESS_CONFIG', 'client_one_access', updated._id, null, {
       accessId: updated.accessId,
       features: updated.features,
       campBookers: updated.campBookers || null,
+      moduleVisibility: updated.moduleVisibility || null,
       deviceGeoGrants: updated.deviceGeoGrants || [],
     });
     res.json({ data: publicAccessSummary(updated) });

@@ -6,6 +6,7 @@ import path from 'path';
 import { configurePersistence } from '../../store/persistence.js';
 import { EmailCenterSettings, EmailDelivery } from './emailCenter.model.js';
 import {
+  composeDirectEmail,
   countEmailsSentToday,
   ensureEmailCenterDefaults,
   processEmailQueue,
@@ -281,4 +282,50 @@ test('resolveEmailNotificationPolicy keeps fewer meaningful emails', () => {
   assert.deepEqual(resolveEmailNotificationPolicy('critical'), { inApp: true, email: 'immediate' });
   assert.deepEqual(resolveEmailNotificationPolicy('important'), { inApp: true, email: 'optional' });
   assert.deepEqual(resolveEmailNotificationPolicy('routine'), { inApp: true, email: 'none' });
+});
+
+test('composeDirectEmail queues contact mail through Email Centre', async () => {
+  setupStore();
+  process.env.EMAIL_SMTP_HOST = 'smtp.example.com';
+  process.env.EMAIL_SMTP_PORT = '587';
+  process.env.EMAIL_SMTP_USER = 'noreply@example.com';
+  process.env.SMTP_PASS = 'secret';
+  process.env.EMAIL_SMTP_FROM_EMAIL = 'noreply@example.com';
+  process.env.EMAIL_SMTP_FROM_NAME = 'Tylo Care';
+
+  await ensureEmailCenterDefaults();
+  const settings = await EmailCenterSettings.findOne({ _id: 'default', isDeleted: false });
+  settings.enabled = true;
+  settings.dailyQuota = 20;
+  await settings.save();
+
+  setEmailTransportFactoryForTests(() => ({
+    sendMail: async ({ to, subject }) => ({ messageId: `compose-${to}-${subject}` }),
+  }));
+
+  const result = await composeDirectEmail({
+    to: 'doctor@clinic.example',
+    subject: 'Camp schedule update',
+    message: 'Please confirm availability for Thursday.',
+    recipientName: 'Dr Rao',
+    contactId: 'contact-1',
+    source: 'contact-directory',
+    actor: { _id: 'u1', email: 'ops@tylo.example', name: 'Ops' },
+    processNow: true,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.to, 'doctor@clinic.example');
+  assert.equal(result.queued, true);
+  assert.ok(result.deliveryId);
+  assert.equal(result.queue?.sent, 1);
+
+  const delivery = await EmailDelivery.findById(result.deliveryId);
+  assert.equal(delivery.triggerCode, 'document-one-direct');
+  assert.equal(delivery.templateCode, 'direct-compose');
+  assert.match(delivery.subject, /Camp schedule update/);
+  assert.match(delivery.text, /Dr Rao/);
+  assert.match(delivery.html, /Thursday/);
+
+  setEmailTransportFactoryForTests(null);
 });

@@ -23,7 +23,8 @@ import {
   AgreementDocument,
   AgreementActivity,
 } from '../agreements/agreement.model.js';
-import { nextSequence } from '../../utils/counters.js';
+import { nextAgreementNumber } from '../agreements/agreementNumbering.js';
+import { normalizeDocumentType } from '../templates/documentTypes.js';
 import { writeAudit } from '../../utils/audit.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { assertValidPhoneOrEmail } from '../../utils/identityNormalize.js';
@@ -385,11 +386,13 @@ router.post(
       String(req.body.title || '').trim() ||
       `Signed agreement: ${asset.deviceNameSnapshot || asset.assetTag || asset.serialNumber || 'asset'}`;
 
+    const agreementType =
+      normalizeDocumentType(req.body.type || req.body.documentType) || 'LEASE';
     const agreement = await Agreement.create({
-      agreementNumber: await nextSequence('agreementNumber', 'AGR'),
+      agreementNumber: await nextAgreementNumber(agreementType),
       title,
       status: 'COMPLETED',
-      type: req.body.type || 'LEASE',
+      type: agreementType,
       documentSource: 'UPLOAD',
       signingType: 'NON_SIGNING',
       partyName: asset.custodianName || '',

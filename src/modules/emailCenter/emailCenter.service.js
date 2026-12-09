@@ -610,6 +610,124 @@ export async function sendSmtpTest({ to, actor, requestMeta } = {}) {
   return { ok: true, to: recipient, messageId: info?.messageId || '' };
 }
 
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function plainTextToHtml(value) {
+  return escapeHtml(value).replace(/\r\n|\r|\n/g, '<br />');
+}
+
+/**
+ * Queue a freeform email to a contact / document party (Document One).
+ * Uses Email Centre transport, quota, and Activity log.
+ */
+export async function composeDirectEmail({
+  to,
+  subject,
+  message,
+  recipientName = '',
+  contactId = '',
+  agreementId = '',
+  source = 'contact-directory',
+  actor = null,
+  requestMeta = {},
+  processNow = true,
+} = {}) {
+  const recipient = normalizeEmail(to);
+  if (!recipient || !recipient.includes('@')) {
+    throw new Error('A valid recipient email is required');
+  }
+  const cleanSubject = String(subject || '').trim();
+  const cleanMessage = String(message || '').trim();
+  if (!cleanSubject) throw new Error('Subject is required');
+  if (!cleanMessage) throw new Error('Message is required');
+  if (!isEmailTransportConfigured()) {
+    throw new Error('SMTP is not fully configured');
+  }
+
+  const settings = await getEmailCenterSettings();
+  if (!settings.enabled) {
+    throw new Error('Email Centre processing is turned off. Turn it on under Email Centre Home first.');
+  }
+
+  const displayName = String(recipientName || '').trim() || recipient;
+  const senderName = String(actor?.name || actor?.fullName || actor?.email || 'TYLO ONE').trim();
+  const payload = {
+    subject: cleanSubject,
+    title: cleanSubject,
+    recipientName: displayName,
+    message: cleanMessage,
+    messageHtml: plainTextToHtml(cleanMessage),
+    senderName,
+  };
+
+  const queued = await queueEmail({
+    triggerCode: 'document-one-direct',
+    templateCode: 'direct-compose',
+    to: [recipient],
+    subject: cleanSubject,
+    payload,
+    priority: 'important',
+    meta: {
+      source: String(source || 'contact-directory').trim() || 'contact-directory',
+      contactId: String(contactId || '').trim() || null,
+      agreementId: String(agreementId || '').trim() || null,
+      composedBy: actor?._id || actor?.id || null,
+    },
+    actor,
+  });
+
+  let queueResult = null;
+  if (processNow && queued?.queued) {
+    queueResult = await processEmailQueue({ limit: 5 });
+  }
+
+  await writeAudit({
+    actorId: actor?._id || actor?.id || null,
+    actorEmail: actor?.email || null,
+    action: 'EMAIL_CENTER.COMPOSE_DIRECT',
+    entityType: contactId ? 'contact' : agreementId ? 'agreement' : 'email_delivery',
+    entityId: contactId || agreementId || queued?.deliveryId || null,
+    after: {
+      to: recipient,
+      subject: cleanSubject,
+      deliveryId: queued?.deliveryId || null,
+      source: String(source || 'contact-directory'),
+      queue: queueResult
+        ? {
+            sent: queueResult.sent || 0,
+            failed: queueResult.failed || 0,
+            deferred: queueResult.deferred || 0,
+          }
+        : null,
+    },
+    ip: requestMeta?.ip || null,
+    userAgent: requestMeta?.userAgent || null,
+    source: 'UI',
+  });
+
+  return {
+    ok: true,
+    to: recipient,
+    subject: cleanSubject,
+    deliveryId: queued?.deliveryId || null,
+    queued: Boolean(queued?.queued),
+    queue: queueResult
+      ? {
+          sent: queueResult.sent || 0,
+          failed: queueResult.failed || 0,
+          deferred: queueResult.deferred || 0,
+        }
+      : null,
+  };
+}
+
 export function resolveEmailNotificationPolicy(level = 'routine') {
   const normalized = String(level || 'routine').toLowerCase();
   if (normalized === 'critical') return { inApp: true, email: 'immediate' };

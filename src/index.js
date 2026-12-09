@@ -576,6 +576,22 @@ async function main() {
         if (typeof t.unref === 'function') t.unref();
       })
       .catch(() => {});
+    import('./modules/campOps/campOps.monitoringDigest.js')
+      .then(({ runCampMonitoringDigest }) => {
+        const run = () =>
+          runCampMonitoringDigest()
+            .then((r) => {
+              if (r.skipped) return;
+              console.warn(
+                `[camp-monitoring-digest] date=${r.date} queued=${r.queued} recipients=${r.recipients} attention=${r.attentionCount}`,
+              );
+            })
+            .catch((err) => console.error('[camp-monitoring-digest] failed:', err.message));
+        setTimeout(run, 45_000);
+        const t = setInterval(run, 60 * 60 * 1000);
+        if (typeof t.unref === 'function') t.unref();
+      })
+      .catch(() => {});
     import('./modules/notifications/notificationArchive.js')
       .then(({ archiveExpiredNotifications }) => {
         const run = () =>

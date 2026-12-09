@@ -123,7 +123,7 @@ test('verifyTrainingCertificate requires matching id and recipient name', async 
   assert.equal(ok.recipientName, 'Sapna Nova');
   assert.equal(ok.program, 'Basic Nutrition, Hygiene, and Healthcare Activation');
   assert.equal(ok.issuedAt, '03-12-2026');
-  assert.equal(ok.documentType, 'TYLO Training Certificate');
+  assert.equal(ok.documentType, 'Training Certificate');
 
   const wrongName = await verifyTrainingCertificate({
     certificateId: 'TC-TRAIN-2026-00487',

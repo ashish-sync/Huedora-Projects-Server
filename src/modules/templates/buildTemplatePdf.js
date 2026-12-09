@@ -1,8 +1,9 @@
 /**
- * Build agreement/template PDF from a filled DOCX via Microsoft Word or LibreOffice.
+ * Build agreement/template PDF from a filled DOCX via LibreOffice (default) or Microsoft Word.
  * PDFKit reconstruction is used for legacy TEXT templates, and as a last-resort
  * fallback when Word/LibreOffice are not installed (set DOCX_PDF_REQUIRE_ENGINE=true
- * to hard-fail instead).
+ * to hard-fail instead). Prefer LibreOffice on servers for speed; set DOCX_PDF_ENGINE=msword
+ * when Word-first fidelity is required.
  */
 import { convertDocxBufferToPdf, docxPdfEngineLabel } from './docxToPdf.js';
 import { stampSignatureFooterOnPdf } from './pdfSignatureStamp.js';

@@ -10,7 +10,7 @@ import {
 } from './documentTypes.js';
 
 describe('documentTypes (DOC-01)', () => {
-  it('exposes the Document One picklist values including TYLO Training Certificate', () => {
+  it('exposes the Document One picklist values including Training Certificate', () => {
     assert.deepEqual([...DOCUMENT_TYPES], [
       'LEASE',
       'TEMPORARY_OWNERSHIP',
@@ -52,7 +52,7 @@ describe('documentTypes (DOC-01)', () => {
     assert.throws(() => assertDocumentType('BOGUS'), /must be one of/);
   });
 
-  it('skips Sender/Receiver PDF footer only for TYLO Training Certificate', () => {
+  it('skips Sender/Receiver PDF footer only for Training Certificate', () => {
     assert.equal(shouldStampAgreementSignatureFooter('LEASE'), true);
     assert.equal(shouldStampAgreementSignatureFooter('LETTER'), true);
     assert.equal(shouldStampAgreementSignatureFooter('TYLO_TRAINING_CERTIFICATE'), false);

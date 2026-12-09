@@ -41,7 +41,10 @@ export const WINWORD_CANDIDATES = [
 
 let cachedLibre = undefined;
 let cachedWord = undefined;
-let convertChain = Promise.resolve();
+/** Word COM must stay single-flight; LibreOffice uses per-job profiles and can overlap. */
+let wordConvertChain = Promise.resolve();
+let libreInFlight = 0;
+const LIBRE_MAX_PARALLEL = Math.max(1, Math.min(3, Number(process.env.DOCX_PDF_LIBRE_PARALLEL) || 2));
 
 function probeBinary(bin) {
   if (!bin) return false;
@@ -222,33 +225,72 @@ async function convertWithLibreOffice(docxBuffer, timeoutMs) {
 }
 
 /**
+ * Engine order for DOCX → PDF.
+ * Default `auto` prefers LibreOffice (faster headless) then Microsoft Word.
+ * Set DOCX_PDF_ENGINE=msword for Word-first fidelity on Windows desktops.
+ * @returns {Array<'libreoffice'|'msword'>}
+ */
+export function preferredDocxPdfEngines() {
+  const raw = String(process.env.DOCX_PDF_ENGINE || 'auto').trim().toLowerCase();
+  if (raw === 'msword' || raw === 'word' || raw === 'winword') return ['msword', 'libreoffice'];
+  if (raw === 'libreoffice' || raw === 'soffice' || raw === 'lo') return ['libreoffice', 'msword'];
+  return ['libreoffice', 'msword'];
+}
+
+async function runWordConvertSerialized(docxBuffer, timeoutMs) {
+  const run = () => convertWithMicrosoftWord(docxBuffer, timeoutMs);
+  const next = wordConvertChain.then(run, run);
+  wordConvertChain = next.then(
+    () => undefined,
+    () => undefined
+  );
+  return next;
+}
+
+async function runLibreConvertLimited(docxBuffer, timeoutMs) {
+  while (libreInFlight >= LIBRE_MAX_PARALLEL) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  libreInFlight += 1;
+  try {
+    return await convertWithLibreOffice(docxBuffer, timeoutMs);
+  } finally {
+    libreInFlight -= 1;
+  }
+}
+
+/**
  * @param {Buffer} docxBuffer
  * @param {{ timeoutMs?: number }} [opts]
  * @returns {Promise<{ buffer: Buffer, engine: 'msword'|'libreoffice' }|null>}
  */
 export async function convertDocxBufferToPdf(docxBuffer, opts = {}) {
   if (!Buffer.isBuffer(docxBuffer) || docxBuffer.length < 64) return null;
-  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 120_000;
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 90_000;
 
-  const run = async () => {
-    try {
-      const wordPdf = await convertWithMicrosoftWord(docxBuffer, timeoutMs);
-      if (wordPdf) return { buffer: wordPdf, engine: 'msword' };
-    } catch (err) {
-      console.warn('[docxToPdf] Microsoft Word convert failed:', err?.message || err);
-    }
-    const loPdf = await convertWithLibreOffice(docxBuffer, timeoutMs);
-    if (loPdf) return { buffer: loPdf, engine: 'libreoffice' };
-    return null;
-  };
-
-  const next = convertChain.then(run, run);
-  convertChain = next.then(
-    () => undefined,
-    () => undefined
-  );
   try {
-    return await next;
+    for (const engine of preferredDocxPdfEngines()) {
+      if (engine === 'libreoffice') {
+        if (!resolveLibreOfficeBinary()) continue;
+        try {
+          const loPdf = await runLibreConvertLimited(docxBuffer, timeoutMs);
+          if (loPdf) return { buffer: loPdf, engine: 'libreoffice' };
+        } catch (err) {
+          console.warn('[docxToPdf] LibreOffice convert failed:', err?.message || err);
+        }
+        continue;
+      }
+      if (engine === 'msword') {
+        if (!microsoftWordAvailable()) continue;
+        try {
+          const wordPdf = await runWordConvertSerialized(docxBuffer, timeoutMs);
+          if (wordPdf) return { buffer: wordPdf, engine: 'msword' };
+        } catch (err) {
+          console.warn('[docxToPdf] Microsoft Word convert failed:', err?.message || err);
+        }
+      }
+    }
+    return null;
   } catch (err) {
     if (err?.code === 'ENOENT') {
       cachedLibre = null;
@@ -260,7 +302,9 @@ export async function convertDocxBufferToPdf(docxBuffer, opts = {}) {
 }
 
 export function docxPdfEngineLabel() {
-  if (microsoftWordAvailable()) return 'msword';
-  if (resolveLibreOfficeBinary()) return 'libreoffice';
+  for (const engine of preferredDocxPdfEngines()) {
+    if (engine === 'libreoffice' && resolveLibreOfficeBinary()) return 'libreoffice';
+    if (engine === 'msword' && microsoftWordAvailable()) return 'msword';
+  }
   return 'pdfkit';
 }

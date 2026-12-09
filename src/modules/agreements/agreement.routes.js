@@ -27,7 +27,8 @@ import { resolveOrCreateContact } from '../contacts/contactIdentity.js';
 import { DocumentTemplate } from '../templates/template.model.js';
 import { SignatureMaster } from '../signatures/signature.model.js';
 import { previewStore } from '../templates/previewStore.js';
-import { nextSequence } from '../../utils/counters.js';
+import { nextAgreementNumber } from './agreementNumbering.js';
+import { normalizeDocumentType } from '../templates/documentTypes.js';
 import { writeAudit } from '../../utils/audit.js';
 import { notifyRmAgreementTerminated } from '../users/rmNotify.js';
 import { AssetEvent } from '../assets/assetEvent.model.js';
@@ -40,6 +41,7 @@ import { ensureRecipientShortCode, generateShortCode } from './recipientAccess.j
 import { buildAgreementPdfBuffer, pdfOptionsFromAgreement } from './agreementPdf.js';
 import { persistSignedAgreementPdf } from './agreementSignedDocument.js';
 import { captureAgreementAssetSnapshot, freezeAgreementAssetSnapshots } from './agreementAssetSnapshot.js';
+import { emailAgreementDocument, resolveAgreementRecipient } from './agreementEmail.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { uploadDir } from '../../config/paths.js';
 import { redactAgreement, redactAgreementList } from '../../utils/redactAgreement.js';
@@ -363,7 +365,8 @@ router.post(
     let bodyHtml = body.bodyHtml || '';
     let templateId = body.templateId || null;
     let documentSource = body.documentSource || (req.file ? 'UPLOAD' : 'TEMPLATE');
-    let type = body.type || 'LEASE';
+    let type =
+      normalizeDocumentType(body.type || body.documentType) || 'LEASE';
     let title = body.title || '';
     let signingType =
       body.signingType === 'NON_SIGNING' || body.signingType === 'non_signing'
@@ -394,7 +397,10 @@ router.post(
         );
       }
       bodyHtml = bodyHtml || tpl.bodyHtml;
-      type = body.type || tpl.agreementType || type;
+      type =
+        normalizeDocumentType(
+          body.type || body.documentType || tpl.documentType || tpl.agreementType
+        ) || type;
       title = title || tpl.name;
       documentSource = 'TEMPLATE';
       if (tpl.signingType === 'NON_SIGNING' || tpl.signingType === 'SIGNING') {
@@ -453,7 +459,7 @@ router.post(
     ];
 
     const agreement = await Agreement.create({
-      agreementNumber: await nextSequence('agreementNumber', 'AGR'),
+      agreementNumber: await nextAgreementNumber(type),
       type,
       title,
       partyName,
@@ -566,14 +572,14 @@ router.post(
       });
     }
 
-    // Delivery stubs (email/SMS). queued + activity logged; SMTP/SMS providers wired later
+    // Email/SMS preference is stored; SMTP send happens on /send (and /email) via Email Centre.
     const deliveryNotes = [];
     if (deliverEmail && partyEmail) {
       agreement.deliveryStatus = {
         ...agreement.deliveryStatus,
-        email: env.smtpEnabled ? 'SENT' : 'QUEUED',
+        email: 'QUEUED',
       };
-      deliveryNotes.push(`Email → ${partyEmail} (${agreement.deliveryStatus.email})`);
+      deliveryNotes.push(`Email → ${partyEmail} (will send when the document is sent)`);
     }
     if (deliverSms && partyMobile) {
       agreement.deliveryStatus = {
@@ -774,11 +780,136 @@ router.post(
       module: 'documents',
     });
 
+    let emailDelivery = null;
+    const recipient = resolveAgreementRecipient(agreement);
+    if (recipient.email) {
+      try {
+        emailDelivery = await emailAgreementDocument({
+          agreement,
+          actor: req.user,
+          requestMeta: { ip: req.ip, userAgent: req.headers['user-agent'] },
+          processNow: true,
+        });
+        if (emailDelivery?.ok) {
+          agreement.deliveryStatus = {
+            ...agreement.deliveryStatus,
+            email: emailDelivery.queue?.sent > 0 ? 'SENT' : 'QUEUED',
+          };
+          await agreement.save();
+          await logActivity(
+            agreement._id,
+            req,
+            'EMAIL_SENT',
+            `Document emailed to ${emailDelivery.to}${
+              emailDelivery.queue?.sent > 0 ? '' : ' (queued in Email Centre)'
+            }`
+          );
+        } else if (emailDelivery?.skipped) {
+          await logActivity(
+            agreement._id,
+            req,
+            'EMAIL_SKIPPED',
+            `Email not sent (${emailDelivery.reason}). Use Email Centre SMTP settings, then Email document.`
+          );
+        }
+      } catch (err) {
+        await logActivity(
+          agreement._id,
+          req,
+          'EMAIL_FAILED',
+          `Email failed: ${String(err?.message || err).slice(0, 240)}`
+        );
+        emailDelivery = { ok: false, error: String(err?.message || err) };
+      }
+    }
+
     res.json({
       data: {
         ...redactAgreement(agreement),
         recipientAccessToken: token,
         recipientShortCode: agreement.recipientShortCode || null,
+        emailDelivery,
+      },
+    });
+  })
+);
+
+/** Email the document recipient via Email Centre SMTP (any document type). */
+router.post(
+  '/:id/email',
+  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  asyncHandler(async (req, res) => {
+    let agreement = await Agreement.findOne({ _id: req.params.id, isDeleted: false });
+    if (!agreement) throw new AppError('Agreement not found', 404);
+
+    const recipient = resolveAgreementRecipient(agreement);
+    if (!recipient.email) {
+      throw new AppError(
+        'This document has no recipient email. Add an email on the party or contact first.',
+        400,
+        'VALIDATION_ERROR'
+      );
+    }
+
+    // Ensure a shareable link exists when the envelope has already been released.
+    if (['SENT', 'PARTIALLY_SIGNED'].includes(agreement.status)) {
+      if (!agreement.recipientAccessToken) {
+        agreement.recipientAccessToken = randomBytes(24).toString('hex');
+      }
+      agreement = await ensureRecipientShortCode(agreement);
+      await agreement.save();
+    }
+
+    const emailDelivery = await emailAgreementDocument({
+      agreement,
+      actor: req.user,
+      requestMeta: { ip: req.ip, userAgent: req.headers['user-agent'] },
+      customMessage: req.body?.message || '',
+      processNow: true,
+    });
+
+    if (!emailDelivery?.ok) {
+      const reason = emailDelivery?.reason || 'unknown';
+      if (reason === 'smtp_not_configured') {
+        throw new AppError('SMTP is not fully configured in Email Centre', 400, 'SMTP_NOT_CONFIGURED');
+      }
+      if (reason === 'email_centre_disabled') {
+        throw new AppError(
+          'Email Centre processing is turned off. Turn it on under Email Centre Home first.',
+          400,
+          'EMAIL_DISABLED'
+        );
+      }
+      throw new AppError('Could not email this document', 400, 'EMAIL_FAILED');
+    }
+
+    agreement.deliveryStatus = {
+      ...agreement.deliveryStatus,
+      email: emailDelivery.queue?.sent > 0 ? 'SENT' : 'QUEUED',
+    };
+    await agreement.save();
+    await logActivity(
+      agreement._id,
+      req,
+      'EMAIL_SENT',
+      `Document emailed to ${emailDelivery.to}${
+        emailDelivery.queue?.sent > 0 ? '' : ' (queued in Email Centre)'
+      }`
+    );
+    await writeAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'AGREEMENT.EMAIL',
+      entityType: 'Agreement',
+      entityId: agreement._id,
+      after: { to: emailDelivery.to, deliveryId: emailDelivery.deliveryId },
+      requestId: req.requestId,
+    });
+
+    res.json({
+      data: {
+        ...redactAgreement(agreement),
+        emailDelivery,
       },
     });
   })

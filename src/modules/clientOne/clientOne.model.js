@@ -32,6 +32,11 @@ export const ClientOneAccess = defineCollection('client_one_access', {
    */
   campBookers: null,
   /**
+   * Visibility Matrix — which Client One modules each hierarchy tier can see.
+   * Shape: { zonal|regional|area|territory: { dashboard, campTracker, … } }
+   */
+  moduleVisibility: null,
+  /**
    * Optional device booking HQ/City restrictions for this programme access.
    * Empty = inherit all client-authorised locations (may only narrow, never expand).
    * Shape: [{ hqId, cityId, hqName, cityName }]

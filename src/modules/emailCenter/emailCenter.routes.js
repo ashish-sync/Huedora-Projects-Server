@@ -3,6 +3,7 @@ import { PERMISSIONS } from '../../config/constants.js';
 import { authenticate, requireAdmin, requirePermission } from '../../middleware/auth.js';
 import { asyncHandler } from '../../utils/helpers.js';
 import {
+  composeDirectEmail,
   getEmailCenterOverview,
   getEmailCenterSettings,
   listEmailDeliveries,
@@ -17,8 +18,31 @@ import {
 
 const router = Router();
 const canManageEmailCenter = requirePermission(PERMISSIONS.ALL);
+/** Document One / Contact Directory staff can compose to a contact without full Email Centre admin. */
+const canComposeDirect = requirePermission(PERMISSIONS.AGREEMENTS_WRITE);
 
 router.use(authenticate);
+
+router.post(
+  '/compose',
+  canComposeDirect,
+  asyncHandler(async (req, res) => {
+    const data = await composeDirectEmail({
+      to: req.body?.to,
+      subject: req.body?.subject,
+      message: req.body?.message,
+      recipientName: req.body?.recipientName,
+      contactId: req.body?.contactId,
+      agreementId: req.body?.agreementId,
+      source: req.body?.source,
+      processNow: req.body?.processNow !== false,
+      actor: req.user,
+      requestMeta: requestMeta(req),
+    });
+    res.json({ data });
+  })
+);
+
 router.use(canManageEmailCenter);
 
 function requestMeta(req) {

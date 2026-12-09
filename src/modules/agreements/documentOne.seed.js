@@ -2,7 +2,7 @@ import { v4 as uuid } from 'uuid';
 import { User } from '../users/user.model.js';
 import { Contact } from '../contacts/contact.model.js';
 import { DocumentTemplate } from '../templates/template.model.js';
-import { nextSequence } from '../../utils/counters.js';
+import { nextAgreementNumber } from './agreementNumbering.js';
 import {
   Agreement,
   AgreementActivity,
@@ -90,7 +90,7 @@ export async function ensureDocumentOneDemo() {
   const actorId = actor?._id || null;
 
   const agreement = await Agreement.create({
-    agreementNumber: await nextSequence('agreementNumber', 'AGR'),
+    agreementNumber: await nextAgreementNumber('LEASE'),
     type: 'LEASE',
     title: DOCUMENT_ONE_DEMO.title,
     partyName: DOCUMENT_ONE_DEMO.partyName,

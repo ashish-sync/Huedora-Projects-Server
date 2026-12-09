@@ -73,6 +73,65 @@ export function normalizeCampBookers(raw) {
   return out;
 }
 
+/**
+ * Modules shown in User Base → Visibility Matrix (tier × module).
+ * Programme-level Portal permissions still act as the master switch.
+ */
+export const MODULE_VISIBILITY_FEATURE_KEYS = [
+  'dashboard',
+  'campTracker',
+  'deviceBooking',
+  'mis',
+  'campRequestLink',
+  'invoices',
+  'poUpload',
+  'clinicInsights',
+];
+
+export const MODULE_VISIBILITY_FEATURE_LABELS = Object.freeze({
+  dashboard: 'Operations Overview',
+  campTracker: 'Camps',
+  deviceBooking: 'Booking',
+  mis: 'Reports',
+  campRequestLink: 'User Base',
+  invoices: 'Incoming Docs',
+  poUpload: 'Outgoing Docs',
+  clinicInsights: 'Clinic Insights',
+});
+
+function defaultTierModuleVisibility() {
+  const row = {};
+  for (const key of MODULE_VISIBILITY_FEATURE_KEYS) row[key] = true;
+  return row;
+}
+
+export const DEFAULT_MODULE_VISIBILITY = Object.freeze({
+  zonal: Object.freeze(defaultTierModuleVisibility()),
+  regional: Object.freeze(defaultTierModuleVisibility()),
+  area: Object.freeze(defaultTierModuleVisibility()),
+  territory: Object.freeze(defaultTierModuleVisibility()),
+});
+
+export function normalizeModuleVisibility(raw) {
+  const out = {
+    zonal: { ...DEFAULT_MODULE_VISIBILITY.zonal },
+    regional: { ...DEFAULT_MODULE_VISIBILITY.regional },
+    area: { ...DEFAULT_MODULE_VISIBILITY.area },
+    territory: { ...DEFAULT_MODULE_VISIBILITY.territory },
+  };
+  if (!raw || typeof raw !== 'object') return out;
+  for (const tier of CAMP_BOOKER_KEYS) {
+    const src = raw[tier];
+    if (!src || typeof src !== 'object') continue;
+    for (const key of MODULE_VISIBILITY_FEATURE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(src, key)) {
+        out[tier][key] = src[key] !== false;
+      }
+    }
+  }
+  return out;
+}
+
 /** Map member.level → camp booker key (null = main programme login). */
 export function resolveCampBookerKey(member = null) {
   if (!member || !member._id) return null;
@@ -84,12 +143,35 @@ export function resolveCampBookerKey(member = null) {
   return null;
 }
 
+/**
+ * Programme features ∩ tier Visibility Matrix.
+ * Main / preview / non-member sessions keep full programme features.
+ */
+export function resolveEffectiveFeatures(access, member = null) {
+  const programme = normalizeClientOneFeatures(access?.features);
+  const tierKey = resolveCampBookerKey(member);
+  if (!tierKey) return programme;
+  const matrix = normalizeModuleVisibility(access?.moduleVisibility);
+  const tier = matrix[tierKey] || DEFAULT_MODULE_VISIBILITY[tierKey];
+  const out = { ...programme };
+  for (const key of MODULE_VISIBILITY_FEATURE_KEYS) {
+    if (programme[key] === false) {
+      out[key] = false;
+      continue;
+    }
+    out[key] = tier[key] !== false;
+  }
+  return out;
+}
+
 export function canBookCamps(access, member = null) {
   const key = resolveCampBookerKey(member);
   // Main Client One login: portal Device booking permission is enough.
   if (!key) return true;
   const bookers = normalizeCampBookers(access?.campBookers);
-  return bookers[key] !== false;
+  if (bookers[key] === false) return false;
+  const effective = resolveEffectiveFeatures(access, member);
+  return effective.deviceBooking !== false;
 }
 
 export function assertCanBookCamps(access, member = null) {
@@ -103,11 +185,11 @@ export function assertCanBookCamps(access, member = null) {
   return true;
 }
 
-export function assertClientOneFeature(access, featureKey) {
-  const features = normalizeClientOneFeatures(access?.features);
+export function assertClientOneFeature(access, featureKey, member = null) {
   if (!CLIENT_ONE_FEATURE_KEYS.includes(featureKey)) {
     throw new AppError('Unknown Client One feature', 400, 'VALIDATION_ERROR');
   }
+  const features = resolveEffectiveFeatures(access, member);
   if (features[featureKey] === false) {
     throw new AppError('This feature is not enabled for your programme', 403, 'FEATURE_DISABLED');
   }

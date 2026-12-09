@@ -134,7 +134,7 @@ async function requireClientOneSession(req, _res, next) {
 function requireFeature(featureKey) {
   return (req, _res, next) => {
     try {
-      assertClientOneFeature(req.clientOne.access, featureKey);
+      assertClientOneFeature(req.clientOne.access, featureKey, req.clientOne.member);
       next();
     } catch (err) {
       next(err);
@@ -661,6 +661,103 @@ router.get(
     }
     const data = await listClientHqs(clientId, { includeInactive: false });
     res.json({ data });
+  }),
+);
+
+/* ── Visibility Matrix (tier × module) ──────────────────────── */
+
+router.get(
+  '/module-visibility',
+  requireClientOneSession,
+  requireFeature('campRequestLink'),
+  asyncHandler(async (req, res) => {
+    const { actorCapabilities } = await import('./clientOne.members.js');
+    const {
+      normalizeModuleVisibility,
+      MODULE_VISIBILITY_FEATURE_KEYS,
+      MODULE_VISIBILITY_FEATURE_LABELS,
+      CAMP_BOOKER_KEYS,
+    } = await import('./clientOne.features.js');
+    const session = {
+      access: req.clientOne.access,
+      member: req.clientOne.member,
+      isPreview: req.clientOne.isPreview,
+    };
+    const caps = actorCapabilities(session);
+    const canEdit = caps.canManage && ['programme', 'ho', 'zonal', 'preview'].includes(caps.role);
+    res.json({
+      data: {
+        moduleVisibility: normalizeModuleVisibility(req.clientOne.access?.moduleVisibility),
+        tiers: CAMP_BOOKER_KEYS,
+        modules: MODULE_VISIBILITY_FEATURE_KEYS.map((key) => ({
+          key,
+          label: MODULE_VISIBILITY_FEATURE_LABELS[key] || key,
+        })),
+        capabilities: {
+          canManage: caps.canManage,
+          canEdit,
+          role: caps.role,
+        },
+      },
+    });
+  }),
+);
+
+router.patch(
+  '/module-visibility',
+  requireClientOneSession,
+  requireFeature('campRequestLink'),
+  asyncHandler(async (req, res) => {
+    const { actorCapabilities } = await import('./clientOne.members.js');
+    const {
+      normalizeModuleVisibility,
+      MODULE_VISIBILITY_FEATURE_KEYS,
+      MODULE_VISIBILITY_FEATURE_LABELS,
+      CAMP_BOOKER_KEYS,
+    } = await import('./clientOne.features.js');
+    const session = {
+      access: req.clientOne.access,
+      member: req.clientOne.member,
+      isPreview: req.clientOne.isPreview,
+    };
+    const caps = actorCapabilities(session);
+    const canEdit = caps.canManage && ['programme', 'ho', 'zonal', 'preview'].includes(caps.role);
+    if (!canEdit) {
+      throw new AppError('Only Zonal / programme admins can edit the Visibility Matrix', 403, 'FORBIDDEN');
+    }
+    const access = req.clientOne.access;
+    access.moduleVisibility = normalizeModuleVisibility(req.body?.moduleVisibility);
+    await access.save();
+    await writeAudit({
+      action: 'CLIENT_ONE.MODULE_VISIBILITY',
+      entityType: 'client_one_access',
+      entityId: access._id,
+      after: { moduleVisibility: access.moduleVisibility },
+      source: 'UI',
+      actorType: 'USER',
+      actorEmail: caps.role === 'preview'
+        ? (req.user?.email || 'preview')
+        : (req.clientOne.member?._id
+          ? `client-one-member:${req.clientOne.member._id}`
+          : `client-one:${access.accessId}`),
+      ip: req.ip,
+      requestId: req.requestId,
+    });
+    res.json({
+      data: {
+        moduleVisibility: normalizeModuleVisibility(access.moduleVisibility),
+        tiers: CAMP_BOOKER_KEYS,
+        modules: MODULE_VISIBILITY_FEATURE_KEYS.map((key) => ({
+          key,
+          label: MODULE_VISIBILITY_FEATURE_LABELS[key] || key,
+        })),
+        capabilities: {
+          canManage: caps.canManage,
+          canEdit,
+          role: caps.role,
+        },
+      },
+    });
   }),
 );
 

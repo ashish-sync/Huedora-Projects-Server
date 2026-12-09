@@ -55,7 +55,7 @@ export async function verifyTrainingCertificate({ certificateId, recipientName }
     recipientName: String(agreement.partyName || '').trim(),
     program: String(agreement.certificateProgram || agreement.title || '').trim(),
     issuedAt,
-    documentType: 'TYLO Training Certificate',
+    documentType: 'Training Certificate',
     verifyPath: `/proof?id=${encodeURIComponent(normalizeCertificateId(agreement.certificateId))}`,
   };
 }
