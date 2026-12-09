@@ -23,15 +23,21 @@ export async function verifyTrainingCertificate({ certificateId, recipientName }
     return { ...UNABLE };
   }
 
+  // Prefer $ne:true so Mongo docs missing isDeleted still match (exact false does not).
+  const notDeleted = { isDeleted: { $ne: true } };
   const agreement =
     (await Agreement.findOne({
       certificateId: id,
-      isDeleted: false,
+      ...notDeleted,
     })) ||
     (await Agreement.findOne({
       agreementNumber: id,
       type: 'TYLO_TRAINING_CERTIFICATE',
-      isDeleted: false,
+      ...notDeleted,
+    })) ||
+    (await Agreement.findOne({
+      agreementNumber: id,
+      ...notDeleted,
     }));
 
   if (!agreement) {
