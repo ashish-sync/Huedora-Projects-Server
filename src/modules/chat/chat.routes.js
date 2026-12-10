@@ -3,7 +3,7 @@ import fs from 'fs';
 import multer from 'multer';
 import { randomUUID } from 'crypto';
 import path from 'path';
-import { authenticate } from '../../middleware/auth.js';
+import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { asyncHandler, paginated, AppError } from '../../utils/helpers.js';
 import { uploadDir } from '../../config/paths.js';
@@ -28,7 +28,8 @@ import {
 
 const router = Router();
 router.use(authenticate);
-// Internal employee chat: available uniformly to every authenticated Tylo One user.
+// Gate Chat behind RBAC while allowing any active Tylo One permission holder (not just dashboards/notifications).
+router.use(requirePermission(...Object.values(PERMISSIONS)));
 
 /**
  * Chat is HTTP-polled today. Any future WebSocket subscribe/join must call
