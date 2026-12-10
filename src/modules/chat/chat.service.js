@@ -155,8 +155,7 @@ export async function listDirectory(currentUserId, { q = '' } = {}) {
     isActive: { $ne: false },
   })
     .select('fullName email username designation isActive')
-    .sort({ fullName: 1 })
-    .limit(DIRECTORY_LIMIT);
+    .sort({ fullName: 1 });
 
   return rows
     .map(serializeDirectoryUser)
@@ -165,7 +164,8 @@ export async function listDirectory(currentUserId, { q = '' } = {}) {
       if (!query) return true;
       const hay = `${user.fullName} ${user.email} ${user.designation}`.toLowerCase();
       return hay.includes(query);
-    });
+    })
+    .slice(0, DIRECTORY_LIMIT);
 }
 
 export async function listConversationsForUser(userId) {

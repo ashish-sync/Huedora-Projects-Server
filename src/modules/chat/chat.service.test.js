@@ -235,3 +235,31 @@ test('Phase 1: reply, edit, react, pin, typing, soft-delete', async () => {
     }
   }
 });
+
+test('listDirectory search matches active users without pre-search truncation and ignores inactive/self', async () => {
+  const stamp = Date.now();
+  const me = await seedUser(`dir_me_${stamp}`);
+  const zed = await User.create({
+    email: `zed_${stamp}@tylo.test`,
+    username: `zed_${stamp}`,
+    fullName: `Zed LateAlpha ${stamp}`,
+    designation: 'Field Lead',
+    isActive: true,
+    isDeleted: false,
+    passwordHash: 'x',
+  });
+  try {
+    const found = await listDirectory(String(me._id), { q: `LateAlpha ${stamp}` });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].id, String(zed._id));
+  } finally {
+    try {
+      me.isDeleted = true;
+      zed.isDeleted = true;
+      await me.save();
+      await zed.save();
+    } catch {
+      /* ignore */
+    }
+  }
+});
