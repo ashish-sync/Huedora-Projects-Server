@@ -4,6 +4,7 @@
  */
 
 import { parseTimeToMinutes } from './campOps.helpers.js';
+import { EXECUTOR_GPS_RADIUS_M, distanceMeters as gpsDistanceMeters } from './campExecute.service.js';
 import { istMinutesOfDay, istTodayIso } from './istTime.js';
 import {
   isExecutionCancellationStatus,
@@ -91,6 +92,39 @@ function resolveInSelfieMeta(camp = {}) {
   };
 }
 
+/**
+ * Where the In Selfie was taken relative to the clinic.
+ *
+ * The selfie's GPS is checked against the clinic when it is uploaded. If the camp had no
+ * coordinates at that moment (geotagged later), that check never ran (withinRadius null), so
+ * check it now against the camp's current coordinates. A stored result is always respected.
+ */
+function resolveSelfieLocation(camp, gps, clinicGps) {
+  if (!gps) return { checked: false, hasSelfieGps: false };
+  if (gps.withinRadius === true || gps.withinRadius === false) {
+    const d = Number(gps.distanceMeters);
+    return {
+      checked: true,
+      hasSelfieGps: true,
+      withinRadius: gps.withinRadius,
+      distanceMeters: gps.distanceMeters != null && Number.isFinite(d) ? Math.round(d) : null,
+      checkedLater: false,
+    };
+  }
+  const lat = gps.latitude == null || gps.latitude === '' ? NaN : Number(gps.latitude);
+  const lng = gps.longitude == null || gps.longitude === '' ? NaN : Number(gps.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { checked: false, hasSelfieGps: false };
+  if (!clinicGps) return { checked: false, hasSelfieGps: true };
+  const distance = Math.round(gpsDistanceMeters(Number(camp.latitude), Number(camp.longitude), lat, lng));
+  return {
+    checked: true,
+    hasSelfieGps: true,
+    withinRadius: distance <= EXECUTOR_GPS_RADIUS_M,
+    distanceMeters: distance,
+    checkedLater: true,
+  };
+}
+
 function buildException(code, detail = '') {
   return {
     code,
@@ -112,6 +146,7 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
   const inTime = trim(camp.inTime);
   const punctuality = resolvePunctuality(camp.startTime, inTime || null);
 
+  const selfieLocation = resolveSelfieLocation(camp, selfie.gps, clinicGps);
   const exceptions = [];
 
   // GPS Unavailable — system/data issue when clinic coords missing.
@@ -123,11 +158,11 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
   }
 
   // GPS Mismatch — selfie present but outside radius.
-  if (selfie.hasSelfie && clinicGps && selfie.gps && selfie.gps.withinRadius === false) {
-    const meters = Number(selfie.gps.distanceMeters);
+  if (selfie.hasSelfie && clinicGps && selfieLocation.checked && selfieLocation.withinRadius === false) {
+    const meters = selfieLocation.distanceMeters;
     const detail = Number.isFinite(meters)
-      ? `HCW is ${Math.round(meters)} m from the clinic (outside 250 m)`
-      : 'HCW selfie GPS is outside the 250 m camp radius';
+      ? `HCW is ${meters} m from the clinic (outside ${EXECUTOR_GPS_RADIUS_M} m)`
+      : `HCW selfie GPS is outside the ${EXECUTOR_GPS_RADIUS_M} m camp radius`;
     exceptions.push(buildException(MONITORING_EXCEPTION.GPS_MISMATCH, detail));
   }
 
@@ -159,21 +194,18 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
   } else if (!selfie.hasSelfie) {
     locationStatus = 'pending';
     locationLabel = 'Awaiting selfie';
-  } else if (selfie.gps && selfie.gps.withinRadius === true) {
+  } else if (selfieLocation.checked && selfieLocation.withinRadius === true) {
     locationStatus = 'matched';
-    distanceMeters = Number.isFinite(Number(selfie.gps.distanceMeters))
-      ? Math.round(Number(selfie.gps.distanceMeters))
-      : null;
+    distanceMeters = selfieLocation.distanceMeters;
     locationLabel = distanceMeters != null ? `Matched · ${distanceMeters} m` : 'Matched';
-  } else if (selfie.gps && selfie.gps.withinRadius === false) {
+  } else if (selfieLocation.checked && selfieLocation.withinRadius === false) {
     locationStatus = 'mismatch';
-    distanceMeters = Number.isFinite(Number(selfie.gps.distanceMeters))
-      ? Math.round(Number(selfie.gps.distanceMeters))
-      : null;
+    distanceMeters = selfieLocation.distanceMeters;
     locationLabel = distanceMeters != null ? `Mismatch · ${distanceMeters} m` : 'Mismatch';
   } else {
-    locationStatus = 'pending';
-    locationLabel = 'Pending verification';
+    // Selfie exists but carried no GPS, so it cannot be compared with the clinic.
+    locationStatus = 'no_selfie_gps';
+    locationLabel = 'No GPS on selfie';
   }
 
   let attendanceStatus = 'awaiting';
@@ -214,6 +246,7 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
     hcwContactId: camp.hcwContactId || null,
     hcwName: camp.hcwName || '',
     hcwCategory: camp.hcwCategory || '',
+    doctorName: trim(camp.doctorName),
     scheduledStartTime: camp.startTime || '',
     campDate: String(camp.campDate || '').slice(0, 10),
     inTime: inTime,
@@ -224,6 +257,7 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
     locationStatus,
     locationLabel,
     distanceMeters,
+    locationCheckedLater: Boolean(selfieLocation.checkedLater),
     attendanceStatus,
     attendanceLabel,
     exceptions,

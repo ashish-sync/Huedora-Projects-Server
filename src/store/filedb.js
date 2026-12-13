@@ -372,10 +372,13 @@ class Query {
         }
       }
       const { data } = await queryCollection(this.model.modelName, {
+        count: false,
         filter: this.filter,
         sort,
         skip: this._skip,
-        limit: this._limit,
+        // Mongo semantics: find().limit(0) means "no limit" (queryCollection's
+        // limit: 0 is count-only).
+        limit: this._limit === 0 ? null : this._limit,
         projection: this._populate.length ? null : projection,
         maxTimeMS: this._maxTimeMS || undefined,
       });
@@ -462,6 +465,7 @@ async function loadDocsByIds(name, ids = []) {
 
   if (getPersistenceMode() === 'mongo') {
     const { data } = await queryCollection(name, {
+      count: false,
       filter: { _id: { $in: unique } },
       limit: unique.length,
     });
@@ -670,7 +674,7 @@ export function defineCollection(name, defaults = {}) {
     async findOneAndUpdate(filter, update, opts = {}) {
       const clearKeys = clearKeysFromUpdate(update);
       if (getPersistenceMode() === 'mongo') {
-        const { data } = await queryCollection(name, { filter, limit: 1 });
+        const { data } = await queryCollection(name, { count: false, filter, limit: 1 });
         if (!data[0]) {
           if (opts.upsert) {
             return model.create({ ...filter, ...(update.$set || update) });
@@ -739,7 +743,7 @@ export function defineCollection(name, defaults = {}) {
     async updateOne(filter, update) {
       const clearKeys = clearKeysFromUpdate(update);
       if (getPersistenceMode() === 'mongo') {
-        const { data } = await queryCollection(name, { filter, limit: 1 });
+        const { data } = await queryCollection(name, { count: false, filter, limit: 1 });
         if (!data[0]) return { matchedCount: 0, modifiedCount: 0 };
         const next = materializeUnsetKeys(applyUpdate(clone(data[0]), update), update);
         await upsertDocument(name, next, { clearKeys });
@@ -757,7 +761,7 @@ export function defineCollection(name, defaults = {}) {
     async updateMany(filter, update) {
       const clearKeys = clearKeysFromUpdate(update);
       if (getPersistenceMode() === 'mongo') {
-        const { data } = await queryCollection(name, { filter });
+        const { data } = await queryCollection(name, { count: false, filter });
         if (!data.length) return { matchedCount: 0, modifiedCount: 0 };
         const changed = data.map((row) => materializeUnsetKeys(applyUpdate(clone(row), update), update));
         await bulkUpsertDocuments(name, changed, { clearKeys });
@@ -780,7 +784,7 @@ export function defineCollection(name, defaults = {}) {
     },
     async deleteOne(filter = {}) {
       if (getPersistenceMode() === 'mongo') {
-        const { data } = await queryCollection(name, { filter, limit: 1 });
+        const { data } = await queryCollection(name, { count: false, filter, limit: 1 });
         if (!data[0]) return { deletedCount: 0 };
         await deleteDocument(name, data[0]._id);
         invalidateIdIndex(name);

@@ -73,6 +73,10 @@ test('internal chat DM flow: directory, start, send, read, unread', async () => 
     const mine = listed.find((row) => row.id === conversation.id);
     assert.ok(mine);
     assert.match(String(mine.lastMessagePreview), /Hi Alice|Hello Bob/);
+    // Per-conversation unread: each side has the other's one message unread.
+    assert.equal(mine.unreadCount, 1);
+    const bobsView = (await listConversationsForUser(bobId)).find((row) => row.id === conversation.id);
+    assert.equal(bobsView.unreadCount, 1);
 
     const unreadBefore = await unreadTotalForUser(aliceId);
     assert.ok(unreadBefore >= 1);

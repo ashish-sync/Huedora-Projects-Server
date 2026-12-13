@@ -475,6 +475,11 @@ async function main() {
         console.log('[heavy-queue] pump started on web process');
       })
       .catch((err) => console.warn('[heavy-queue] pump failed to start:', err?.message || err));
+    import('./modules/whatsapp/engine/pump.js')
+      .then(({ startWhatsAppPump }) => {
+        if (startWhatsAppPump()) console.log('[whatsapp] outbox/webhook pump started on web process');
+      })
+      .catch((err) => console.warn('[whatsapp] pump failed to start:', err?.message || err));
     import('./modules/emailCenter/emailCenter.service.js')
       .then(async ({ ensureEmailCenterDefaults, ensureEmailQueuePump }) => {
         await ensureEmailCenterDefaults();

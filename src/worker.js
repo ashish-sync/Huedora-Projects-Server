@@ -34,6 +34,13 @@ async function main() {
     console.error('[worker] media requeue failed:', err?.message || err);
   }
 
+  try {
+    const { startWhatsAppPump } = await import('./modules/whatsapp/engine/pump.js');
+    if (startWhatsAppPump()) console.log('[worker] whatsapp pump started');
+  } catch (err) {
+    console.error('[worker] whatsapp pump failed to start:', err?.message || err);
+  }
+
   ensureHeavyJobPump();
   await drainHeavyJobs({ limit: 5 });
 

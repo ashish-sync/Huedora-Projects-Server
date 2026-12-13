@@ -1,6 +1,7 @@
 import fs from 'fs';
 import multer from 'multer';
 import { multerStoredUploadFileName } from './uploadKeys.js';
+import { withImageSizeLimit } from './media/enforceImageMaxBytes.js';
 
 /**
  * Multer storage: local disk only.
@@ -20,9 +21,11 @@ export function createUploadStorage({
   void skipR2;
   void skipMediaPipeline;
 
+  // Images over 1 MB are compressed in place before the route sees them.
+  const limited = withImageSizeLimit(disk);
   return {
     _handleFile(req, file, cb) {
-      disk._handleFile(req, file, (err, info) => {
+      limited._handleFile(req, file, (err, info) => {
         if (err) return cb(err);
         if (info) {
           info.mediaFinalized = false;

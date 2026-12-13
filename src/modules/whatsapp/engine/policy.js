@@ -1,0 +1,188 @@
+/**
+ * Send policy (ADR-007 / ADR-008 / ADR-012). Pure functions — no I/O — so every rule is
+ * unit-tested and identical for UI sends, campaigns and automations.
+ */
+import { LIMITS, MESSAGE_TYPE, PURPOSE, RECIPIENT_SOURCE, WA_ERROR } from '../whatsapp.constants.js';
+import { renderTemplateText } from '../templates.service.js';
+
+export class PolicyViolation extends Error {
+  constructor(code, message, { status = 422, field = null } = {}) {
+    super(message);
+    this.name = 'PolicyViolation';
+    this.code = code;
+    this.status = status;
+    this.field = field;
+  }
+}
+
+function deny(code, message) {
+  return { allowed: false, code, reason: message };
+}
+
+/**
+ * @param {object} p
+ * @param {object} p.settings          whatsapp_settings
+ * @param {object} p.waContact         whatsapp_contacts row
+ * @param {boolean} p.windowOpen       24 h service window open for this conversation
+ * @param {string} p.recipientSource   directory | inbound | user | external
+ * @param {string} p.purpose
+ * @param {string} p.type              text | template
+ * @param {object|null} p.template     whatsapp_templates row (type=template)
+ * @param {object|null} p.attestation  { basis, evidence } supplied by the sender
+ * @param {boolean} p.canSendExternal  actor holds whatsapp:send-external (or is a trusted system caller)
+ */
+export function evaluateSendPolicy({
+  settings,
+  waContact,
+  windowOpen,
+  recipientSource,
+  purpose,
+  type,
+  template = null,
+  attestation = null,
+  canSendExternal = false,
+}) {
+  if (!settings?.enabled) {
+    return deny(WA_ERROR.DISABLED, 'WhatsApp sending is switched off in WhatsApp Centre settings');
+  }
+  if (waContact?.erasedAt) {
+    return deny(WA_ERROR.ERASED, 'This person asked for their data to be erased; they cannot be messaged');
+  }
+
+  // Free-form content is only allowed inside the customer service window (Meta rule).
+  if (type === MESSAGE_TYPE.TEXT && !windowOpen) {
+    return deny(
+      WA_ERROR.SERVICE_WINDOW_CLOSED,
+      'The 24-hour reply window is closed. Send an approved template instead.',
+    );
+  }
+
+  // Replies inside a window the person opened are always allowed (even after STOP they wrote to us).
+  const isServiceReply = windowOpen && purpose === PURPOSE.SERVICE;
+
+  if (purpose === PURPOSE.SERVICE && !windowOpen) {
+    return deny(
+      WA_ERROR.SERVICE_WINDOW_CLOSED,
+      'Service replies need an open 24-hour window. Choose a transactional template instead.',
+    );
+  }
+
+  if (!isServiceReply && waContact?.optedOut) {
+    return deny(WA_ERROR.OPTED_OUT, 'This person opted out of WhatsApp messages');
+  }
+
+  if (recipientSource === RECIPIENT_SOURCE.EXTERNAL && !isServiceReply) {
+    if (!canSendExternal) {
+      return deny(
+        WA_ERROR.EXTERNAL_NOT_ALLOWED,
+        'This number is not in the Contact Directory. You need the "Send to External Numbers" permission.',
+      );
+    }
+  }
+
+  if (purpose === PURPOSE.MARKETING) {
+    const c = waContact?.consents?.marketing;
+    if (!c || c.status !== 'granted') {
+      return deny(WA_ERROR.CONSENT_REQUIRED, 'Marketing messages need a recorded marketing opt-in');
+    }
+  } else if (
+    recipientSource === RECIPIENT_SOURCE.EXTERNAL
+    && !isServiceReply
+    && purpose !== PURPOSE.AUTHENTICATION
+  ) {
+    const recorded = waContact?.consents?.[purpose]?.status === 'granted';
+    if (!recorded && !attestation?.basis) {
+      return deny(
+        WA_ERROR.CONSENT_REQUIRED,
+        'Confirm how this person agreed to receive WhatsApp messages before messaging an external number',
+      );
+    }
+  }
+
+  if (type === MESSAGE_TYPE.TEMPLATE) {
+    if (!template) return deny(WA_ERROR.TEMPLATE_NOT_FOUND, 'Template not found. Sync templates and try again.');
+    if (template.status !== 'APPROVED' || template.remoteMissingAt) {
+      return deny(WA_ERROR.TEMPLATE_NOT_APPROVED, `Template "${template.name}" is not approved by Meta`);
+    }
+    // A utility template sent as marketing is allowed (stricter purpose); the reverse is not.
+    if (purpose !== PURPOSE.MARKETING && template.category === 'MARKETING') {
+      return deny(
+        WA_ERROR.CONSENT_REQUIRED,
+        'This is a marketing template. Choose purpose "marketing" (needs marketing opt-in).',
+      );
+    }
+  }
+
+  return { allowed: true, code: null, reason: null };
+}
+
+/** Validate and normalise template params against the cached template. Throws PolicyViolation. */
+export function validateTemplateParams(template, { params = [], headerParams = [] } = {}) {
+  const analysis = template?.analysis || {};
+  if (!analysis.supportedInPhase1) {
+    throw new PolicyViolation(
+      WA_ERROR.VALIDATION,
+      'This template uses media headers, named variables or dynamic buttons, which are not supported yet',
+    );
+  }
+  const clean = (list) => (Array.isArray(list) ? list : []).map((v) => String(v ?? '').trim());
+  const body = clean(params);
+  const header = clean(headerParams);
+  if (body.length !== analysis.bodyParamCount || header.length !== analysis.headerParamCount) {
+    throw new PolicyViolation(
+      WA_ERROR.TEMPLATE_PARAMS_MISMATCH,
+      `Template "${template.name}" needs ${analysis.bodyParamCount} body value(s)`
+        + (analysis.headerParamCount ? ` and ${analysis.headerParamCount} header value(s)` : ''),
+      { field: 'template.params' },
+    );
+  }
+  for (const v of [...body, ...header]) {
+    if (!v) throw new PolicyViolation(WA_ERROR.VALIDATION, 'Template values cannot be empty', { field: 'template.params' });
+    if (v.length > LIMITS.TEMPLATE_PARAM_MAX) {
+      throw new PolicyViolation(WA_ERROR.VALIDATION, 'A template value is too long', { field: 'template.params' });
+    }
+    // Meta rejects params with newlines/tabs or more than 4 consecutive spaces (error 132018).
+    if (/[\n\t]| {5,}/.test(v)) {
+      throw new PolicyViolation(
+        WA_ERROR.VALIDATION,
+        'Template values cannot contain new lines, tabs or more than four spaces in a row',
+        { field: 'template.params' },
+      );
+    }
+  }
+  return { params: body, headerParams: header };
+}
+
+/** Build the Cloud API request body (without messaging_product/recipient_type). */
+export function buildProviderPayload({ toPhone, type, text, template, contextWamid = null }) {
+  const base = { to: toPhone };
+  if (contextWamid) base.context = { message_id: contextWamid };
+  if (type === MESSAGE_TYPE.TEXT) {
+    return { ...base, type: 'text', text: { body: text, preview_url: /https?:\/\//i.test(text) } };
+  }
+  const components = [];
+  if (template.headerParams?.length) {
+    components.push({ type: 'header', parameters: template.headerParams.map((v) => ({ type: 'text', text: v })) });
+  }
+  if (template.params?.length) {
+    components.push({ type: 'body', parameters: template.params.map((v) => ({ type: 'text', text: v })) });
+  }
+  return {
+    ...base,
+    type: 'template',
+    template: {
+      name: template.name,
+      language: { code: template.language },
+      ...(components.length ? { components } : {}),
+    },
+  };
+}
+
+/** Human-readable body stored with the message for the thread view. */
+export function renderOutboundBody({ type, text, templateDoc, params = [], headerParams = [] }) {
+  if (type === MESSAGE_TYPE.TEXT) return text;
+  const a = templateDoc?.analysis || {};
+  return [renderTemplateText(a.headerText, headerParams), renderTemplateText(a.bodyText, params), a.footerText]
+    .filter(Boolean)
+    .join('\n');
+}

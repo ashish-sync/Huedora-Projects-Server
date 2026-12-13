@@ -59,6 +59,17 @@ import picklistRoutes from './modules/picklists/picklist.routes.js';
 import fileRoutes from './modules/files/file.routes.js';
 import retentionRoutes from './modules/retention/retention.routes.js';
 import objectStorageRoutes from './storage/objectStorage.routes.js';
+import whatsappRoutes from './modules/whatsapp/whatsapp.routes.js';
+import whatsappWebhookRoutes from './modules/whatsapp/whatsappWebhook.routes.js';
+
+/** Meta signs the exact request bytes: keep them for the WhatsApp webhook paths only. */
+const RAW_BODY_PATHS = ['/api/v1/whatsapp/webhook', '/api/v1/ingest/whatsapp/webhook'];
+function captureWebhookRawBody(req, _res, buf) {
+  const url = String(req.originalUrl || req.url || '');
+  if (RAW_BODY_PATHS.some((p) => url === p || url.startsWith(`${p}?`) || url.startsWith(`${p}/`))) {
+    req.rawBody = Buffer.from(buf);
+  }
+}
 
 export function createApp(options = {}) {
   const checkReady = options.checkReady || defaultCheckPersistenceReady;
@@ -84,7 +95,7 @@ export function createApp(options = {}) {
     })
   );
   app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '2mb', verify: captureWebhookRawBody }));
   // Larger JSON bodies only needed for camp paste/mapping — those routes accept
   // multipart file uploads for bulk data; keep default JSON small for heap safety.
   app.use(express.urlencoded({ extended: true }));
@@ -214,6 +225,8 @@ export function createApp(options = {}) {
   app.use('/api/v1/support', supportAdminRoutes);
   app.use('/api/v1/proof', proofRoutes);
   app.use('/api/v1/ingest/whatsapp', campOpsWhatsappRoutes);
+  app.use('/api/v1/whatsapp/webhook', whatsappWebhookRoutes);
+  app.use('/api/v1/whatsapp', whatsappRoutes);
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/users', userRoutes);
   app.use('/api/v1/hcws', hcwRoutes);

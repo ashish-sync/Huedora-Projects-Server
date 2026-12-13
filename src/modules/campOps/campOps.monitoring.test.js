@@ -131,3 +131,67 @@ test('buildMonitoringPayload sorts by scheduled time and summarizes', () => {
   assert.equal(payload.summary.total, 2);
   assert.equal(payload.summary.selfiesUploaded, 1);
 });
+
+test('rows carry the doctor name next to the scheduled time', () => {
+  const row = projectCampMonitoring(baseCamp({ doctorName: '  Dr. Meera Shah ' }), NOW_1010_IST);
+  assert.equal(row.doctorName, 'Dr. Meera Shah');
+  assert.equal(row.scheduledStartTime, '10:00');
+  assert.equal(projectCampMonitoring(baseCamp(), NOW_1010_IST).doctorName, '');
+});
+
+// Selfie uploaded while the camp had no coordinates: the upload stored the selfie GPS but could
+// not compare it (withinRadius null). After the camp is geotagged, monitoring compares it then.
+function selfieTakenBeforeGeotag(selfieLat, selfieLng) {
+  return {
+    inTimeSelfieUrl: '/u.jpg',
+    inTime: '10:02',
+    executorGps: {
+      latitude: selfieLat,
+      longitude: selfieLng,
+      withinRadius: null,
+      distanceMeters: null,
+      campHasCoordinates: false,
+      capturedAt: '2026-12-07T04:32:00.000Z',
+    },
+  };
+}
+
+test('camp geotagged after the selfie: location is checked against the new coordinates', () => {
+  // Clinic at 19.07, 72.87 (baseCamp). Selfie ~45 m away.
+  const near = projectCampMonitoring(baseCamp(selfieTakenBeforeGeotag(19.0704, 72.87)), NOW_1010_IST);
+  assert.equal(near.locationStatus, 'matched');
+  assert.ok(near.distanceMeters > 30 && near.distanceMeters < 60, `distance ${near.distanceMeters}`);
+  assert.equal(near.locationCheckedLater, true);
+  assert.equal(near.exceptions.some((e) => e.code === MONITORING_EXCEPTION.GPS_MISMATCH), false);
+
+  // Selfie ~1.1 km away → mismatch, and the GPS Mismatch alert fires.
+  const far = projectCampMonitoring(baseCamp(selfieTakenBeforeGeotag(19.08, 72.87)), NOW_1010_IST);
+  assert.equal(far.locationStatus, 'mismatch');
+  assert.ok(far.distanceMeters > 1000);
+  assert.ok(far.exceptions.some((e) => e.code === MONITORING_EXCEPTION.GPS_MISMATCH));
+});
+
+test('camp still without coordinates stays GPS unavailable', () => {
+  const row = projectCampMonitoring(
+    baseCamp({ ...selfieTakenBeforeGeotag(19.0704, 72.87), latitude: null, longitude: null }),
+    NOW_1010_IST,
+  );
+  assert.equal(row.locationStatus, 'unavailable');
+  assert.equal(row.locationLabel, 'GPS unavailable');
+});
+
+test('a stored upload-time result is kept as is', () => {
+  const row = projectCampMonitoring(
+    baseCamp({ inTimeSelfieUrl: '/u.jpg', executorGps: { latitude: 19.08, longitude: 72.87, withinRadius: true, distanceMeters: 40, capturedAt: 't' } }),
+    NOW_1010_IST,
+  );
+  assert.equal(row.locationStatus, 'matched');
+  assert.equal(row.distanceMeters, 40);
+  assert.equal(row.locationCheckedLater, false);
+});
+
+test('a selfie without GPS says so instead of a blank', () => {
+  const row = projectCampMonitoring(baseCamp({ inTimeSelfieUrl: '/u.jpg', inTime: '10:02' }), NOW_1010_IST);
+  assert.equal(row.locationStatus, 'no_selfie_gps');
+  assert.equal(row.locationLabel, 'No GPS on selfie');
+});
