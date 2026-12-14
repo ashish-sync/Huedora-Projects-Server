@@ -4643,6 +4643,11 @@
     "districtName": "Paschim Medinipur"
   },
   {
+    "name": "Mogra",
+    "stateName": "West Bengal",
+    "districtName": "Hooghly"
+  },
+  {
     "name": "Nabadwip",
     "stateName": "West Bengal",
     "districtName": "Nadia"
@@ -4671,6 +4676,11 @@
     "districtName": "Nadia"
   },
   {
+    "name": "Serampore",
+    "stateName": "West Bengal",
+    "districtName": "Hooghly"
+  },
+  {
     "name": "Shantipur",
     "stateName": "West Bengal",
     "districtName": "Nadia"
@@ -4684,6 +4694,11 @@
     "name": "Tamluk",
     "stateName": "West Bengal",
     "districtName": "Purba Medinipur"
+  },
+  {
+    "name": "Tarkeshwar",
+    "stateName": "West Bengal",
+    "districtName": "Hooghly"
   },
   {
     "name": "Uluberia",
