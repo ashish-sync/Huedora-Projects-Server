@@ -36,19 +36,34 @@ async function findByContentHash(contentHash) {
   );
 }
 
+function mergeAliases(current = [], additions = [], canonicalKey = '') {
+  const out = [];
+  const seen = new Set();
+  for (const candidate of [...(Array.isArray(current) ? current : []), ...(Array.isArray(additions) ? additions : [])]) {
+    const key = String(candidate || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!key || key === canonicalKey || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}
+
 async function upsertRegistry(patch) {
   const key = String(patch.objectKey || '').trim();
   if (!key) throw new Error('objectKey required');
   let row = await StoredFile.findOne({ objectKey: key, isDeleted: false });
   if (!row) {
+    const aliases = mergeAliases([], patch.aliases, key);
     row = await StoredFile.create({
       objectKey: key,
       ...patch,
+      aliases,
       lastAccessedAt: patch.lastAccessedAt || new Date().toISOString(),
     });
     return row;
   }
-  assignPreservingExisting(row, patch, { clearKeys: ['lastError'] });
+  const mergedAliases = mergeAliases(row.aliases, patch.aliases, key);
+  assignPreservingExisting(row, { ...patch, aliases: mergedAliases }, { clearKeys: ['lastError'] });
   await row.save();
   return row;
 }
@@ -153,6 +168,11 @@ export async function processUploadedMedia(absPath, opts = {}) {
   if (existing && existing.objectKey && existing.objectKey !== objectKey) {
     existing.refCount = Math.max(1, Number(existing.refCount) || 1) + 1;
     existing.lastAccessedAt = new Date().toISOString();
+    existing.aliases = mergeAliases(
+      existing.aliases,
+      [sourceKey, objectKey, obsoleteKey],
+      existing.objectKey,
+    );
     if (extractedGps && !existing.gps) {
       existing.gps = extractedGps;
     }
@@ -187,11 +207,14 @@ export async function processUploadedMedia(absPath, opts = {}) {
     };
   }
 
+  const aliases = obsoleteKey && obsoleteKey !== objectKey ? [obsoleteKey] : [];
+
   if (isObjectStoreEnabled()) {
     if (opts.skipR2) {
       // Local optimize only — caller will rename then put/enqueue under the final key.
       await upsertRegistry({
         objectKey,
+        aliases,
         contentHash,
         kind,
         contentType,
@@ -211,6 +234,7 @@ export async function processUploadedMedia(absPath, opts = {}) {
       // Register pending first so a crash before/during R2 cannot look like success.
       await upsertRegistry({
         objectKey,
+        aliases,
         contentHash,
         kind,
         contentType,
@@ -240,6 +264,7 @@ export async function processUploadedMedia(absPath, opts = {}) {
       });
       await upsertRegistry({
         objectKey,
+        aliases,
         contentHash,
         kind,
         contentType,
@@ -259,6 +284,7 @@ export async function processUploadedMedia(absPath, opts = {}) {
   } else {
     await upsertRegistry({
       objectKey,
+      aliases,
       contentHash,
       kind,
       contentType,

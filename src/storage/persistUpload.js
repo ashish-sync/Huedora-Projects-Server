@@ -134,9 +134,39 @@ export async function copyLocalUpload(srcAbs, destAbs, { contentType } = {}) {
   return { absPath: destAbs, objectKey: toUploadObjectKey(destAbs) };
 }
 
-/** Best-effort local + R2 delete. */
+/** Best-effort local + R2 delete (respects StoredFile aliases and shared refCount). */
 export async function deleteLocalUpload(absOrKey) {
   const key = toUploadObjectKey(absOrKey);
+  if (key) {
+    try {
+      const { StoredFile } = await import('../modules/files/storedFile.model.js');
+      const aliasRow = await StoredFile.findOne({
+        aliases: { $in: [key] },
+        isDeleted: false,
+      });
+      if (aliasRow) {
+        aliasRow.aliases = (Array.isArray(aliasRow.aliases) ? aliasRow.aliases : []).filter(
+          (a) => a !== key,
+        );
+        if (Number(aliasRow.refCount) > 1) {
+          aliasRow.refCount = Number(aliasRow.refCount) - 1;
+        }
+        await aliasRow.save();
+        return;
+      }
+      const canonicalRow = await StoredFile.findOne({
+        objectKey: key,
+        isDeleted: false,
+      });
+      if (canonicalRow && Number(canonicalRow.refCount) > 1) {
+        canonicalRow.refCount = Number(canonicalRow.refCount) - 1;
+        await canonicalRow.save();
+        return;
+      }
+    } catch {
+      /* registry optional in unit tests / early boot */
+    }
+  }
   let abs = '';
   try {
     abs = key ? absoluteUploadPath(key) : String(absOrKey || '');

@@ -8,6 +8,7 @@ import { softDelete } from '../common/counter.model.js';
 export const StoredFile = defineCollection('stored_files', {
   ...softDelete,
   objectKey: '',
+  aliases: [],
   contentHash: '',
   kind: 'other', // image | pdf | other
   contentType: '',

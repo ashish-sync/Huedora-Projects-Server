@@ -9,6 +9,10 @@ import { optionalAuthenticate } from '../../middleware/auth.js';
 import { uploadsRoot } from '../../config/paths.js';
 import { multerStoredUploadFileName, publicUploadPath } from '../../storage/uploadKeys.js';
 import {
+  applyProcessResultToMulterInfo,
+  processUploadedMedia,
+} from '../../storage/media/processUpload.js';
+import {
   SUPPORT_ATTACHMENT_MAX_BYTES,
   SUPPORT_ALLOWED_MIME,
 } from './support.constants.js';
@@ -98,15 +102,23 @@ router.post(
   },
   asyncHandler(async (req, res) => {
     const file = req.file;
-    const attachment = file
-      ? {
-          filename: file.filename,
-          originalName: file.originalname,
-          mimeType: file.mimetype,
-          size: file.size,
-          url: publicUploadPath(`support/${file.filename}`),
-        }
-      : null;
+    let attachment = null;
+    if (file) {
+      const processed = await processUploadedMedia(file.path, {
+        originalName: file.originalname,
+        mimetype: file.mimetype,
+        skipOptimize: /image\/gif/i.test(String(file.mimetype || '')),
+      });
+      applyProcessResultToMulterInfo(file, processed);
+      const urlKey = String(file.objectKey || `support/${file.filename}`).trim();
+      attachment = {
+        filename: path.basename(urlKey) || file.filename,
+        originalName: file.originalname,
+        mimeType: file.mimetype,
+        size: file.size,
+        url: publicUploadPath(urlKey),
+      };
+    }
 
     const data = await createSupportRequest(req.body || {}, {
       user: req.user || null,
