@@ -7,6 +7,10 @@ import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { asyncHandler, paginated, AppError } from '../../utils/helpers.js';
 import { uploadDir } from '../../config/paths.js';
+import {
+  applyProcessResultToMulterInfo,
+  processUploadedMedia,
+} from '../../storage/media/processUpload.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 import {
   authorizeChatSocketAccess,
@@ -138,17 +142,27 @@ router.post(
     await assertConversationAccess(req.params.id, req.user._id);
     const files = Array.isArray(req.files) ? req.files : [];
     if (!files.length) throw new AppError('No files uploaded', 400, 'VALIDATION_ERROR');
-    const data = files.map((file) => {
-      const urlKey = path.join('chat', file.filename).replace(/\\/g, '/');
-      return {
+    const data = [];
+    for (const file of files) {
+      const processed = await processUploadedMedia(file.path, {
+        originalName: file.originalname,
+        mimetype: file.mimetype,
+        // Preserve animated GIFs exactly as uploaded; still mirror/register durably in R2.
+        skipOptimize: /image\/gif/i.test(String(file.mimetype || '')),
+      });
+      applyProcessResultToMulterInfo(file, processed);
+      const urlKey = String(
+        file.objectKey || path.join('chat', file.filename).replace(/\\/g, '/'),
+      ).trim();
+      data.push({
         fileId: randomUUID(),
         fileName: String(file.originalname || file.filename),
         mimeType: String(file.mimetype || 'application/octet-stream'),
         size: Number(file.size) || 0,
         urlKey,
         url: toSignedUploadUrl(urlKey),
-      };
-    });
+      });
+    }
     res.status(201).json({ data });
   }),
 );

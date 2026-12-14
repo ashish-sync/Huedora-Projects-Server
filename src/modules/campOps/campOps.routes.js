@@ -5840,7 +5840,7 @@ router.get(
     await assertClientMasterAccess(req.user, row);
     const { entry } = findPoEntry(row, req.params.poId);
     const files = ensurePoFilesArray(entry);
-    sendPoFileResponse(res, files[0] || entry?.poFile);
+    await sendPoFileResponse(res, files[0] || entry?.poFile);
   })
 );
 
@@ -5854,7 +5854,7 @@ router.get(
     await assertClientMasterAccess(req.user, row);
     const { entry } = findPoEntry(row, req.params.poId);
     const doc = findPoFileOnEntry(entry, req.params.fileId);
-    sendPoFileResponse(res, doc);
+    await sendPoFileResponse(res, doc);
   })
 );
 
@@ -5868,7 +5868,7 @@ router.get(
     await assertClientMasterAccess(req.user, row);
     const ensured = ensurePurchaseOrders(row);
     const doc = ensured.purchaseOrders[0]?.poFile || row.poFile;
-    sendPoFileResponse(res, doc);
+    await sendPoFileResponse(res, doc);
   })
 );
 

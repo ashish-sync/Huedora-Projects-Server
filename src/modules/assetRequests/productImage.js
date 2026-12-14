@@ -13,7 +13,7 @@ import {
 } from '../../utils/rejectUnsafeUpload.js';
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
 import { ensureUploadCommit } from '../../storage/uploadLifecycle.js';
-import { uploadExists } from '../../storage/serveUpload.js';
+import { ensureLocalUpload, uploadExists } from '../../storage/serveUpload.js';
 import { deleteLocalUpload } from '../../storage/persistUpload.js';
 
 export const assetRequestUploadRoot = uploadDir('asset-requests');
@@ -168,11 +168,24 @@ export function imageMetadata(file, source, actorId = null) {
   };
 }
 
+const STORED_NAME_PREFIX_RE = /^\d{8}-[0-9a-f]{6,12}__/i;
+const UUID_PREFIX_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+
+function isSafeAssetRequestFilename(filename = '', extPattern) {
+  if (!filename || filename.includes('/') || filename.includes('\\') || filename.includes('..')) {
+    return false;
+  }
+  const hasAllowedExt = extPattern.test(filename);
+  if (!hasAllowedExt) return false;
+  return UUID_PREFIX_RE.test(filename) || STORED_NAME_PREFIX_RE.test(filename);
+}
+
 export function imageFilePath(image) {
   const filename = path.basename(String(image?.filename || ''));
-  const uuidImage =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp|gif|heic|heif|bmp)$/i;
-  if (!filename || filename !== image?.filename || !uuidImage.test(filename)) return null;
+  const extRe = /\.(jpg|jpeg|png|webp|gif|heic|heif|bmp|avif)$/i;
+  if (!filename || filename !== image?.filename || !isSafeAssetRequestFilename(filename, extRe)) {
+    return null;
+  }
   const resolved = path.resolve(assetRequestUploadRoot, filename);
   const rootPrefix = `${path.resolve(assetRequestUploadRoot)}${path.sep}`;
   return resolved.startsWith(rootPrefix) ? resolved : null;
@@ -187,14 +200,19 @@ export async function existingImageFilePath(image) {
     return realFile.startsWith(`${realRoot}${path.sep}`) ? realFile : null;
   }
   if (await uploadExists(filePath)) return filePath;
-  return null;
+  try {
+    return await ensureLocalUpload(filePath);
+  } catch {
+    return null;
+  }
 }
 
 export async function existingAttachmentFilePath(attachment) {
   const filename = path.basename(String(attachment?.filename || ''));
-  const allowedFile =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp|gif|heic|heif|bmp|pdf|doc|docx|xls|xlsx|txt)$/i;
-  if (!filename || filename !== attachment?.filename || !allowedFile.test(filename)) return null;
+  const extRe = /\.(jpg|jpeg|png|webp|gif|heic|heif|bmp|avif|pdf|doc|docx|xls|xlsx|txt)$/i;
+  if (!filename || filename !== attachment?.filename || !isSafeAssetRequestFilename(filename, extRe)) {
+    return null;
+  }
   const resolved = path.resolve(assetRequestUploadRoot, filename);
   const rootPrefix = `${path.resolve(assetRequestUploadRoot)}${path.sep}`;
   if (!resolved.startsWith(rootPrefix)) return null;
@@ -204,7 +222,11 @@ export async function existingAttachmentFilePath(attachment) {
     return realFile.startsWith(`${realRoot}${path.sep}`) ? realFile : null;
   }
   if (await uploadExists(resolved)) return resolved;
-  return null;
+  try {
+    return await ensureLocalUpload(resolved);
+  } catch {
+    return null;
+  }
 }
 
 export function removeImageFile(image) {

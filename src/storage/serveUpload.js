@@ -33,9 +33,20 @@ async function candidateObjectKeys(objectKey) {
   } catch {
     /* registry optional during early boot / tests */
   }
-  // Exact key (or its webp sibling) is the hot path. Directory + registry scans
+  // Exact key (or its webp sibling) is the hot path. Alias/directory/registry scans
   // run only after a miss — Camp-wise Monitoring loads one thumb per row, and a
   // full stored_files scan on each of those requests stalls the whole API.
+  if (await anyKeyPresent(keys)) return keys;
+  try {
+    const { StoredFile } = await import('../modules/files/storedFile.model.js');
+    const aliasRow = await StoredFile.findOne({
+      aliases: { $in: [...keys] },
+      isDeleted: false,
+    });
+    if (aliasRow?.objectKey) push(aliasRow.objectKey);
+  } catch {
+    /* registry optional during early boot / tests */
+  }
   if (await anyKeyPresent(keys)) return keys;
   try {
     const { alternateCampOpsGpsSelfieKeys } = await import('../modules/campOps/healCampSelfie.js');
@@ -157,7 +168,7 @@ async function openLocalUpload(hit) {
 export function siblingWebpObjectKey(objectKey = '') {
   const key = String(objectKey || '').replace(/\\/g, '/');
   if (!key || key.toLowerCase().endsWith('.webp')) return '';
-  if (!/\.(jpe?g|png|gif|bmp|tiff?)$/i.test(key)) return '';
+  if (!/\.(jpe?g|png|gif|bmp|tiff?|heic|heif|avif)$/i.test(key)) return '';
   return key.replace(/\.[^.]+$/, '.webp');
 }
 
