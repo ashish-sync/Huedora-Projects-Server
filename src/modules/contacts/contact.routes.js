@@ -26,7 +26,7 @@ import {
   findContactByIdentity,
   resolveOrCreateContact,
 } from './contactIdentity.js';
-import { normalizePhone } from '../../utils/identityNormalize.js';
+import { cleanPhone, isMobileNumber, isSinglePhone, normalizePhone } from '../../utils/identityNormalize.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
 import { uploadDir } from '../../config/paths.js';
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
@@ -183,6 +183,14 @@ function cell(row, names) {
     if (found && String(row[found]).trim() !== '') return String(row[found]).trim();
   }
   return '';
+}
+
+const ONE_PHONE_MESSAGE = 'Contact Number must be one 10-digit number';
+
+/** Search text as a pattern; digits also find numbers saved with spaces or dashes. */
+function phoneSearchPattern(q) {
+  const digits = cleanPhone(q).replace(/[\s-]/g, '');
+  return /^\d{4,}$/.test(digits) ? new RegExp(digits.split('').join('[\\s-]*')) : new RegExp(escapeRegex(q), 'i');
 }
 
 /** Profession match clauses for Assignment list / facets. */
@@ -359,11 +367,12 @@ router.get(
     const filter = { isDeleted: false };
     if (req.query.q) {
       const q = escapeRegex(String(req.query.q));
+      const phoneQ = phoneSearchPattern(String(req.query.q));
       filter.$or = [
         { name: new RegExp(q, 'i') },
         { email: new RegExp(q, 'i') },
-        { contact: new RegExp(q, 'i') },
-        { mobile: new RegExp(q, 'i') },
+        { contact: phoneQ },
+        { mobile: phoneQ },
         { resourceType: new RegExp(q, 'i') },
         { contactCategory: new RegExp(q, 'i') },
         { organization: new RegExp(q, 'i') },
@@ -377,7 +386,7 @@ router.get(
         { pinCode: new RegExp(q, 'i') },
         { address: new RegExp(q, 'i') },
         { 'providerEmployees.name': new RegExp(q, 'i') },
-        { 'providerEmployees.mobile': new RegExp(q, 'i') },
+        { 'providerEmployees.mobile': phoneQ },
       ];
     }
     if (req.query.state) {
@@ -587,6 +596,9 @@ router.post(
         'VALIDATION_ERROR'
       );
     }
+    if (payload.contact && !isSinglePhone(payload.contact)) {
+      throw new AppError(ONE_PHONE_MESSAGE, 400, 'VALIDATION_ERROR');
+    }
     await validateServiceProviderLink(payload);
     const { contact, created, reused } = await resolveOrCreateContact(payload, req.user._id);
 
@@ -707,6 +719,11 @@ router.patch(
       },
       { validate: true }
     );
+    // An unclear number saved earlier doesn't block other edits; changing it does need a valid one.
+    const phoneChanged = payload.contact !== cleanPhone(contact.contact || contact.mobile);
+    if (payload.contact && phoneChanged && !isSinglePhone(payload.contact)) {
+      throw new AppError(ONE_PHONE_MESSAGE, 400, 'VALIDATION_ERROR');
+    }
     await validateServiceProviderLink(payload, contact._id);
     await assertContactIdentityAvailable({
       email: payload.email,
@@ -982,6 +999,18 @@ router.post(
             'employeeProfession',
           ]),
         });
+        if (payload.contact && !isSinglePhone(payload.contact)) {
+          errors.push({ row: rowNum, field: 'Contact Number', message: ONE_PHONE_MESSAGE });
+          continue;
+        }
+        if (importEmployee?.mobile && !isMobileNumber(importEmployee.mobile)) {
+          errors.push({
+            row: rowNum,
+            field: 'Employee Contact Number',
+            message: 'Employee Contact Number must be 10 digits starting with 6, 7, 8 or 9',
+          });
+          continue;
+        }
         if (importEmployee && !isServiceProviderContact(payload)) {
           errors.push({
             row: rowNum,

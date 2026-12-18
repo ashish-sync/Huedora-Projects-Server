@@ -18,7 +18,7 @@ import {
   HEALTHCARE_WORKER_PROFESSIONS,
   SUPPLY_CATEGORIES,
 } from './contact.constants.js';
-import { normalizeEmail } from '../../utils/identityNormalize.js';
+import { cleanPhone, isMobileNumber, normalizeEmail } from '../../utils/identityNormalize.js';
 import { AppError } from '../../utils/helpers.js';
 import { formatTextValue } from '../../utils/textFormat.js';
 
@@ -87,7 +87,7 @@ function inferCategoryFromLegacy(body, resourceTypeRaw) {
 }
 
 export function normalizeContactPayload(body = {}, { validate = false } = {}) {
-  const contact = String(body.contact || body.mobile || body.Contact || '').trim();
+  const contact = cleanPhone(body.contact || body.mobile || body.Contact);
   const resourceTypeRaw =
     body.resourceType || body['Resource Type'] || body.resource_type || '';
   let contactCategory = inferCategoryFromLegacy(body, resourceTypeRaw);
@@ -278,6 +278,13 @@ export function normalizeContactPayload(body = {}, { validate = false } = {}) {
         }
         if (!emp.mobile) {
           throw new AppError(`Employee ${i + 1}: mobile number is required`, 400, 'VALIDATION_ERROR');
+        }
+        if (!isMobileNumber(emp.mobile)) {
+          throw new AppError(
+            `Employee ${i + 1} (${emp.name}): mobile number must be 10 digits starting with 6, 7, 8 or 9`,
+            400,
+            'VALIDATION_ERROR',
+          );
         }
       }
     }

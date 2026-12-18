@@ -3,6 +3,7 @@
 import { randomUUID } from 'crypto';
 import { canonicalizeDieticianLabel } from '../../utils/dieticianSpelling.js';
 import { storageContactKycUrl } from './contactKycUpload.js';
+import { cleanPhone } from '../../utils/identityNormalize.js';
 
 export const CONTACT_CATEGORIES = ['Resource', 'Client', 'Vendor', 'Healthcare Worker'];
 
@@ -50,7 +51,7 @@ export function normalizeProviderEmployees(raw, contactCategory, resourceType) {
   return raw
     .map((entry) => {
       const name = String(entry?.name || '').trim();
-      const mobile = String(entry?.mobile || entry?.contact || '').trim();
+      const mobile = cleanPhone(entry?.mobile || entry?.contact);
       const profession = String(entry?.profession || '').trim();
       if (!name && !mobile && !profession) return null;
       return {

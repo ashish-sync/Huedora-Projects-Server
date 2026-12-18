@@ -2,7 +2,7 @@
 
 import { isServiceProviderContact } from './contact.constants.js';
 import { QIE_INDICATORS } from '../qie/qieStatus.js';
-import { normalizePhone } from '../../utils/identityNormalize.js';
+import { cleanPhone, normalizePhone } from '../../utils/identityNormalize.js';
 
 /**
  * Sample / export headers mirror the Directory Record form.
@@ -95,7 +95,7 @@ function contactToExportCells(c = {}, employee = null) {
   return [
     c.name || '',
     c.email || '',
-    c.contact || c.mobile || '',
+    cleanPhone(c.contact || c.mobile),
     c.contactCategory || '',
     c.resourceType || '',
     c.profession || '',
@@ -110,7 +110,7 @@ function contactToExportCells(c = {}, employee = null) {
     c.bankName || '',
     c.accountNumber || '',
     emp ? String(emp.name || '').trim() : '',
-    emp ? String(emp.mobile || emp.contact || '').trim() : '',
+    emp ? cleanPhone(emp.mobile || emp.contact) : '',
     emp ? String(emp.profession || '').trim() : '',
     resolveBinaryDocumentStatus(c.aadhaarFrontUrl),
     resolveBinaryDocumentStatus(c.aadhaarBackUrl),
@@ -128,7 +128,8 @@ export function normalizeImportEmployee({
   profession = '',
 } = {}) {
   const empName = String(name || '').trim();
-  const empMobile = String(mobile || '').replace(/\D+/g, '').slice(0, 10);
+  // Never cut to 10 digits here: that used to turn 0/+91 numbers into wrong ones.
+  const empMobile = cleanPhone(mobile);
   const empProfession = String(profession || '').trim();
   if (!empName && !empMobile) return null;
   return {
@@ -138,8 +139,15 @@ export function normalizeImportEmployee({
   };
 }
 
+/** Older imports kept the first 10 digits of 0… / 91… numbers, losing the end. */
+function isCutShortVersionOf(saved, phone) {
+  const old = String(saved || '').trim();
+  return /^\d{10}$/.test(old) && ['0', '91', '910', '0091'].some((prefix) => `${prefix}${phone}`.slice(0, 10) === old);
+}
+
 /**
  * Merge an imported employee into a Service Provider roster (by mobile, else name).
+ * Same name with a cut-short number is the same person: the full number replaces it.
  * Returns true when the roster changed.
  */
 export function mergeProviderEmployee(contact, employee) {
@@ -153,7 +161,8 @@ export function mergeProviderEmployee(contact, employee) {
   const idx = roster.findIndex((row) => {
     const rowPhone = normalizePhone(row?.mobile || row?.contact || '');
     if (phone && rowPhone && phone === rowPhone) return true;
-    if (!phone && nameKey && String(row?.name || '').trim().toLowerCase() === nameKey) return true;
+    const sameName = nameKey && String(row?.name || '').trim().toLowerCase() === nameKey;
+    if (sameName && (!phone || isCutShortVersionOf(row?.mobile || row?.contact, phone))) return true;
     return false;
   });
   if (idx >= 0) {

@@ -21,6 +21,33 @@ export function normalizePhone(value) {
   return digits;
 }
 
+/** The 10 digits of one Indian number written as 98765 43210, 0…, +91…, +91 0… or 0091…; '' otherwise. */
+function tenDigitPhone(value) {
+  const match = /^(?:(?:00)?91)?0?(\d{10})$/.exec(String(value || '').replace(/\D+/g, ''));
+  return match ? match[1] : '';
+}
+
+/** 10-digit mobile number (starts 6-9), however it is written. */
+export function isMobileNumber(value) {
+  return /^[6-9]/.test(tenDigitPhone(value));
+}
+
+/** One recognisable 10-digit number, mobile or landline (not two numbers, not too many digits). */
+export function isSinglePhone(value) {
+  return Boolean(tenDigitPhone(value));
+}
+
+/**
+ * Phone as it should be saved and shown: mobiles become their bare 10 digits.
+ * Landlines written with a code (080-26401234) and anything unclear stay as written.
+ */
+export function cleanPhone(value) {
+  const raw = String(value || '').trim();
+  if (/^0\d{2}[-\s]\d{8}$/.test(raw)) return raw;
+  const digits = tenDigitPhone(raw);
+  return /^[6-9]/.test(digits) ? digits : raw;
+}
+
 /** Email must include @ and a domain with a real suffix (e.g. .com, .in, .net). */
 export function isValidEmail(value) {
   const email = normalizeEmail(value);
