@@ -1,0 +1,310 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'http';
+import express from 'express';
+import jwt from 'jsonwebtoken';
+import XLSX from 'xlsx';
+import { env } from '../../config/env.js';
+import { errorHandler } from '../../middleware/error.js';
+import { clearPersistenceCache } from '../../store/persistence.js';
+import { User } from '../users/user.model.js';
+import { Contact } from '../contacts/contact.model.js';
+import { LogisticsSupplier } from '../logistics/logistics.model.js';
+import { CampOpsCamp } from '../campOps/campOps.model.js';
+import { AssetRequest } from '../assetRequests/assetRequest.model.js';
+import assetRequestRoutes from '../assetRequests/assetRequest.routes.js';
+import { FinanceInvoice, FinancePayment } from './finance.model.js';
+import financeRoutes from './finance.routes.js';
+import { currentFinancialYear, financialYearOf, maskPan, normalizePan } from './paymentLedger.service.js';
+import { toPaymentDay } from './paymentDate.js';
+
+/** Ledger route tests, run on both storage backends (see paymentLedger.*.test.js). */
+export function runPaymentLedgerSuite({ connect }) {
+  const PAN_A = 'ABCDE1234F';
+  const PAN_B = 'PQRSX5678K';
+  const FY = currentFinancialYear();
+  const TODAY = toPaymentDay(new Date().toISOString());
+
+  let server = null;
+  let base = '';
+  const tokens = {};
+
+  async function token(name, grantedPermissions) {
+    const email = `${name}@tylo.local`;
+    const user = await User.create({
+      email, username: email, fullName: name, passwordHash: 'x', isActive: true, tokenVersion: 0, roleIds: [], grantedPermissions,
+    });
+    tokens[name] = jwt.sign({ sub: String(user._id), email, tv: 0 }, env.jwtAccessSecret, { expiresIn: '5m' });
+    return user;
+  }
+
+  async function call(method, url, body, as = 'accounts') {
+    const res = await fetch(`${base}${url}`, {
+      method,
+      headers: { authorization: `Bearer ${tokens[as]}`, 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, ...(await res.json()) };
+  }
+
+  async function makeCamp(campId, hcwContactId, total, extra = {}) {
+    return CampOpsCamp.create({
+      campId, clientName: 'Demo Pharma', campaignName: 'ECG', campDate: TODAY, hcwContactId: String(hcwContactId),
+      campAmount: total, totalPayout: total, paymentSubmitStatus: 'payment_confirmed', submittedToFinanceAt: new Date().toISOString(), isDeleted: false, ...extra,
+    });
+  }
+
+  const payCamp = (camp, paidAmount, transactionId, extra = {}) =>
+    call('PATCH', `/finance/camp-payouts/${camp._id}`, { paidAmount, transactionId, paymentDate: TODAY, ...extra });
+  const entriesFor = async (doc) =>
+    (await FinancePayment.find({ sourceId: String(doc._id) })).sort((a, b) => a.sequence - b.sequence);
+  const payeeOf = async (pan, as) => (await call('GET', `/finance/payment-ledger?fy=${FY}`, null, as)).data.payees.find((p) => p.pan === pan);
+
+  test.beforeEach(async () => {
+    clearPersistenceCache();
+    await connect();
+    await token('accounts', ['finance:read', 'finance:write', 'finance:pay']);
+    await token('viewer', ['finance:read']);
+    await token('outsider', ['contacts:read']);
+    await token('requestmanager', ['asset-requests:read', 'asset-requests:approve', 'asset-requests:finance:manage']);
+    const app = express();
+    app.use(express.json());
+    app.use('/finance', financeRoutes);
+    app.use('/requests', assetRequestRoutes);
+    app.use(errorHandler);
+    server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  test.afterEach(() => {
+    server?.close();
+    clearPersistenceCache();
+  });
+
+  test('financial year runs April to March on the IST date', () => {
+    assert.equal(financialYearOf('2026-03-31'), '2025-26');
+    assert.equal(financialYearOf('2026-04-01'), '2026-27');
+    assert.equal(financialYearOf('2099-12-01'), '2099-00');
+    assert.equal(toPaymentDay('2026-03-31T20:00:00.000Z'), '2026-04-01');
+    assert.equal(normalizePan(' abcde-1234 f '), PAN_A);
+    assert.equal(maskPan(PAN_A), 'XXXXXX234F');
+  });
+
+  test('each camp part payment keeps its own UTR, and a lower total becomes a correction', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: 'abcde1234f', isDeleted: false });
+    const camp = await makeCamp('C-1', worker._id, 8000);
+    assert.equal((await payCamp(camp, 5000, 'UTR-1')).status, 200);
+    assert.equal((await payCamp(camp, 8000, 'UTR-2')).status, 200);
+    // Saving a fully paid camp again records nothing more.
+    assert.equal((await payCamp(camp, 8000, 'UTR-2')).status, 200);
+    let rows = await entriesFor(camp);
+    assert.deepEqual(rows.map((r) => [r.amount, r.transactionId, r.pan, r.kind, r.origin]), [
+      [5000, 'UTR-1', PAN_A, 'payment', 'live'],
+      [3000, 'UTR-2', PAN_A, 'payment', 'live'],
+    ]);
+
+    const other = await makeCamp('C-2', worker._id, 1000);
+    await payCamp(other, 600, 'UTR-3');
+    await payCamp(other, 600, 'UTR-3B');
+    await payCamp(other, 400, 'UTR-3B');
+    rows = await entriesFor(other);
+    assert.deepEqual(rows.map((r) => [r.amount, r.transactionId, r.kind]), [[600, 'UTR-3B', 'payment'], [-200, 'UTR-3B', 'correction']]);
+    const payee = await payeeOf(PAN_A);
+    assert.equal(payee.total, 8400);
+    assert.equal(payee.payments.length, 4);
+  });
+
+  test('bulk payment writes one row per camp', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    const camps = [await makeCamp('C-1', worker._id, 1000), await makeCamp('C-2', worker._id, 500)];
+    const res = await call('POST', '/finance/camp-payouts/bulk', {
+      ids: camps.map((c) => c._id), paidAmount: 1500, transactionId: 'BULK-1', paymentDate: TODAY,
+    });
+    assert.equal(res.status, 200);
+    const rows = await FinancePayment.find({});
+    assert.deepEqual(rows.map((r) => r.amount).sort((a, b) => b - a), [1000, 500]);
+    assert.ok(rows.every((r) => r.transactionId === 'BULK-1'));
+  });
+
+  test('a payment stays with the PAN it was paid to after the payee changes', async () => {
+    const provider = await Contact.create({ name: 'Agency B', resourceType: 'Service Provider', panNumber: PAN_B, isDeleted: false });
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    const camp = await makeCamp('C-1', worker._id, 1000);
+    await payCamp(camp, 400, 'UTR-1');
+    worker.serviceProviderContactId = String(provider._id);
+    await worker.save();
+    await payCamp(camp, 1000, 'UTR-2');
+    assert.equal((await payeeOf(PAN_A)).total, 400);
+    const agency = await payeeOf(PAN_B);
+    assert.equal(agency.total, 600);
+    assert.equal(agency.payeeName, 'Agency B');
+  });
+
+  test('vendor bills and camps paid to one PAN share a total', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    const supplier = await LogisticsSupplier.create({ name: 'A Traders', panCard: PAN_A, isDeleted: false });
+    await payCamp(await makeCamp('C-1', worker._id, 1000), 1000, 'UTR-1');
+    const bill = await FinanceInvoice.create({
+      billNumber: 'B-7', vendorName: 'A Traders', vendorMasterId: String(supplier._id), totalAmount: 2000, status: 'approved', isDeleted: false,
+    });
+    for (const [paidAmount, transactionId] of [[500, 'V-1'], [1500, 'V-2']]) {
+      const res = await call('POST', `/finance/vendor-bills/${bill._id}/pay`, { paidAmount, transactionId });
+      assert.equal(res.status, 200);
+    }
+    // A repeated click with the same UTR is not a second payment.
+    await call('POST', `/finance/vendor-bills/${bill._id}/pay`, { paidAmount: 1500, transactionId: 'V-2' });
+    const payee = await payeeOf(PAN_A);
+    assert.equal(payee.total, 3000);
+    assert.deepEqual(payee.byType, { camp: 1000, vendor_bill: 2000, reimbursement: 0 });
+    assert.equal(payee.otherNames.length, 1);
+
+    const { data } = await call('GET', `/finance/payment-ledger/payee-totals?contactIds=${worker._id}`);
+    assert.deepEqual(data, { financialYear: FY, payees: [{ payeeName: 'Worker A', pan: PAN_A, panMissing: false, total: 3000 }] });
+  });
+
+  test('processing a reimbursement records the payment', async () => {
+    const contact = await Contact.create({ name: 'Field Staff', panNumber: PAN_B, isDeleted: false });
+    const requestor = await token('employee', []);
+    const common = { requestType: 'REIMBURSEMENT', status: 'APPROVED', amount: 700, requestorId: String(requestor._id), isDeleted: false };
+    const forOther = await AssetRequest.create({ ...common, requestNumber: 'F-1', raisedFor: 'OTHER', raisedForContactId: String(contact._id), payeeName: 'Field Staff' });
+    const forSelf = await AssetRequest.create({ ...common, requestNumber: 'F-2', raisedFor: 'SELF', payeeName: 'Self' });
+    for (const row of [forOther, forSelf]) {
+      const res = await call('POST', `/requests/${row._id}/process`, { processReference: `R-${row.requestNumber}`, processAmount: 650 }, 'requestmanager');
+      assert.equal(res.status, 200, JSON.stringify(res));
+    }
+    assert.equal((await payeeOf(PAN_B)).byType.reimbursement, 650);
+    const [self] = await entriesFor(forSelf);
+    assert.equal(self.payeeName, 'employee');
+    assert.equal(self.pan, '');
+  });
+
+  test('past payments import once, and PANs added later are filled in', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: '', isDeleted: false });
+    const past = { transactionId: 'OLD-1', financeProcessedAt: TODAY };
+    const partPaid = await makeCamp('C-1', worker._id, 1000, { ...past, paidAmount: 300, financePaymentStatus: 'under_review' });
+    await makeCamp('C-2', worker._id, 900, { ...past, paidAmount: 0, totalPayout: 900, financePaymentStatus: 'paid' });
+    await makeCamp('C-3', worker._id, 500);
+
+    let pending = (await call('GET', '/finance/payment-ledger/pending')).data;
+    assert.deepEqual(pending, { payments: 2, amount: 1200, pans: 0 });
+
+    // Paying before the import still captures the earlier amount first.
+    await payCamp(partPaid, 1000, 'NEW-1');
+    assert.deepEqual((await entriesFor(partPaid)).map((r) => [r.amount, r.transactionId, r.origin]), [
+      [300, 'OLD-1', 'import'], [700, 'NEW-1', 'live'],
+    ]);
+
+    const recent = async () => (await call('GET', '/finance/payment-ledger/pending?recent=1')).data.payments;
+    assert.equal(await recent(), 1);
+    assert.deepEqual((await call('POST', '/finance/payment-ledger/sync')).data, { payments: 1, amount: 900, pans: 0 });
+    // The reminder clears as soon as the payments are added.
+    assert.equal(await recent(), 0);
+    assert.deepEqual((await call('POST', '/finance/payment-ledger/sync')).data, { payments: 0, amount: 0, pans: 0 });
+
+    let { data } = await call('GET', '/finance/payment-ledger');
+    assert.equal(data.totals.panMissing, 1);
+    assert.equal(data.payees[0].total, 1900);
+
+    worker.panNumber = PAN_A;
+    await worker.save();
+    pending = (await call('GET', '/finance/payment-ledger/pending')).data;
+    assert.deepEqual(pending, { payments: 0, amount: 0, pans: 3 });
+    // The queue total already counts them.
+    data = (await call('GET', `/finance/payment-ledger/payee-totals?contactIds=${worker._id}`)).data;
+    assert.equal(data.payees[0].total, 1900);
+    await call('POST', '/finance/payment-ledger/sync');
+    assert.equal((await payeeOf(PAN_A)).total, 1900);
+  });
+
+  test('view-only users see a masked PAN, cannot sync, and outsiders see nothing', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    await payCamp(await makeCamp('C-1', worker._id, 1000), 1000, 'UTR-1');
+    const res = await call('GET', `/finance/payment-ledger?fy=${FY}`, null, 'viewer');
+    assert.ok(!JSON.stringify(res).includes(PAN_A));
+    assert.equal(res.data.payees[0].pan, 'XXXXXX234F');
+    assert.equal((await call('POST', '/finance/payment-ledger/sync', null, 'viewer')).status, 403);
+    assert.equal((await call('GET', '/finance/payment-ledger', null, 'outsider')).status, 403);
+    assert.equal((await call('GET', '/finance/payment-ledger?fy=abc')).status, 400);
+  });
+
+  test('Excel has totals by PAN and every payment', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    const camp = await makeCamp('C-1', worker._id, 1000);
+    await payCamp(camp, 400, 'UTR-1');
+    await payCamp(camp, 1000, 'UTR-2');
+    const res = await fetch(`${base}/finance/payment-ledger/export?fy=${FY}`, { headers: { authorization: `Bearer ${tokens.accounts}` } });
+    const book = XLSX.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' });
+    const [totals, payments] = ['Totals by PAN', 'All payments'].map((name) => XLSX.utils.sheet_to_json(book.Sheets[name]));
+    assert.equal(totals[0].PAN, PAN_A);
+    assert.equal(totals[0]['Total Paid'], 1000);
+    assert.deepEqual(payments.map((r) => [r.Amount, r['Transaction ID / UTR'], r.Reference]), [[600, 'UTR-2', 'C-1'], [400, 'UTR-1', 'C-1']]);
+  });
+
+  test('the queue lists camps, payable bills and approved reimbursements, with who may pay', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, bankName: 'Camp Bank', isDeleted: false });
+    const supplier = await LogisticsSupplier.create({ name: 'A Traders', panCard: PAN_B, bankName: 'Vendor Bank', accountNumber: '0099', isDeleted: false });
+    const accounts = await User.findOne({ email: 'accounts@tylo.local' });
+    await makeCamp('C-1', worker._id, 1000);
+    const bill = { vendorName: 'A Traders', vendorMasterId: String(supplier._id), totalAmount: 2000, isDeleted: false };
+    const payable = await FinanceInvoice.create({ ...bill, billNumber: 'B-1', status: 'approved' });
+    await FinanceInvoice.create({ ...bill, billNumber: 'B-2', status: 'partially_paid', paidAmount: 500, approvedById: String(accounts._id) });
+    await FinanceInvoice.create({ ...bill, billNumber: 'B-3', status: 'submitted' });
+    const request = { requestType: 'REIMBURSEMENT', amount: 700, raisedFor: 'SELF', payeeName: 'Self', requestorId: String(accounts._id), isDeleted: false };
+    const approved = await AssetRequest.create({ ...request, requestNumber: 'F-1', status: 'APPROVED' });
+    await AssetRequest.create({ ...request, requestNumber: 'F-2', status: 'REQUESTED' });
+    await AssetRequest.create({ ...request, requestType: 'TRAINING', requestNumber: 'T-1', status: 'APPROVED' });
+
+    const { data } = await call('GET', '/finance/payout-queue');
+    const byRef = Object.fromEntries(data.map((row) => [row.campId, row]));
+    assert.deepEqual(Object.keys(byRef).sort(), ['B-1', 'B-2', 'C-1', 'F-1']);
+    assert.deepEqual([byRef['C-1'].canPay, byRef['B-1'].canPay, byRef['B-2'].canPay, byRef['F-1'].canPay], [true, true, false, false]);
+    assert.match(byRef['B-2'].payBlockedReason, /someone else must pay/);
+    assert.equal(byRef['B-2'].balance, 1500);
+    assert.equal(byRef['B-1'].accountNumber, '0099');
+    assert.equal(byRef['F-1'].payeeName, 'accounts');
+
+    const only = async (query) => (await call('GET', `/finance/payout-queue?${query}`)).data.map((row) => row.campId).sort();
+    assert.deepEqual(await only('type=vendor_bill'), ['B-1', 'B-2']);
+    assert.deepEqual(await only('type=vendor_bill&status=under_review'), ['B-2']);
+    assert.deepEqual(await only('q=f-1'), ['F-1']);
+    assert.equal((await call('GET', '/finance/payout-queue?type=salary')).status, 400);
+    assert.equal((await call('GET', '/finance/payout-queue', null, 'outsider')).status, 403);
+    assert.equal((await call('GET', '/finance/payout-queue', null, 'viewer')).data.some((row) => row.canPay), false);
+
+    // The payment date given in the queue decides the ledger date and year.
+    const tomorrow = toPaymentDay(new Date(Date.now() + 2 * 86400000).toISOString());
+    const pay = (paymentDate) => call('POST', `/finance/vendor-bills/${payable._id}/pay`, { paidAmount: 2000, transactionId: 'V-1', paymentDate });
+    assert.equal((await pay(tomorrow)).status, 400);
+    assert.equal((await pay('2026-03-30')).status, 200);
+    const processed = await call('POST', `/requests/${approved._id}/process`, { processReference: 'R-1', processAmount: 700, paymentDate: '2026-04-02' }, 'requestmanager');
+    assert.equal(processed.status, 200);
+    assert.deepEqual((await FinancePayment.find({})).map((r) => [r.paidOn, r.financialYear]).sort(), [['2026-03-30', '2025-26'], ['2026-04-02', '2026-27']]);
+    assert.deepEqual(await only('status=paid'), ['B-1', 'F-1']);
+
+    const totals = await call('GET', `/finance/payment-ledger/payee-totals?supplierIds=${supplier._id}`);
+    assert.equal(totals.data.payees[0].pan, PAN_B);
+
+    const download = async (query = '') => {
+      const res = await fetch(`${base}/finance/payout-queue/export${query}`, { headers: { authorization: `Bearer ${tokens.accounts}` } });
+      const sheet = XLSX.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' }).Sheets['Payout Queue'];
+      return XLSX.utils.sheet_to_json(sheet, { defval: '' });
+    };
+    const money = ['Bank Account Number', 'IFSC Code', 'Net Amount', 'Paid Amount', 'Balance Amount', 'TDS Rate %', 'TDS Amount', 'Accounts Comment'];
+    const headers = async (query) => Object.keys((await download(query))[0]);
+    assert.deepEqual(await headers('?type=camp'), ['Camp ID', 'Client Name', 'Division / Therapy', 'Method', 'Camp Date', 'Payee Name', ...money]);
+    assert.deepEqual(await headers('?type=vendor_bill'), ['Bill Number', 'Category', 'Bill Date', 'Vendor Name', ...money]);
+    assert.deepEqual(await headers('?type=reimbursement'), ['Request Number', 'Client Name', 'Division / Therapy', 'Category', 'Expense Date', 'Payee Name', ...money]);
+    const rows = await download();
+    assert.deepEqual(Object.keys(rows[0]), ['Reference', 'Client Name', 'Division / Therapy', 'Method / Category', 'Date', 'Payee Name', ...money, 'Type']);
+    assert.deepEqual(rows.map((r) => r.Type).sort(), ['Camp', 'Reimbursement', 'Vendor Bill', 'Vendor Bill']);
+  });
+
+  test('the older invoice payment address also needs the Pay permission', async () => {
+    await token('editor', ['finance:read', 'finance:write']);
+    const bill = await FinanceInvoice.create({ billNumber: 'B-1', vendorName: 'A', totalAmount: 100, status: 'approved', isDeleted: false });
+    const body = { paidAmount: 100, transactionId: 'V-1' };
+    assert.equal((await call('POST', `/finance/invoices/${bill._id}/pay`, body, 'editor')).status, 403);
+    assert.equal((await call('POST', `/finance/invoices/${bill._id}/pay`, body)).status, 200);
+  });
+}

@@ -4,6 +4,7 @@
  */
 
 import { AppError } from '../../utils/helpers.js';
+import { readPaymentDate } from '../finance/paymentDate.js';
 import { LOGISTICS_MODES, normalizeLogisticsMode } from './assetRequest.model.js';
 
 export const PROCESSABLE_TYPES = [
@@ -53,6 +54,7 @@ export function buildProcessOutcome(requestType, body = {}, row = {}) {
         processAction: 'PROCESS',
         processReference,
         processAmount,
+        processPaidOn: readPaymentDate(body.paymentDate),
         processRemark: remark,
         currency: row.currency || body.currency || 'INR',
       },

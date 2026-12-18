@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authenticate, requirePermission, requireAdmin, requireDeleteAccess } from '../../middleware/auth.js';
+import { authenticate, hasPermission, requirePermission, requireAdmin, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
@@ -14,6 +14,9 @@ import { DOCUMENT_NUMBER_STANDARDS } from './documentNumbering.js';
 import { FinanceExpense, FinanceInvoice, FinanceCommercialDocument } from './finance.model.js';
 import financeCommercialRoutes from './financeCommercial.routes.js';
 import vendorBillRoutes from './vendorBill.routes.js';
+import paymentLedgerRoutes from './paymentLedger.routes.js';
+import { recordSourcePayment } from './paymentLedger.service.js';
+import { reimbursementPayouts, vendorBillPayouts } from './payoutQueue.service.js';
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import {
   campSnapshotPricing,
@@ -25,11 +28,8 @@ import {
 } from '../campOps/campOps.lifecycle.js';
 import {
   assertCampSubmittedToFinance,
-  buildCampFinanceExportRow,
   campFinanceBulkExportFilename,
   campFinanceExportFilename,
-  campFinanceExportHeaders,
-  campFinanceExportRows,
 } from '../campOps/campFinanceExport.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
@@ -38,7 +38,7 @@ import {
   CAMP_FINANCE_EXPENSE_SUB_CATEGORY,
 } from '../campOps/campFinanceExpense.js';
 import { enrichCampPayoutsWithPayee } from '../contacts/campPayoutPayee.js';
-import { enrichCampsAssignedHcwForExport } from '../campOps/campAssignedHcwExport.js';
+import { campPayoutExportHeaders, campPayoutExportRows, payoutQueueSheet } from './campPayoutExport.js';
 import {
   applyReturnCampFromPayoutQueue,
   assertCanReturnCampFromPayoutQueue,
@@ -53,6 +53,7 @@ const canWrite = requirePermission(PERMISSIONS.FINANCE_WRITE);
 
 router.use(financeCommercialRoutes);
 router.use(vendorBillRoutes);
+router.use(paymentLedgerRoutes);
 
 function trimStr(v) {
   return v == null ? '' : String(v).trim();
@@ -579,21 +580,73 @@ const listCampPayouts = asyncHandler(async (req, res) => {
   res.json(paginated(data, total, page, limit));
 });
 
-const exportCampPayouts = asyncHandler(async (req, res) => {
-  const filter = buildCampPayoutFilter(req.query);
-  const camps = await CampOpsCamp.find(filter).sort('-submittedToFinanceAt');
-  const enriched = await enrichCampsAssignedHcwForExport(camps);
+/** Same client, payee and bank details as the on-screen queue. */
+async function campPayoutsForExport(camps = []) {
+  const summaries = camps.map(campPayoutSummary);
   try {
     const { enrichRowsWithLiveClientNames } = await import('../campOps/clientMaster.liveResolve.js');
-    await enrichRowsWithLiveClientNames(enriched);
+    await enrichRowsWithLiveClientNames(summaries);
   } catch {
     // Live client overlay is best-effort for payout exports.
   }
+  return enrichCampPayoutsWithPayee(summaries);
+}
+
+const PAYOUT_TYPES = ['camp', 'vendor_bill', 'reimbursement'];
+/** Newest records per type on screen; the download has no such limit. */
+const PAYOUT_QUEUE_LIMIT = 100;
+
+async function loadPayoutQueue(req, limit) {
+  const type = trimStr(req.query.type);
+  if (type && !PAYOUT_TYPES.includes(type)) throw new AppError('Select a valid payout type', 400, 'VALIDATION_ERROR');
+  const status = req.query.status ? normalizeFinancePaymentStatus(req.query.status) : '';
+  const options = { q: req.query.q, status, limit, actor: { user: req.user, permissions: req.permissions } };
+  const canPayCamps = hasPermission(req, PERMISSIONS.FINANCE_WRITE);
+
+  const loadCamps = async () => {
+    const query = CampOpsCamp.find(buildCampPayoutFilter(req.query)).sort('-submittedToFinanceAt');
+    const payouts = await campPayoutsForExport(await (limit ? query.limit(limit) : query));
+    return payouts.map((row) => ({
+      ...row,
+      payoutType: 'camp',
+      payoutTypeLabel: 'Camp',
+      canPay: canPayCamps,
+      payBlockedReason: canPayCamps ? '' : 'You have read-only access to camp payouts.',
+    }));
+  };
+  const loaders = {
+    camp: loadCamps,
+    vendor_bill: () => vendorBillPayouts(options),
+    reimbursement: () => reimbursementPayouts(options),
+  };
+  const lists = await Promise.all((type ? [type] : PAYOUT_TYPES).map((key) => loaders[key]()));
+  return {
+    truncated: Boolean(limit) && lists.some((list) => list.length >= limit),
+    rows: lists.flat().sort((a, b) =>
+      String(b.submittedToFinanceAt || '').localeCompare(String(a.submittedToFinanceAt || ''))),
+  };
+}
+
+router.get('/payout-queue', canRead, asyncHandler(async (req, res) => {
+  const { rows, truncated } = await loadPayoutQueue(req, PAYOUT_QUEUE_LIMIT);
+  res.json({ data: rows, meta: { truncated, limit: PAYOUT_QUEUE_LIMIT } });
+}));
+
+router.get('/payout-queue/export', canRead, asyncHandler(async (req, res) => {
+  const { rows } = await loadPayoutQueue(req);
+  const sheet = payoutQueueSheet(rows, trimStr(req.query.type));
+  sendExcel(res, 'Payout_Queue.xlsx', sheet.headers, sheet.rows, { sheetName: 'Payout Queue' });
+}));
+
+const exportCampPayouts = asyncHandler(async (req, res) => {
+  const filter = buildCampPayoutFilter(req.query);
+  const camps = await CampOpsCamp.find(filter).sort('-submittedToFinanceAt');
+  const payouts = await campPayoutsForExport(camps);
   sendExcel(
     res,
     campFinanceBulkExportFilename(),
-    campFinanceExportHeaders(),
-    campFinanceExportRows(enriched),
+    campPayoutExportHeaders(),
+    campPayoutExportRows(payouts),
     { sheetName: 'Camp Payouts' },
   );
 });
@@ -672,6 +725,7 @@ const bulkUpdateCampPayouts = asyncHandler(async (req, res) => {
     }, a, { idempotencyKey });
     if (changed) {
       await camp.save();
+      await recordSourcePayment({ sourceType: 'camp', before, after: camp, actor: a });
       await writeAudit({
         actorId: a?._id || null,
         actorEmail: a?.email || null,
@@ -721,12 +775,12 @@ const exportCampPayoutById = asyncHandler(async (req, res) => {
   });
   if (!camp) throw new AppError('Camp payout not found', 404);
   assertCampSubmittedToFinance(camp);
-  const [enriched] = await enrichCampsAssignedHcwForExport([camp]);
+  const payouts = await campPayoutsForExport([camp]);
   sendExcel(
     res,
-    campFinanceExportFilename(enriched || camp),
-    campFinanceExportHeaders(),
-    [buildCampFinanceExportRow(enriched || camp)],
+    campFinanceExportFilename(camp),
+    campPayoutExportHeaders(),
+    campPayoutExportRows(payouts),
     { sheetName: 'Camp Payout' },
   );
 });
@@ -746,6 +800,7 @@ const updateCampPayoutById = asyncHandler(async (req, res) => {
   });
   if (changed) {
     await camp.save();
+    await recordSourcePayment({ sourceType: 'camp', before, after: camp, actor: a });
     await writeAudit({
       actorId: a?._id || null,
       actorEmail: a?.email || null,

@@ -90,6 +90,7 @@ import {
   resolveOpenClarifications,
 } from './hiringUpdates.js';
 import { buildProcessOutcome, PROCESSABLE_TYPES } from './requestProcess.js';
+import { recordSourcePayment } from '../finance/paymentLedger.service.js';
 import { createTrainingTodoForScheduler } from './scheduleTrainingTodo.js';
 import { createEvent } from '../calendar/calendar.service.js';
 import { assertApprovalAuthority } from '../users/approvalAuthority.js';
@@ -2445,6 +2446,9 @@ router.post(
       }
     );
     if (!row) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
+    if (row.requestType === 'REIMBURSEMENT') {
+      await recordSourcePayment({ sourceType: 'reimbursement', before: {}, after: row, actor: req.user });
+    }
 
     if (asset) {
       if (row.requestType === 'REPAIR' || row.requestType === 'MAINTENANCE') {

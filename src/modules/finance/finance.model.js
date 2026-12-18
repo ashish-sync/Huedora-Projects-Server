@@ -79,6 +79,37 @@ export const FinanceInvoice = defineCollection('finance_invoices', {
   isActive: true,
 });
 
+/** Payment history. One row per payment; payee and PAN are copied at payment time. */
+export const FinancePayment = defineCollection('finance_payments', {
+  ...softDelete,
+  /** camp | vendor_bill | reimbursement */
+  sourceType: '',
+  sourceId: '',
+  sourceRef: '',
+  description: '',
+  /** Negative for a correction. */
+  amount: 0,
+  /** payment | correction */
+  kind: 'payment',
+  /** live | import (made before the ledger existed) */
+  origin: 'live',
+  sequence: 1,
+  /** YYYY-MM-DD */
+  paidOn: '',
+  /** April to March, e.g. 2026-27 */
+  financialYear: '',
+  transactionId: '',
+  paymentMode: '',
+  remark: '',
+  pan: '',
+  payeeName: '',
+  payeeContactId: '',
+  payeeSupplierId: '',
+  payeeUserId: '',
+  recordedById: null,
+  recordedByEmail: '',
+});
+
 /** Organisation letterhead / bank details for commercial PDFs (multi-org). */
 export const FinanceOrgProfile = defineCollection('finance_org_profile', {
   _id: 'default',

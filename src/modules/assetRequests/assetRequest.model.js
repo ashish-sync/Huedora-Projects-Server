@@ -222,6 +222,8 @@ export const AssetRequest = defineCollection('asset_requests', {
   processRemark: '',
   processReference: '',
   processAmount: null,
+  /** Finance One Request: date paid (YYYY-MM-DD), when given. Otherwise completedAt. */
+  processPaidOn: '',
   scheduledAt: null,
   scheduleVenue: '',
   /** Calendar To-Do created for the scheduler when TRAINING is scheduled */

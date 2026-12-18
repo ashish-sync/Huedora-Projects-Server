@@ -11,6 +11,8 @@ import { uploadDir } from '../../config/paths.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 import { Contact } from '../contacts/contact.model.js';
 import { FinanceInvoice } from './finance.model.js';
+import { readPaymentDate } from './paymentDate.js';
+import { recordSourcePayment } from './paymentLedger.service.js';
 import { PAYMENT_MODES } from './finance.constants.js';
 import {
   VENDOR_BILL_STATUSES,
@@ -528,6 +530,7 @@ async function payVendorBill(req, res) {
   }
   assertVendorBillPaySegregationOfDuties(row, req.user._id);
 
+  const paymentDate = readPaymentDate(req.body.paymentDate);
   const transactionId = trimStr(req.body.transactionId);
   const idemKey = readIdempotencyKey(req) || transactionId;
   if (idemKey) {
@@ -560,18 +563,19 @@ async function payVendorBill(req, res) {
   if (idemKey) row.paymentIdempotencyKey = idemKey;
   row.paymentRemark = trimStr(req.body.paymentRemark ?? row.paymentRemark);
   row.paymentMode = trimStr(req.body.paymentMode || row.paymentMode || 'Bank transfer');
-  row.paidAt = new Date().toISOString();
+  row.paidAt = paymentDate || new Date().toISOString();
 
   if (paidAmount + 0.001 < total) {
     row.status = 'partially_paid';
     row.archivedAt = null;
   } else {
     row.status = 'paid';
-    row.archivedAt = row.paidAt;
+    row.archivedAt = new Date().toISOString();
     row.paidAmount = total;
   }
 
   await row.save();
+  await recordSourcePayment({ sourceType: 'vendor_bill', before, after: row, actor: req.user });
   await writeAudit({
     actorId: req.user._id,
     actorEmail: req.user.email,
@@ -705,7 +709,7 @@ router.post('/invoices', canWrite, asyncHandler(createVendorBill));
 router.get('/invoices/:id', canRead, asyncHandler(getVendorBill));
 router.patch('/invoices/:id', canWrite, asyncHandler(updateVendorBill));
 router.post('/invoices/:id/transition', canWrite, asyncHandler(transitionVendorBill));
-router.post('/invoices/:id/pay', canWrite, asyncHandler(payVendorBill));
+router.post('/invoices/:id/pay', canPay, asyncHandler(payVendorBill));
 router.post(
   '/invoices/:id/attachment',
   canWrite,

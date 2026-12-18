@@ -1,6 +1,7 @@
 /** Contact Directory excel columns — aligned with Directory Record form labels. */
 
 import { isServiceProviderContact } from './contact.constants.js';
+import { QIE_INDICATORS } from '../qie/qieStatus.js';
 import { normalizePhone } from '../../utils/identityNormalize.js';
 
 /**
@@ -38,12 +39,59 @@ export const CONTACT_HEADERS = [
   'Employee Profession / Role',
 ];
 
+/** Download-only document status columns. The sample sheet and import ignore them. */
+export const CONTACT_DOCUMENT_HEADERS = [
+  'Aadhaar Card – Front',
+  'Aadhaar Card – Back',
+  'PAN Card',
+  'Passbook / Cheque',
+  'Educational Certificate',
+  'Resume',
+];
+
+export const CONTACT_EXPORT_HEADERS = [
+  ...CONTACT_HEADERS,
+  ...CONTACT_DOCUMENT_HEADERS,
+];
+
+export const DOC_STATUS_NOT_PRESENT = 'Not Present';
+export const DOC_STATUS_PRESENT = 'Present';
+
+/** Educational Certificate wording; ticks match the Contact Directory screen. */
+export const CERT_STATUS_REVIEW_PENDING = 'Review pending';
+export const CERT_STATUS_REJECTED = 'Rejected';
+export const CERT_STATUS_SINGLE_TICK = 'Single Tick';
+export const CERT_STATUS_DOUBLE_TICK = 'Double Tick';
+
+export function resolveBinaryDocumentStatus(url = '') {
+  return String(url || '').trim() ? DOC_STATUS_PRESENT : DOC_STATUS_NOT_PRESENT;
+}
+
+/**
+ * Same order of precedence as the tick beside the name in Contact Directory:
+ * TYLO Certified → Double Tick, verified → Single Tick, red (rejected, discrepancy or
+ * failed) → Rejected, and any other uploaded certificate → Review pending.
+ */
+export function resolveEducationalCertificateStatus(url = '', qieSummary = null, tyloCertified = false) {
+  if (tyloCertified) return CERT_STATUS_DOUBLE_TICK;
+  if (!String(url || '').trim()) return DOC_STATUS_NOT_PRESENT;
+  const indicator = String(qieSummary?.indicator || '').trim().toLowerCase();
+  if (indicator === QIE_INDICATORS.GREEN) return CERT_STATUS_SINGLE_TICK;
+  if (indicator === QIE_INDICATORS.RED) return CERT_STATUS_REJECTED;
+  return CERT_STATUS_REVIEW_PENDING;
+}
+
 export const CONTACT_HEADER_INDEX = Object.freeze(
   Object.fromEntries(CONTACT_HEADERS.map((h, i) => [h, i])),
 );
 
 function contactToExportCells(c = {}, employee = null) {
   const emp = employee && typeof employee === 'object' ? employee : null;
+  // The certificate belongs to the employee; the other documents belong to the agency.
+  const eduUrl = emp ? emp.educationalQualificationUrl : c.educationalQualificationUrl;
+  const eduQie = emp ? emp.educationalQie : c.educationalQie;
+  // TYLO Certified is held on the contact, so an agency's flag never marks its employees.
+  const tyloCertified = !emp && Boolean(c.tyloCertified);
   return [
     c.name || '',
     c.email || '',
@@ -64,6 +112,12 @@ function contactToExportCells(c = {}, employee = null) {
     emp ? String(emp.name || '').trim() : '',
     emp ? String(emp.mobile || emp.contact || '').trim() : '',
     emp ? String(emp.profession || '').trim() : '',
+    resolveBinaryDocumentStatus(c.aadhaarFrontUrl),
+    resolveBinaryDocumentStatus(c.aadhaarBackUrl),
+    resolveBinaryDocumentStatus(c.panCardCopyUrl),
+    resolveBinaryDocumentStatus(c.passbookCopyUrl),
+    resolveEducationalCertificateStatus(eduUrl, eduQie, tyloCertified),
+    resolveBinaryDocumentStatus(c.resumeUrl),
   ];
 }
 

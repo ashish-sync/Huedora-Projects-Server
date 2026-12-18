@@ -79,6 +79,7 @@ const NEVER_CACHE_COLLECTIONS = new Set([
   'notifications',
   'finance_expenses',
   'finance_invoices',
+  'finance_payments',
   ...WHATSAPP_NEVER_CACHE,
 ]);
 
@@ -501,6 +502,13 @@ export async function ensureListIndexes() {
       name: 'finance_invoices',
       indexes: [
         { key: { isDeleted: 1, status: 1 }, name: 'dash_deleted_status' },
+      ],
+    },
+    {
+      name: 'finance_payments',
+      indexes: [
+        { key: { sourceType: 1, sourceId: 1 }, name: 'lookup_source' },
+        { key: { financialYear: 1, pan: 1 }, name: 'lookup_year_pan' },
       ],
     },
     {
