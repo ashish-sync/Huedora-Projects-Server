@@ -87,6 +87,15 @@ export const PERMISSIONS = {
   DEVICE_SCHEDULE_OVERRIDE: 'device-schedule:override',
   DEVICE_SCHEDULE_VERIFY_LOCATION: 'device-schedule:verify-location',
   HQ_MASTER: 'hq:master',
+
+  /** WhatsApp Centre (ADR-008) */
+  WHATSAPP_READ: 'whatsapp:read',
+  WHATSAPP_SEND: 'whatsapp:send',
+  WHATSAPP_SEND_EXTERNAL: 'whatsapp:send-external',
+  WHATSAPP_CAMPAIGN_REQUEST: 'whatsapp:campaign:request',
+  WHATSAPP_CAMPAIGN_APPROVE: 'whatsapp:campaign:approve',
+  WHATSAPP_MANAGE: 'whatsapp:manage',
+  WHATSAPP_PII: 'whatsapp:pii',
 };
 
 /** Read-only access across TYLO One modules. */

@@ -9,6 +9,12 @@ import { PERMISSIONS } from '../../config/constants.js';
 import { VerificationCampaign, VerificationRecord, VerificationInvite, VerificationActivity } from './verification.model.js';
 import { Asset } from '../assets/asset.model.js';
 import { Contact } from '../contacts/contact.model.js';
+import {
+  boardLookupKey,
+  pickPendingInvite,
+  prefetchBoardLookups,
+  prefetchPendingInvites,
+} from './verificationBoardLookups.js';
 import { env } from '../../config/env.js';
 import {
   computeDeviceCondition,
@@ -176,13 +182,24 @@ router.get(
     const rows = [];
     const counts = { SAFE: 0, CAUTION: 0, DANGER: 0 };
 
+    // Batched lookups: one query each for records, contacts and invites instead
+    // of three per device. Misses fall back to the original single queries.
+    const { recordByAsset, contactById } = await prefetchBoardLookups(campaign, assets);
+    const recordFor = new Map();
     for (const asset of assets) {
-      const record = await ensureRecord(campaign, asset, req.user._id);
+      const k = boardLookupKey(asset._id);
+      recordFor.set(k, recordByAsset.get(k) || (await ensureRecord(campaign, asset, req.user._id)));
+    }
+    const invitesByRecord = await prefetchPendingInvites([...recordFor.values()]);
+
+    for (const asset of assets) {
+      const record = recordFor.get(boardLookupKey(asset._id));
       const condition = computeDeviceCondition(asset, record, periodAnchor);
 
       let holder = null;
       if (asset.contactId) {
-        const contact = await Contact.findOne({ _id: asset.contactId, isDeleted: false });
+        const contact = contactById.get(boardLookupKey(asset.contactId))
+          || (await Contact.findOne({ _id: asset.contactId, isDeleted: false }));
         if (contact) {
           holder = {
             _id: contact._id,
@@ -196,13 +213,7 @@ router.get(
 
       let pendingLink = null;
       if (condition.nextRound) {
-        const invites = await VerificationInvite.find({
-          recordId: record._id,
-          round: condition.nextRound,
-          status: 'PENDING',
-          isDeleted: false,
-        });
-        const invite = invites[0];
+        const invite = pickPendingInvite(invitesByRecord, record, condition.nextRound);
         if (invite) {
           pendingLink = {
             _id: invite._id,

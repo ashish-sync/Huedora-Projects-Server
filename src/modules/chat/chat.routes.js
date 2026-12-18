@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import fs from 'fs';
 import multer from 'multer';
+import { withImageSizeLimit } from '../../storage/media/enforceImageMaxBytes.js';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
@@ -45,13 +46,13 @@ const chatUploadRoot = uploadDir('chat');
 fs.mkdirSync(chatUploadRoot, { recursive: true });
 
 const chatUpload = multer({
-  storage: multer.diskStorage({
+  storage: withImageSizeLimit(multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, chatUploadRoot),
     filename: (_req, file, cb) => {
       const ext = path.extname(String(file.originalname || '')).slice(0, 20);
       cb(null, `${Date.now()}-${randomUUID()}${ext}`);
     },
-  }),
+  })),
   limits: { fileSize: 15 * 1024 * 1024, files: 5 },
 });
 

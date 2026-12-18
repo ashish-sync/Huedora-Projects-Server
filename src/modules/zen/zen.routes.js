@@ -1,7 +1,8 @@
 import { randomUUID } from 'crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { authenticate } from '../../middleware/auth.js';
+import { authenticate, requirePermission } from '../../middleware/auth.js';
+import { PERMISSIONS } from '../../config/constants.js';
 import { asyncHandler } from '../../utils/helpers.js';
 import { writeAudit } from '../../utils/audit.js';
 import { env } from '../../config/env.js';
@@ -54,9 +55,14 @@ router.get('/status', authenticate, (_req, res) => {
  *   server_only skills (e.g. SPOC phone numbers) answer here and never reach the AI;
  *   ai_context skills (e.g. pipeline counts) add a short summary to the single AI request.
  */
+// Same gate as internal chat: any valid module permission. Each live-data skill still checks the
+// permission of the screen it reads from.
+const requireAnyModulePermission = requirePermission(...Object.values(PERMISSIONS));
+
 router.post(
   '/chat',
   authenticate,
+  requireAnyModulePermission,
   zenChatLimiter,
   asyncHandler(async (req, res) => {
     const { messages, context } = parseZenChatRequest(req.body);

@@ -1317,6 +1317,7 @@ router.get(
         'hcwContactId',
         'hcwName',
         'hcwCategory',
+        'doctorName',
         'assignmentStatus',
         'assignmentDecision',
         'status',

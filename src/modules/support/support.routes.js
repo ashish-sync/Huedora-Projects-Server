@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
 import multer from 'multer';
+import { withImageSizeLimit } from '../../storage/media/enforceImageMaxBytes.js';
 import rateLimit from 'express-rate-limit';
 import { asyncHandler, AppError } from '../../utils/helpers.js';
 import { optionalAuthenticate } from '../../middleware/auth.js';
@@ -43,10 +44,10 @@ const lookupLimiter = rateLimit({
 });
 
 const supportUpload = multer({
-  storage: multer.diskStorage({
+  storage: withImageSizeLimit(multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, supportUploadRoot),
     filename: multerStoredUploadFileName,
-  }),
+  })),
   limits: { fileSize: SUPPORT_ATTACHMENT_MAX_BYTES, files: 1 },
   fileFilter: (_req, file, cb) => {
     const mime = String(file.mimetype || '').toLowerCase();

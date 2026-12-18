@@ -182,15 +182,26 @@ export async function listConversationsForUser(userId) {
     .filter(Boolean);
   const userMap = await loadUserMap(peerIds);
 
-  const serialized = [];
-  for (const row of rows) {
-    const peerId = (row.participantIds || []).map(asId).find((id) => id && id !== selfId) || null;
-    const unreadCount = await ChatMessage.countDocuments({
-      conversationId: asId(row._id),
+  // One query for every conversation's unread messages (was one count per
+  // conversation, run one after another — up to 100 round trips).
+  const unreadByConversation = new Map();
+  if (rows.length) {
+    const unread = await ChatMessage.find({
+      conversationId: { $in: rows.map((row) => asId(row._id)) },
       senderId: { $ne: selfId },
       readBy: { $nin: [selfId] },
       isDeleted: { $ne: true },
-    });
+    }).select('conversationId');
+    for (const msg of unread) {
+      const key = asId(msg.conversationId);
+      unreadByConversation.set(key, (unreadByConversation.get(key) || 0) + 1);
+    }
+  }
+
+  const serialized = [];
+  for (const row of rows) {
+    const peerId = (row.participantIds || []).map(asId).find((id) => id && id !== selfId) || null;
+    const unreadCount = unreadByConversation.get(asId(row._id)) || 0;
     serialized.push(
       serializeConversation(row, {
         peer: peerId ? userMap.get(peerId) || { id: peerId, fullName: 'Colleague', email: '', designation: '' } : null,

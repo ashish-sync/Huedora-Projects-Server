@@ -173,6 +173,9 @@ export function publicExecutionContext(invite, camp, mappedConsumables = []) {
       clinicName: camp.clinicName || camp.hospitalName || '',
       clinicAddress: camp.campAddress || '',
       clinicLabel: clinicLabel(camp),
+      // Printed on the GPS selfie card (City | PIN); both are already part of clinicAddress.
+      city: camp.city || '',
+      pincode: camp.pincode || '',
       lifecycleStage: camp.lifecycleStage,
       latitude: camp.latitude ?? null,
       longitude: camp.longitude ?? null,

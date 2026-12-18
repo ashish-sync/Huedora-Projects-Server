@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import fs from 'fs';
 import multer from 'multer';
+import { withImageSizeLimit } from '../../storage/media/enforceImageMaxBytes.js';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
@@ -32,10 +33,10 @@ fs.mkdirSync(buzzUploadRoot, { recursive: true });
 const IMAGE_MIME = /^image\/(jpeg|jpg|png|gif|webp)$/i;
 
 const buzzUpload = multer({
-  storage: multer.diskStorage({
+  storage: withImageSizeLimit(multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, buzzUploadRoot),
     filename: multerStoredUploadFileName,
-  }),
+  })),
   limits: { fileSize: 5 * 1024 * 1024, files: 4 },
   fileFilter: (_req, file, cb) => {
     if (!IMAGE_MIME.test(String(file.mimetype || ''))) {

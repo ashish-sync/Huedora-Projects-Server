@@ -47,6 +47,7 @@ test.before(async () => {
     isActive: true,
     tokenVersion: 0,
     roleIds: [],
+    grantedPermissions: ['dashboards:read'],
   });
   token = jwt.sign({ sub: user._id.toString(), email: user.email, tv: 0 }, env.jwtAccessSecret, {
     expiresIn: '5m',

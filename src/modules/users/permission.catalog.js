@@ -26,6 +26,10 @@ export const ACCESS_ACTIONS = [
   { id: 'override', label: 'Override' },
   { id: 'verifyLocation', label: 'Verify Location' },
   { id: 'hqMaster', label: 'HQ Master' },
+  /** WhatsApp Centre */
+  { id: 'send', label: 'Send' },
+  { id: 'sendExternal', label: 'Send to External Numbers' },
+  { id: 'viewPii', label: 'View Full Numbers' },
 ];
 
 function withAll(actions) {
@@ -186,6 +190,25 @@ export const MODULE_ACCESS_CATALOG = [
       override: [PERMISSIONS.DEVICE_SCHEDULE_OVERRIDE],
       verifyLocation: [PERMISSIONS.DEVICE_SCHEDULE_VERIFY_LOCATION],
       hqMaster: [PERMISSIONS.HQ_MASTER],
+    }),
+  },
+  {
+    id: 'whatsapp',
+    label: 'WhatsApp Centre',
+    description:
+      'Individual messages, bulk campaigns (maker-checker), team inbox, templates and consent',
+    actions: withAll({
+      view: [PERMISSIONS.WHATSAPP_READ],
+      send: [PERMISSIONS.WHATSAPP_READ, PERMISSIONS.WHATSAPP_SEND],
+      sendExternal: [
+        PERMISSIONS.WHATSAPP_READ,
+        PERMISSIONS.WHATSAPP_SEND,
+        PERMISSIONS.WHATSAPP_SEND_EXTERNAL,
+      ],
+      request: [PERMISSIONS.WHATSAPP_READ, PERMISSIONS.WHATSAPP_CAMPAIGN_REQUEST],
+      approve: [PERMISSIONS.WHATSAPP_READ, PERMISSIONS.WHATSAPP_CAMPAIGN_APPROVE],
+      manage: [PERMISSIONS.WHATSAPP_READ, PERMISSIONS.WHATSAPP_MANAGE],
+      viewPii: [PERMISSIONS.WHATSAPP_READ, PERMISSIONS.WHATSAPP_PII],
     }),
   },
 ];

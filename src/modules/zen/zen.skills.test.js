@@ -126,7 +126,8 @@ test.before(async () => {
     hcwContact: '9988776655',
   });
   allowedToken = await makeUser('allowed', ['finance:read', 'dashboards:read', 'assets:read'], { systemRole: 'Super Admin' });
-  deniedToken = await makeUser('denied', []);
+  // Signed in with an unrelated module only: reaches Zen, but not the data its skills read.
+  deniedToken = await makeUser('denied', ['agreements:read']);
 });
 
 test.after(() => {

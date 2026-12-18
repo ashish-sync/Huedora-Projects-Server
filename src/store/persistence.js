@@ -1,4 +1,5 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { mergeDocumentFields } from './dataIntegrity.js';
@@ -8,6 +9,7 @@ import {
   normalizeDocumentEntityIds,
   normalizeEntityId,
 } from '../utils/entityIds.js';
+import { WHATSAPP_INDEX_SPECS, WHATSAPP_NEVER_CACHE } from '../modules/whatsapp/whatsapp.indexes.js';
 
 export {
   mergeDocumentFields,
@@ -22,7 +24,28 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let mode = 'file';
 let mongoDb = null;
-let dataDir = path.resolve(__dirname, '../../data');
+/**
+ * Default file-store folder. Under `node --test` (NODE_TEST_CONTEXT is set in
+ * test processes) use a throwaway temp folder so tests never write test users,
+ * chats or rotated refresh tokens into the developer's real data/ folder.
+ * Tests that need a specific folder still pass `dataDirectory`; set
+ * TYLO_TEST_REAL_DATA=1 to opt back into data/.
+ */
+function defaultDataDirectory() {
+  const realData = path.resolve(__dirname, '../../data');
+  if (!process.env.NODE_TEST_CONTEXT || process.env.TYLO_TEST_REAL_DATA === '1') return realData;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tylo-test-data-'));
+  process.once('exit', () => {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  });
+  return tmp;
+}
+
+let dataDir = defaultDataDirectory();
 const cache = new Map();
 /** @type {Map<string, number>} file mtimeMs when cache was loaded */
 const fileMtime = new Map();
@@ -56,6 +79,7 @@ const NEVER_CACHE_COLLECTIONS = new Set([
   'notifications',
   'finance_expenses',
   'finance_invoices',
+  ...WHATSAPP_NEVER_CACHE,
 ]);
 
 export function isCacheableCollection(name) {
@@ -255,8 +279,21 @@ export async function queryCollection(name, opts = {}) {
   const projection = opts.projection && typeof opts.projection === 'object' ? opts.projection : null;
   const sortSpec = normalizeSortSpec(opts.sort);
 
+  // count: false skips countDocuments for callers that only use `data`
+  // (find/findOne/populate/update paths) — it was a second query on every read.
+  const wantTotal = opts.count !== false;
+
   if (mode === 'mongo' && mongoDb) {
     const col = mongoDb.collection(collectionKey(name));
+    const maxTimeMSOpt = Number(opts.maxTimeMS) > 0 ? Number(opts.maxTimeMS) : 0;
+    // limit: 0 means "count only". Mongo treats cursor.limit(0) as NO limit, so
+    // this used to download every matching document just to return the total.
+    if (limit === 0) {
+      const total = wantTotal
+        ? await col.countDocuments(filter, maxTimeMSOpt ? { maxTimeMS: maxTimeMSOpt } : {})
+        : 0;
+      return { data: [], total };
+    }
     const cursor = col.find(filter);
     if (sortSpec) cursor.sort(sortSpec);
     if (skip) cursor.skip(skip);
@@ -265,6 +302,10 @@ export async function queryCollection(name, opts = {}) {
     const maxTimeMS = Number(opts.maxTimeMS) > 0 ? Number(opts.maxTimeMS) : 0;
     if (maxTimeMS) cursor.maxTimeMS(maxTimeMS);
     const countOpts = maxTimeMS ? { maxTimeMS } : {};
+    if (!wantTotal) {
+      const data = await cursor.toArray();
+      return { data, total: data.length };
+    }
     const [data, total] = await Promise.all([
       cursor.toArray(),
       col.countDocuments(filter, countOpts),
@@ -440,6 +481,11 @@ export async function ensureListIndexes() {
       ],
     },
     {
+      // Verification board: pending invites for the board's records, in one query.
+      name: 'verification_invites',
+      indexes: [{ key: { recordId: 1, status: 1, isDeleted: 1 }, name: 'lookup_record_status' }],
+    },
+    {
       name: 'verification_campaigns',
       indexes: [
         { key: { periodKey: 1, isDeleted: 1 }, name: 'lookup_period_deleted' },
@@ -529,6 +575,16 @@ export async function ensureListIndexes() {
       ],
     },
     {
+      // Chat badge polls + conversation list: by participant, newest first.
+      name: 'chat_conversations',
+      indexes: [{ key: { participantIds: 1, lastMessageAt: -1 }, name: 'list_participant_last' }],
+    },
+    {
+      // Message pages (conversationId, newest first) and unread counts per conversation.
+      name: 'chat_messages',
+      indexes: [{ key: { conversationId: 1, createdAt: -1 }, name: 'list_conversation_created' }],
+    },
+    {
       name: 'stored_files',
       indexes: [
         { key: { objectKey: 1, isDeleted: 1 }, name: 'lookup_object_key' },
@@ -548,6 +604,7 @@ export async function ensureListIndexes() {
       ],
     },
   ];
+  specs.push(...WHATSAPP_INDEX_SPECS);
   const results = [];
   for (const spec of specs) {
     const col = mongoDb.collection(collectionKey(spec.name));

@@ -26,6 +26,7 @@
     "test:text-format": "node --test src/utils/textFormat.test.js",
     "test:camp-ops": "node --test src/modules/campOps/*.test.js",
     "test:device-schedule": "node --test src/modules/deviceSchedule/*.test.js",
+    "test:whatsapp": "node --test \"src/modules/whatsapp/**/*.test.js\"",
     "geo:build": "node scripts/buildIndiaGeoSeed.js",
     "geo:build-cities": "node scripts/buildTyloCitySeed.js",
     "geo:reseed": "node scripts/reseed-geo.js",

@@ -1,0 +1,86 @@
+/**
+ * Conversations: one thread per (business phone number, WhatsApp contact).
+ * Tracks the 24-hour customer service window (ADR-012) and unread counts.
+ */
+import { SERVICE_WINDOW_MS, WA_COLLECTIONS } from './whatsapp.constants.js';
+import { findById, findMany, insertIfAbsent, transition, updateById } from './whatsapp.atomic.js';
+import { sha256Hex } from './phone.js';
+
+export function conversationIdFor(phoneNumberId, waContactId) {
+  return `wcv_${sha256Hex(`${phoneNumberId || 'default'}|${waContactId}`).slice(0, 32)}`;
+}
+
+export async function ensureConversation({ phoneNumberId, waContactId }) {
+  const _id = conversationIdFor(phoneNumberId, waContactId);
+  const { doc } = await insertIfAbsent(WA_COLLECTIONS.CONVERSATIONS, {
+    _id,
+    phoneNumberId: phoneNumberId || '',
+    waContactId,
+    lastMessageAt: null,
+    lastMessagePreview: '',
+    lastDirection: '',
+    lastInboundAt: null,
+    lastInboundWamid: null,
+    serviceWindowExpiresAt: null,
+    unreadCount: 0,
+    status: 'open',
+    assigneeId: null,
+  });
+  return doc;
+}
+
+export function getConversation(id) {
+  return findById(WA_COLLECTIONS.CONVERSATIONS, id);
+}
+
+export function isServiceWindowOpen(conversation, now = Date.now()) {
+  const exp = conversation?.serviceWindowExpiresAt;
+  return Boolean(exp && Date.parse(exp) > now);
+}
+
+function preview(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
+export function touchOutbound(conversationId, { at, previewText }) {
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, {
+    set: { lastMessageAt: at, lastMessagePreview: preview(previewText), lastDirection: 'outbound' },
+  });
+}
+
+/**
+ * Inbound message: opens/extends the service window. Window and lastInboundAt only move
+ * forward so a replayed or out-of-order old message cannot shorten the window.
+ */
+export async function touchInbound(conversationId, { at, wamid, previewText }) {
+  const windowEnd = new Date(Date.parse(at) + SERVICE_WINDOW_MS).toISOString();
+  await transition(
+    WA_COLLECTIONS.CONVERSATIONS,
+    { _id: conversationId, $or: [{ lastInboundAt: null }, { lastInboundAt: { $lt: at } }] },
+    { set: { lastInboundAt: at, lastInboundWamid: wamid, serviceWindowExpiresAt: windowEnd, status: 'open' } },
+  );
+  await transition(
+    WA_COLLECTIONS.CONVERSATIONS,
+    { _id: conversationId, $or: [{ lastMessageAt: null }, { lastMessageAt: { $lt: at } }] },
+    { set: { lastMessageAt: at, lastMessagePreview: preview(previewText), lastDirection: 'inbound' } },
+  );
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { inc: { unreadCount: 1 } });
+}
+
+export function markConversationReadState(conversationId, actorId) {
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, {
+    set: { unreadCount: 0, lastReadAt: new Date().toISOString(), lastReadBy: actorId || null },
+  });
+}
+
+export function listConversationRows({ updatedSince = null, unreadOnly = false, skip = 0, limit = 30, waContactIds = null } = {}) {
+  const filter = {};
+  if (updatedSince) filter.updatedAt = { $gt: updatedSince };
+  if (unreadOnly) filter.unreadCount = { $gte: 1 }; // not $gt:0 — file-mode matcher treats 0 as falsy
+  if (Array.isArray(waContactIds)) filter.waContactId = { $in: waContactIds };
+  return findMany(WA_COLLECTIONS.CONVERSATIONS, filter, {
+    sort: { lastMessageAt: -1, _id: 1 },
+    skip,
+    limit,
+  });
+}
