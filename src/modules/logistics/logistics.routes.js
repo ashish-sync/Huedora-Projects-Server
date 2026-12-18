@@ -994,15 +994,14 @@ registerMasterCrud({
           : [];
 
     const expiryApplicable =
-      productType === 'Consumable'
-        ? true
-        : productType === 'Medical Device' || productType === 'Non-Medical Device'
-          ? false
-          : b.expiryApplicable != null
-            ? asBool(b.expiryApplicable, defaults.expiryApplicable)
-            : existing?.expiryApplicable != null
-              ? !!existing.expiryApplicable
-              : defaults.expiryApplicable;
+      // Devices never expire; for everything else, Consumables included, the user decides
+      productType === 'Medical Device' || productType === 'Non-Medical Device'
+        ? false
+        : b.expiryApplicable != null
+          ? asBool(b.expiryApplicable, defaults.expiryApplicable)
+          : existing?.expiryApplicable != null
+            ? !!existing.expiryApplicable
+            : defaults.expiryApplicable;
 
     const incomingDocs = b.documents && typeof b.documents === 'object' ? b.documents : {};
     const prevDocs = existing?.documents && typeof existing.documents === 'object' ? existing.documents : {};

@@ -261,7 +261,8 @@ export const PRODUCT_IMPORT_COLUMNS = [
     field: 'trackingKind',
     optional: true,
   },
-  { labels: ['Expiry Applicable'], field: 'expiryApplicable', type: 'bool', defaultValue: false },
+  // Blank cell: the category decides for a new product (Consumables Yes), and an existing one keeps its value
+  { labels: ['Expiry Applicable'], field: 'expiryApplicable', type: 'bool', defaultValue: null },
   {
     labels: ['Reorder Level', 'Minimum Stock Level', 'Min Stock'],
     field: 'reorderLevel',
