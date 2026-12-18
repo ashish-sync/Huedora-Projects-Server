@@ -29,6 +29,9 @@ const GENERAL_FIN_RE = /\b(outstanding|dues?|finance summary|finance one)\b/i;
 const COUNT_RE =
   /\b(how many|count|number of|total|summary|summari[sz]e|breakdown|how much|amount|value|outstanding|pending|overdue|unpaid|due|status|paid|hold|review|awaiting|to pay|to be paid|payable)\b/i;
 
+/** No particular kind of record named, e.g. "what is outstanding?". */
+export const isGeneralFinance = (text) => ![PAYOUT_RE, CLIENT_INVOICE_RE, VENDOR_RE, INVOICE_RE].some((re) => re.test(String(text || '')));
+
 /** Which sections a question needs, so the AI request stays small. */
 export function financeSections(text) {
   const t = String(text || '');

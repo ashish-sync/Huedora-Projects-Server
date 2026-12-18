@@ -14,6 +14,8 @@ import { zenAccess, zenLoaders } from './readOnlyData.js';
 
 const MAX_ITEMS = 5;
 
+const EXECUTED = ['executed', 'payment_not_checked', 'payment_confirmed', 'payment_hold', 'payment_done'];
+
 /** Question words → Camp Pipeline statuses. First match wins, so specific phrases come first. */
 const STATUS_WORDS = [
   [/\b(pending confirmations?|confirmations? pending|awaiting confirmation)\b/i, ['payment_not_checked']],
@@ -29,12 +31,18 @@ const STATUS_WORDS = [
   [/\bcancel\w*\b/i, ['cancelled_by_tylo', 'cancelled_by_client']],
   [/\boverdue\b/i, ['review_overdue']],
   [/\b(pending (?:review|approval)|reviews? pending|awaiting (?:review|approval))\b/i, ['review_pending', 'review_overdue']],
-  [/\b(executed|completed|done)\b/i, ['executed']],
+  // A completed camp moves on to the payment stage, and still counts as executed
+  [/\b(executed|completed|done)\b/i, EXECUTED],
   [/\bplanned\b/i, ['planned']],
   [/\bpending\b/i, ['review_pending', 'review_overdue', 'unassigned', 'payment_not_checked']],
 ];
 
 export const campStatusesIn = (text) => STATUS_WORDS.find(([re]) => re.test(text))?.[1] || null;
+
+const statusLabel = (statuses) =>
+  statuses === EXECUTED
+    ? 'Executed, including those now in payment'
+    : statuses.map((s) => PIPELINE_STATUS_LABELS[s]).join(' or ');
 
 export default {
   id: 'camp_search',
@@ -68,7 +76,7 @@ export default {
     const what = [
       params.party ? ` for ${clients.length === 1 ? clients[0] : `“${params.party}”`}` : '',
       params.place ? ` in ${params.place}` : '',
-      statuses ? ` (${statuses.map((s) => PIPELINE_STATUS_LABELS[s]).join(' or ')})` : '',
+      statuses ? ` (${statusLabel(statuses)})` : '',
       `, ${range.label}`,
     ].join('');
     return {

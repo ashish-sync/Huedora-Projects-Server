@@ -146,7 +146,7 @@ const LIST_RE = /\b(which|list|show|display|names? of|give me (?:the |a |all )*(
 export const wantsList = (text) => LIST_RE.test(String(text || '')) && !wantsCount(text) && !isHowTo(text);
 
 /** Words that follow "for" / "in" without naming a client or a place. */
-const GENERIC_WORDS = new Set(
+export const GENERIC_WORDS = new Set(
   (
     'a an the our my me us we you your this that these those all any each every it them now so far yet and or of in on at to by is are was were be been ' +
     'tylo one tcpl home app system team user users client clients customer company brand vendor vendors supplier suppliers hcw hcws doctor doctors staff ' +
@@ -156,7 +156,7 @@ const GENERIC_WORDS = new Set(
     'invoice invoices bill bills payout payouts billing receivables payables amount amounts total count month week year quarter day date days stock warehouse warehouses ' +
     'goods receipt receipts issue issues dispatch transit delivery delivered agreement agreements document documents signature signing asset assets device devices ' +
     'verification verifications operations ops operation business workspace everything dashboard tracking detail details list summary overview more attention danger caution safe ' +
-    'action work camp-one sab theek master movement verify notifications inbox each module modules programme programmes program programs'
+    'action work camp-one sab theek master movement verify notifications inbox each module modules programme programmes program programs held'
   ).split(/\s+/),
 );
 

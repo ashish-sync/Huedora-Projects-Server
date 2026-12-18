@@ -17,6 +17,9 @@ export const ZEN_FIRST_TOKEN_TIMEOUT_MS = 15000;
 /** Hard ceiling for one whole answer, however steadily it streams. */
 export const ZEN_TOTAL_TIMEOUT_MS = 45000;
 
+/** Planning must be quick; past this, Zen answers without a plan. */
+export const ZEN_PLAN_TIMEOUT_MS = 12000;
+
 /** Fastest model in benchmarks with this key (about 0.8 s to the first word, no reasoning tokens). */
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
@@ -48,6 +51,11 @@ export function zenModel() {
   return zenProvider() === 'gemini'
     ? env.geminiModel || DEFAULT_GEMINI_MODEL
     : env.openaiModel || DEFAULT_OPENAI_MODEL;
+}
+
+/** Model that plans lookups for harder questions (ZEN_PLANNER_MODEL, else the same model as answers). */
+export function zenPlannerModel() {
+  return env.zenPlannerModel || zenModel();
 }
 
 const messageSchema = z.object({
@@ -99,7 +107,7 @@ export function redactPii(text = '') {
   return String(text || '')
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
     .replace(/\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b/g, '[aadhaar]')
-    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[pan]')
+    .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/gi, '[pan]')
     .replace(/(?:\+91[\s-]?|\b0)?\b[6-9]\d{4}[\s-]?\d{5}\b/g, '[phone]');
 }
 
@@ -205,6 +213,79 @@ function providerCall(provider, model, { messages, context, liveData }) {
       blocked: null,
     }),
   };
+}
+
+/**
+ * One short JSON answer from the AI (used to plan which lookups a question needs).
+ * Resolves with { data, usage }; throws AppError on any problem so the caller can fall back.
+ */
+export async function requestZenJson(options) {
+  const model = zenPlannerModel();
+  try {
+    return await requestJsonOnce({ ...options, model });
+  } catch (err) {
+    // Busy or out of requests for the moment: try once more, on the answering model if it is another one
+    if (!err?.retryable || options.signal?.aborted) throw err;
+    return requestJsonOnce({ ...options, model: zenModel() });
+  }
+}
+
+async function requestJsonOnce({ system, prompt, schema, signal, model, fetchImpl = globalThis.fetch }) {
+  const provider = zenProvider();
+  const gemini = provider === 'gemini';
+  const timeout = AbortSignal.timeout(ZEN_PLAN_TIMEOUT_MS);
+  const response = await fetchImpl(
+    gemini
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+      : 'https://api.openai.com/v1/chat/completions',
+    {
+      method: 'POST',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(gemini ? { 'x-goog-api-key': env.geminiApiKey } : { Authorization: `Bearer ${env.openaiApiKey}` }),
+      },
+      body: JSON.stringify(
+        gemini
+          ? {
+              systemInstruction: { parts: [{ text: system }] },
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: {
+                temperature: 0,
+                maxOutputTokens: ZEN_GEMINI_MAX_OUTPUT_TOKENS,
+                responseMimeType: 'application/json',
+                responseSchema: schema,
+              },
+            }
+          : {
+              model,
+              temperature: 0,
+              max_tokens: 1000,
+              response_format: { type: 'json_object' },
+              messages: [
+                { role: 'system', content: `${system}\n\nReply with one JSON object matching this schema:\n${JSON.stringify(schema)}` },
+                { role: 'user', content: prompt },
+              ],
+            },
+      ),
+    },
+  );
+  const json = await response.json().catch(() => null);
+  if (!response.ok) {
+    console.warn(`[zen] planning failed: ${response.status} (model ${model}): ${json?.error?.message || ''}`);
+    const error = new AppError('Zen could not plan this answer.', 502, 'AI_PROVIDER_ERROR');
+    error.retryable = response.status === 429 || response.status >= 500;
+    throw error;
+  }
+  const text = gemini
+    ? (json?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('')
+    : json?.choices?.[0]?.message?.content || '';
+  const usage = gemini ? json?.usageMetadata?.totalTokenCount : json?.usage?.total_tokens;
+  try {
+    return { data: JSON.parse(text), usage: usage || 0 };
+  } catch {
+    throw new AppError('Zen could not plan this answer.', 502, 'AI_BAD_PLAN');
+  }
 }
 
 /**

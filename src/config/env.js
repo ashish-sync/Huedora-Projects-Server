@@ -113,6 +113,10 @@ export const env = {
   zenAiEnabled: String(process.env.ZEN_AI_ENABLED || 'true').toLowerCase() !== 'false',
   /** Optional model override for Zen (defaults to GEMINI_MODEL or OPENAI_MODEL for the active provider). */
   zenModel: String(process.env.ZEN_MODEL || '').trim(),
+  /** Zen works out harder questions by planning several lookups; false keeps keyword matching only. */
+  zenPlannerEnabled: String(process.env.ZEN_PLANNER_ENABLED || 'true').toLowerCase() !== 'false',
+  /** Optional separate model for that planning step (defaults to Zen's own model). */
+  zenPlannerModel: String(process.env.ZEN_PLANNER_MODEL || '').trim(),
   /** Zen provider: 'gemini', 'openai', or empty for automatic (Gemini when GEMINI_API_KEY is set). */
   zenProvider: String(process.env.ZEN_PROVIDER || '').trim().toLowerCase(),
   /** Optional idle timeout for Zen's AI stream (defaults to OPENAI_TIMEOUT_MS). */

@@ -13,7 +13,8 @@ import {
   zenModel,
   zenProvider,
 } from './zen.service.js';
-import { planZenSkills, resolveQuestion, runZenSkill } from './skills/index.js';
+import { prepareZenAnswer } from './zen.answer.js';
+import { createStreamUnmasker } from './zen.mask.js';
 
 const router = Router();
 
@@ -47,13 +48,15 @@ router.get('/status', authenticate, (_req, res) => {
  * POST /api/v1/zen/chat
  * Body: { messages: [{role, content}], context: {module, pageId} }
  * Response: application/x-ndjson lines:
- *   {"type":"delta","text":"…"} … then {"type":"done","id","text","createdAt"[,"card","source"]}
+ *   {"type":"delta","text":"…"} … then {"type":"done","id","text","createdAt"[,"card","cards","source"]}
  *   or {"type":"error","code","message"} if the provider fails mid-stream.
  * Errors before streaming starts use the normal JSON error format.
  *
  * Read-only skills run first, as the signed-in user with their own permissions:
  *   server_only skills (e.g. SPOC phone numbers) answer here and never reach the AI;
- *   ai_context skills (e.g. pipeline counts) add a short summary to the single AI request.
+ *   ai_context skills (e.g. pipeline counts) add a short summary to the AI request;
+ *   harder questions are planned by the AI first (see zen.answer.js).
+ * Names are replaced by stand-ins before anything reaches the AI, and put back here.
  */
 // Same gate as internal chat: any valid module permission. Each live-data skill still checks the
 // permission of the screen it reads from.
@@ -68,38 +71,33 @@ router.post(
     const { messages, context } = parseZenChatRequest(req.body);
     const startedAt = Date.now();
     const replyId = `zen-${randomUUID()}`;
-    const question = resolveQuestion(messages);
-    let plan = planZenSkills(question);
-    const runAs = { user: req.user, permissions: req.permissions };
-    const skipped = [];
-    let planned;
-    let runs;
-    for (;;) {
-      planned = plan.serverOnly ? [plan.serverOnly] : plan.aiContext;
-      runs = await Promise.all(planned.map((m) => runZenSkill(m, runAs)));
-      if (!plan.serverOnly || !runs[0].noMatch) break;
-      // The lookup turned out not to fit (e.g. no such client): plan again without it
-      skipped.push(plan.serverOnly.skill.id);
-      plan = planZenSkills(question, undefined, skipped);
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    let answer;
+    try {
+      answer = await prepareZenAnswer({
+        messages,
+        user: req.user,
+        permissions: req.permissions,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return; // the user pressed Stop; nobody is listening
+      throw err;
     }
-    const skillRun = runs[0] || null;
-    const skillMeta = planned.length
-      ? {
-          skill: planned.map((m) => m.skill.id).join('+'),
-          skillStatus: runs.map((r) => r.status).join('+'),
-          results: runs.reduce((n, r) => n + (r.resultCount ?? 0), 0),
-        }
-      : {};
+    const skillMeta = answer.meta || {};
 
-    if (plan.serverOnly) {
+    if (answer.kind === 'data') {
       res.status(200);
       res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
       res.end(`${JSON.stringify({
         type: 'done',
         id: replyId,
-        text: skillRun.text,
-        card: skillRun.card || null,
+        text: answer.text,
+        card: answer.card,
         source: 'data',
         createdAt: new Date().toISOString(),
       })}\n`);
@@ -113,7 +111,7 @@ router.post(
         ip: req.ip,
         userAgent: req.headers['user-agent'] || null,
         requestId: req.requestId || null,
-        result: skillRun.status === 'ok' ? 'SUCCESS' : 'FAILURE',
+        result: answer.ok ? 'SUCCESS' : 'FAILURE',
         severity: 'informational',
         activityType: 'system',
         source: 'UI',
@@ -122,17 +120,12 @@ router.post(
       return;
     }
 
-    if (!isZenAiEnabled()) {
+    if (answer.kind === 'off') {
       res.status(503).json({
         error: { code: 'AI_NOT_CONFIGURED', message: 'Zen AI is not configured on this server' },
       });
       return;
     }
-
-    const controller = new AbortController();
-    res.on('close', () => {
-      if (!res.writableEnded) controller.abort();
-    });
 
     let headersSent = false;
     const writeLine = (obj) => {
@@ -152,18 +145,21 @@ router.post(
     let errorCode = null;
     let usage = null;
     try {
+      const names = createStreamUnmasker(answer.masker, (text) => writeLine({ type: 'delta', text }));
       const reply = await streamZenReply({
-        messages,
+        messages: answer.messages,
         context,
-        liveData: runs.map((r) => r.context).filter(Boolean).join('\n\n'),
+        liveData: answer.liveData,
         signal: controller.signal,
-        onDelta: (piece) => writeLine({ type: 'delta', text: piece }),
+        onDelta: names.push,
       });
+      names.flush();
       usage = reply.usage;
       writeLine({
         type: 'done',
         id: replyId,
-        text: reply.text,
+        text: answer.masker.unmask(reply.text),
+        ...(answer.cards.length ? { card: answer.cards[0], cards: answer.cards } : {}),
         createdAt: new Date().toISOString(),
       });
       res.end();

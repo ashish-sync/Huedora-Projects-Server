@@ -32,6 +32,8 @@ import { buildCampPipelineFilter, loadCampPipelineBoard } from '../../dashboards
 import { AssetRequest, HIRING_PROGRESS_LABELS, typeLabel } from '../../assetRequests/assetRequest.model.js';
 import { ALL_TYPE_MANAGE_PERMISSIONS, applyActorListScope } from '../../assetRequests/requestAccess.js';
 import { applyArchiveListFilter } from '../../retention/archivePolicy.js';
+import { Contact } from '../../contacts/contact.model.js';
+import { User } from '../../users/user.model.js';
 import { Notification } from '../../notifications/notification.model.js';
 import { PREVIEW_SELECT, buildListFilter, passesCategorySafety } from '../../notifications/notificationQuery.js';
 import { Agreement } from '../../agreements/agreement.model.js';
@@ -154,6 +156,36 @@ export const zenLoaders = Object.freeze({
     return candidates
       .filter(isVerificationOneEligibleAsset)
       .map((asset) => ({ asset, condition: computeDeviceCondition(asset, byAsset.get(String(asset._id)) || {}, anchor) }));
+  },
+  /**
+   * Names held anywhere Zen can read, only so they can be hidden from the AI (see zen.mask.js).
+   * They are never shown to anyone. Only the name fields are read.
+   */
+  async knownNames() {
+    const read = (collection, fields) => collection.find({}).select(fields).lean();
+    const [clients, masters, camps, users, contacts, bills, invoices, agreements, assets, inOut] = await Promise.all([
+      read(CampOpsClient, 'name'),
+      read(CampOpsClientMaster, 'clientName spocName'),
+      read(CampOpsCamp, 'clientName hcwName doctorName fieldPersonName city state district'),
+      read(User, 'fullName'),
+      read(Contact, 'name'),
+      read(FinanceInvoice, 'vendorName'),
+      read(FinanceCommercialDocument, 'recipientName'),
+      read(Agreement, 'partyName'),
+      read(Asset, 'custodianName'),
+      read(LogisticsInOutEntry, 'vendor recipientName employeeName'),
+    ]);
+    const pick = (...pairs) => [
+      ...new Set(pairs.flatMap(([rows, ...fields]) => rows.flatMap((r) => fields.map((f) => String(r?.[f] || '').trim())))),
+    ].filter(Boolean);
+    return {
+      clients: pick([clients, 'name'], [masters, 'clientName'], [camps, 'clientName'], [invoices, 'recipientName'], [bills, 'vendorName'], [inOut, 'vendor']),
+      people: pick(
+        [masters, 'spocName'], [camps, 'hcwName', 'doctorName', 'fieldPersonName'], [users, 'fullName'], [contacts, 'name'],
+        [agreements, 'partyName'], [assets, 'custodianName'], [inOut, 'recipientName', 'employeeName'],
+      ),
+      places: pick([camps, 'city', 'state', 'district']),
+    };
   },
   movementType: (raw) => IN_OUT_ENTRY_TYPE_ALIASES[String(raw || '').trim()] || String(raw || '').trim(),
   isIssueInProgress: isOutwardDispatchInProgress,

@@ -10,6 +10,7 @@
     "postinstall": "npm run build:parsers",
     "prestart": "npm run build:parsers",
     "seed": "node src/seed.js",
+    "zen:eval": "node scripts/zen-eval/run.js",
     "reset:data": "node scripts/reset-all-data.js",
     "fresh-start:keep-users": "node scripts/fresh-start-keep-users.js",
     "purge:demo": "node scripts/purge-demo-data.js",

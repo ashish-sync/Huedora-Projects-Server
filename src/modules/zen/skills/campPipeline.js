@@ -44,6 +44,15 @@ export function currentMonthRange(now = new Date()) {
   return { dateFrom: isoDay(from), dateTo: isoDay(to), from, to };
 }
 
+const sumOf = (board, stageId, pick) =>
+  (board?.stages || [])
+    .filter((s) => s.id === stageId)
+    .flatMap((s) => s.statuses || [])
+    .filter(pick)
+    .reduce((n, s) => n + (Number(s.count) || 0), 0);
+const executedInAll = (board) => sumOf(board, 'execution', (s) => s.value === 'executed') + sumOf(board, 'financial', () => true);
+const cancelledInAll = (board) => sumOf(board, 'execution', (s) => /^cancelled/.test(s.value));
+
 /** Compact, AI-friendly text: one line per stage with each status count. */
 export function summarizePipelineBoard(board, range) {
   const lines = (board?.stages || []).map((stage) => {
@@ -56,6 +65,8 @@ export function summarizePipelineBoard(board, range) {
   return [
     `Camp Pipeline for this user, camp dates ${formatDate(range.from)} to ${formatDate(range.to)}${range.asked ? '' : " (the Home page's default range)"}:`,
     ...lines,
+    `- Camps executed in all (Executed plus every Financial status, because completed camps move on to payment): ${executedInAll(board)}`,
+    `- Camps cancelled in all (by the client and by Tylo): ${cancelledInAll(board)}`,
     `- Total camps: ${Number(board?.total) || 0}`,
   ].join('\n');
 }

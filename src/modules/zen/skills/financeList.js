@@ -8,7 +8,7 @@
 import { escapeRegex } from '../../../utils/escapeRegex.js';
 import { coreCompanyName, extractNames, inRange, isHowTo, istDay, parseDateRange, plural, wantsList } from './askShared.js';
 import { commercialItem, payoutItem, vendorBillItem } from './financeLookup.js';
-import { financeSections } from './financeSummary.js';
+import { financeSections, isGeneralFinance } from './financeSummary.js';
 import {
   FINANCE_FORBIDDEN_TEXT,
   ISSUED_STATUSES,
@@ -104,7 +104,10 @@ export default {
     const sections = financeSections(t);
     if (!sections.length) return null;
     const { party } = extractNames(t);
-    return party || wantsList(t) ? { question: t, sections, party } : null;
+    if (!party && !wantsList(t)) return null;
+    // "Outstanding for Demo Pharma" is about its bills, not what Tylo owes HCWs for its camps
+    const wanted = party && isGeneralFinance(t) ? ['client', 'vendor'] : sections;
+    return { question: t, sections: wanted, party };
   },
 
   canUse: canReadFinance,
@@ -128,14 +131,14 @@ export default {
       .filter((r) => inRange(r.day, range))
       .filter((r) => !view || r.is[view[2]])
       .sort((a, b) => (istDay(a.item.dueDate || a.day) || '9999').localeCompare(istDay(b.item.dueDate || b.day) || '9999'));
-    const unit = sections.length === 1 ? SECTION_NAMES[sections[0]] : 'record';
+    const unit = sections.length === 1 ? SECTION_NAMES[sections[0]] : sections.includes('payouts') ? 'record' : 'invoice or bill';
     const what = `${view ? ` ${view[1]}` : ''}${params.party ? ` for “${params.party}”` : ''}${range ? `, dated ${range.label}` : ''}`;
     const due = rows.reduce((n, r) => n + r.due, 0);
     const total = rows.reduce((n, r) => n + r.total, 0);
     return {
       text: rows.length
-        ? `I found ${plural(rows.length, unit)}${what}: total ${inr(total)}${due ? `, still to be paid ${inr(due)}` : ''}.`
-        : `There are no ${unit}s${what} in Finance One.`,
+        ? `I found ${plural(rows.length, unit, unit === 'invoice or bill' ? 'invoices or bills' : undefined)}${what}: total ${inr(total)}${due ? `, still to be paid ${inr(due)}` : ''}.`
+        : `There are no ${unit === 'invoice or bill' ? 'invoices or bills' : `${unit}s`}${what} in Finance One.`,
       card: rows.length
         ? { kind: 'finance_docs', query: params.party, items: rows.slice(0, MAX_ITEMS).map((r) => r.item), more: Math.max(0, rows.length - MAX_ITEMS) }
         : null,

@@ -305,7 +305,7 @@ test('Finance One: overdue and party lists with correct totals, and date ranges'
   assert.deepEqual(overdue.card.items.map((i) => i.number), ['INV-OLD', 'INV-HOLD']);
   assert.equal(overdue.text, 'I found 2 client invoices overdue: total ₹50,900, still to be paid ₹50,900.');
   const party = await ask('How much is outstanding for Demo Pharma?');
-  assert.match(party.text, /2 records not fully paid for “Demo Pharma”: total ₹70,000, still to be paid ₹70,000/);
+  assert.match(party.text, /2 invoices or bills not fully paid for “Demo Pharma”: total ₹70,000, still to be paid ₹70,000/);
   assert.match((await ask('Show unpaid vendor bills')).text, /1 vendor bill not fully paid: total ₹5,000, still to be paid ₹4,000/);
   assert.match((await ask('Show client invoices from this month')).text, /3 client invoices, dated 01-12-2026 to 31-12-2026/);
   const oct = (await ask('total client invoices in October')).context;
