@@ -32,6 +32,7 @@ import { VerificationCampaign } from '../verifications/verification.model.js';
 import { buildDashboard } from '../logistics/logistics.dashboard.js';
 import { listUsageMerged } from '../logistics/logistics.usage.js';
 import { AppError } from '../../utils/helpers.js';
+import { buildCampTrend, previousPeriod } from './opsOverviewTrend.js';
 
 const OUTSTANDING_PAYMENT_STATUSES = new Set([
   'Unpaid',
@@ -177,20 +178,26 @@ export function summarizeCampOverviewKpis(camps = [], { fromIso = '', toIso = ''
   const punctCounts = { Pending: 0, Cancelled: 0, Consistent: 0, Variable: 0, Irregular: 0 };
   let cancelledTylo = 0;
   let cancelledClient = 0;
+  const trendEntries = [];
 
   for (const camp of eligible) {
     const charge = classifyChargeabilityBucket(camp.chargeableStatus);
     chargeCounts[charge] = (chargeCounts[charge] || 0) + 1;
     const punct = classifyPunctualityBucket(camp);
     punctCounts[punct] = (punctCounts[punct] || 0) + 1;
-    if (isCancelledByTyloCamp(camp)) cancelledTylo += 1;
-    else if (isCancelledByClientCamp(camp)) cancelledClient += 1;
+    const byTylo = isCancelledByTyloCamp(camp);
+    const byClient = !byTylo && isCancelledByClientCamp(camp);
+    if (byTylo) cancelledTylo += 1;
+    else if (byClient) cancelledClient += 1;
+    trendEntries.push({ date: camp.campDate, cancelled: byTylo || byClient });
   }
 
   const cancelledTotal = cancelledTylo + cancelledClient;
 
   return {
     eligibleTotal,
+    href: hrefCamp({ fromIso, toIso }),
+    trend: buildCampTrend(trendEntries, { fromIso, toIso }),
     chargeability: Object.entries(chargeCounts).map(([key, qty]) => ({
       key,
       label: key,
@@ -355,7 +362,7 @@ async function loadVerificationModule({ fromDate, toDate, toRaw, showValue }) {
   };
 }
 
-async function loadCampModule({ fromIso, toIso, user }) {
+async function loadCampSummary({ fromIso, toIso, user }) {
   let filter = { isDeleted: false };
   if (fromIso || toIso) {
     filter.campDate = {};
@@ -390,11 +397,11 @@ async function loadCampModule({ fromIso, toIso, user }) {
       'isDeleted',
     ].join(' '))
     .lean();
-  return {
-    id: 'camp-one',
-    label: 'Camp One',
-    ...summarizeCampOverviewKpis(camps || [], { fromIso, toIso }),
-  };
+  return summarizeCampOverviewKpis(camps || [], { fromIso, toIso });
+}
+
+async function loadCampModule(args) {
+  return { id: 'camp-one', label: 'Camp One', ...(await loadCampSummary(args)) };
 }
 
 async function loadMasterModule({ fromDate, toDate, fromIso, toIso }) {
@@ -504,7 +511,8 @@ async function loadMovementModule({ fromIso, toIso }) {
   };
 }
 
-async function loadFinanceModule({ fromIso, toIso }) {
+/** Revenue and cost recorded in the period. */
+async function loadFinanceFlow({ fromIso, toIso }) {
   const invoiceMatch = {
     isDeleted: false,
     documentType: 'client_invoice',
@@ -516,17 +524,6 @@ async function loadFinanceModule({ fromIso, toIso }) {
     if (toIso) invoiceMatch.documentDate.$lte = toIso;
   }
 
-  const creditMatch = {
-    isDeleted: false,
-    documentType: 'credit_note',
-    status: { $nin: ['Cancelled', 'Draft'] },
-  };
-  if (fromIso || toIso) {
-    creditMatch.documentDate = {};
-    if (fromIso) creditMatch.documentDate.$gte = fromIso;
-    if (toIso) creditMatch.documentDate.$lte = toIso;
-  }
-
   const expenseMatch = { isDeleted: false };
   if (fromIso || toIso) {
     expenseMatch.expenseDate = {};
@@ -534,7 +531,7 @@ async function loadFinanceModule({ fromIso, toIso }) {
     if (toIso) expenseMatch.expenseDate.$lte = toIso;
   }
 
-  const [invoiceAgg, invoices, credits, expenseAgg] = await Promise.all([
+  const [invoiceAgg, expenseAgg] = await Promise.all([
     FinanceCommercialDocument.aggregate([
       { $match: invoiceMatch },
       {
@@ -545,16 +542,6 @@ async function loadFinanceModule({ fromIso, toIso }) {
         },
       },
     ]),
-    FinanceCommercialDocument.find({
-      isDeleted: false,
-      documentType: 'client_invoice',
-      status: { $nin: ['Cancelled', 'Draft'] },
-    })
-      .select('documentNumber grandTotal paidAmount paymentStatus status documentDate')
-      .lean(),
-    FinanceCommercialDocument.find(creditMatch)
-      .select('documentNumber reference grandTotal paymentStatus status documentDate')
-      .lean(),
     FinanceExpense.aggregate([
       { $match: expenseMatch },
       {
@@ -567,18 +554,49 @@ async function loadFinanceModule({ fromIso, toIso }) {
     ]),
   ]);
 
+  const revenueRow = Array.isArray(invoiceAgg) && invoiceAgg[0] ? invoiceAgg[0] : {};
+  const expenseRow = Array.isArray(expenseAgg) && expenseAgg[0] ? expenseAgg[0] : {};
+  return {
+    revenue: { qty: revenueRow.count || 0, value: round2(revenueRow.total || 0) },
+    cost: { qty: expenseRow.count || 0, value: round2(expenseRow.total || 0) },
+  };
+}
+
+async function loadFinanceModule({ fromIso, toIso }) {
+  const creditMatch = {
+    isDeleted: false,
+    documentType: 'credit_note',
+    status: { $nin: ['Cancelled', 'Draft'] },
+  };
+  if (fromIso || toIso) {
+    creditMatch.documentDate = {};
+    if (fromIso) creditMatch.documentDate.$gte = fromIso;
+    if (toIso) creditMatch.documentDate.$lte = toIso;
+  }
+
+  const [flow, invoices, credits] = await Promise.all([
+    loadFinanceFlow({ fromIso, toIso }),
+    FinanceCommercialDocument.find({
+      isDeleted: false,
+      documentType: 'client_invoice',
+      status: { $nin: ['Cancelled', 'Draft'] },
+    })
+      .select('documentNumber grandTotal paidAmount paymentStatus status documentDate')
+      .lean(),
+    FinanceCommercialDocument.find(creditMatch)
+      .select('documentNumber reference grandTotal paymentStatus status documentDate')
+      .lean(),
+  ]);
+
   // Outstanding is current open AR (not limited to invoices issued only in range),
   // then credits in range / linked by reference reduce the balance.
   const outstanding = computeClientInvoiceOutstanding(invoices || [], credits || []);
-  const revenueRow = Array.isArray(invoiceAgg) && invoiceAgg[0] ? invoiceAgg[0] : {};
-  const expenseRow = Array.isArray(expenseAgg) && expenseAgg[0] ? expenseAgg[0] : {};
 
   return {
     id: 'finance-one',
     label: 'Finance One',
     revenue: {
-      qty: revenueRow.count || 0,
-      value: round2(revenueRow.total || 0),
+      ...flow.revenue,
       href: hrefFinanceInvoice({ fromIso, toIso }),
     },
     outstanding: {
@@ -589,10 +607,33 @@ async function loadFinanceModule({ fromIso, toIso }) {
       href: hrefFinanceInvoice({ paymentStatus: 'Unpaid under 30D' }),
     },
     cost: {
-      qty: expenseRow.count || 0,
-      value: round2(expenseRow.total || 0),
+      ...flow.cost,
       href: hrefFinanceExpenses(fromIso, toIso),
     },
+  };
+}
+
+/** Headline figures for the equal-length window before the selected one. */
+async function loadComparison({ fromIso, toIso, user }) {
+  const period = previousPeriod(fromIso, toIso);
+  if (!period) return null;
+  const range = { fromIso: period.from, toIso: period.to };
+  const [camps, finance, newHcws] = await Promise.all([
+    loadCampSummary({ ...range, user }),
+    loadFinanceFlow(range),
+    Contact.countDocuments({
+      isDeleted: false,
+      contactCategory: 'Healthcare Worker',
+      createdAt: { $gte: parseDay(period.from), $lte: parseDay(period.to, true) },
+    }),
+  ]);
+  return {
+    ...period,
+    camps: camps.eligibleTotal,
+    cancellationRatePct: camps.cancellation.ratePct,
+    revenue: finance.revenue.value,
+    cost: finance.cost.value,
+    newHcws,
   };
 }
 
@@ -612,13 +653,14 @@ export async function loadOpsOverviewKpis({ query = {}, user = null, showAssetVa
   const range = parseOpsOverviewRange(query);
   const { fromRaw, toRaw, fromDate, toDate, fromIso, toIso } = range;
 
-  const [assetOne, verificationOne, campOne, masterOne, movementOne, financeOne] = await Promise.all([
+  const [assetOne, verificationOne, campOne, masterOne, movementOne, financeOne, comparison] = await Promise.all([
     loadAssetModule({ showValue: showAssetValue }),
     loadVerificationModule({ fromDate, toDate, toRaw, showValue: showAssetValue }),
     loadCampModule({ fromIso, toIso, user }),
     loadMasterModule({ fromDate, toDate, fromIso, toIso }),
     loadMovementModule({ fromIso, toIso }),
     loadFinanceModule({ fromIso, toIso }),
+    loadComparison({ fromIso, toIso, user }),
   ]);
 
   return {
@@ -626,6 +668,7 @@ export async function loadOpsOverviewKpis({ query = {}, user = null, showAssetVa
     from: fromRaw,
     to: toRaw,
     limitations: opsOverviewLimitations({ fromIso }),
+    comparison,
     modules: {
       assetOne,
       verificationOne,
