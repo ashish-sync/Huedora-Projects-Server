@@ -33,6 +33,7 @@ export async function recomputeCampDuplicateKeys({ dryRun = false } = {}) {
       clientName: camp.clientName,
       doctorName: camp.doctorName,
       campaignType: camp.campaignType,
+      campaignName: camp.campaignName,
       campDate: camp.campDate,
       startTime: camp.startTime,
     });

@@ -19,6 +19,7 @@ export function resolveImportDuplicateRow(row = {}, client = null) {
     clientName: client?.name || row.clientName,
     doctorName: row.doctorName,
     campaignType: row.campaignType,
+    campaignName: row.campaignName,
     campDate: row.campDate,
     startTime: schedule.startTime,
   };

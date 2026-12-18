@@ -2990,7 +2990,7 @@ router.put(
     }
 
     syncExecutionCaptureProvenance(camp, before, actor(req));
-    // Duplicate check only when the five-field identity fingerprint actually changes.
+    // Duplicate check only when the duplicate identity fingerprint actually changes.
     // Cosmetic re-posts (9:00 vs 09:00) and locked non-request stages share the same fingerprint.
     const resolvedClient = client || { _id: camp.clientId, name: camp.clientName };
     const beforeFp = campIdentityFingerprint(before, resolvedClient);

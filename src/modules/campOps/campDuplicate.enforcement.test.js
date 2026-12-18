@@ -433,3 +433,39 @@ test('soft-deleted camps do not block duplicates', async () => {
   );
   assert.ok(created.campId);
 });
+
+test('a different method is a separate camp; the same method, however written, is a duplicate', async () => {
+  await resetCamps([seedCamp({ campId: '26-09-bmd', campaignName: 'BMD' })]);
+  const find = (campaignName) => findExistingDuplicateCamp({ client: CLIENT, row: { ...BASE_ROW, campaignName } });
+  assert.equal(await find('Dietician'), null);
+  assert.equal((await find(' bmd '))?.campId, '26-09-bmd');
+
+  // Second method saves, the same method again does not, even if the caller's row leaves method out
+  const { campaignName: _method, ...rowWithoutMethod } = BASE_ROW;
+  const make = (campId, campaignName) => createCampEnsuringNoDuplicate(
+    CampOpsCamp,
+    { ...BASE_ROW, campId, campaignName, clientId: CLIENT._id, isDeleted: false },
+    { client: CLIENT, row: rowWithoutMethod },
+  );
+  assert.equal((await make('26-09-diet', 'Dietician')).campId, '26-09-diet');
+  await assert.rejects(() => make('26-09-diet2', 'Dietician'), CampDuplicateError);
+});
+
+test('a camp without a method still blocks, and changing only the method is checked', async () => {
+  await resetCamps([seedCamp({ campId: '26-09-none', campaignName: '' })]);
+  assert.equal((await findExistingDuplicateCamp({ client: CLIENT, row: BASE_ROW }))?.campId, '26-09-none');
+
+  const bmd = seedCamp({ _id: 'm1', campId: '26-09-m1', campaignName: 'BMD' });
+  const diet = seedCamp({ _id: 'm2', campId: '26-09-m2', campaignName: 'Dietician' });
+  await resetCamps([bmd, diet]);
+  await assertNoDuplicateOnCampSave(diet, { client: CLIENT });
+  diet.campaignName = 'BMD';
+  await assert.rejects(() => assertNoDuplicateOnCampSave(diet, { client: CLIENT }), CampDuplicateError);
+});
+
+test('camps saved with the older key (without method) are still found', async () => {
+  const old = seedCamp({ campId: '26-09-old' });
+  old.duplicateKey = old.duplicateKey.split('\u001f').filter((part) => part !== 'bmd').join('\u001f');
+  await resetCamps([old]);
+  assert.equal((await findExistingDuplicateCamp({ client: CLIENT, row: BASE_ROW }))?.campId, '26-09-old');
+});

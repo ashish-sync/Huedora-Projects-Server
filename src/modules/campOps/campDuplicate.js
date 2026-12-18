@@ -6,15 +6,16 @@ import {
   parseTimeToMinutes,
   trimStr,
 } from './campOps.helpers.js';
+import { normalizeCampName } from './campOps.constants.js';
 import { idsEqual, normalizeEntityId } from '../../utils/entityIds.js';
 
 export const DUPLICATE_CAMP_MESSAGE =
-  'Duplicate Entry — A camp already exists with the same Client, Doctor, Division/Campaign Type, Camp Date, and Start Time.';
+  'Duplicate Entry — A camp already exists with the same Client, Doctor, Division/Campaign Type, Method, Camp Date, and Start Time.';
 
 /** @deprecated Status is not part of duplicate detection — all non-deleted camps block duplicates. */
 export const DUPLICATE_BLOCKING_STATUSES = ['pending_review', 'approved', 'executed'];
 
-export const DUPLICATE_KEY_LABEL = 'client, doctor, division, date, and start time';
+export const DUPLICATE_KEY_LABEL = 'client, doctor, division, method, date, and start time';
 
 /** Unit separator — Mongo-safe (NUL bytes can truncate index keys / stored values). */
 export const DUPLICATE_KEY_SEPARATOR = '\u001f';
@@ -24,6 +25,7 @@ export const DUPLICATE_IDENTITY_FIELDS = [
   'clientName',
   'doctorName',
   'campaignType',
+  'campaignName',
   'campDate',
   'startTime',
 ];
@@ -53,7 +55,6 @@ export const REQUEST_STAGE_PRESERVE_FIELDS = [
   'speciality',
   'scCode',
   'mslNo',
-  'campaignName',
   'campaignId',
   'endTime',
   'durationHours',
@@ -79,6 +80,11 @@ export class CampDuplicateError extends Error {
 
 export function normalizeCampaignType(value = '') {
   return String(trimStr(value) || '').replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Method ("campaignName"), standardised the same way it is when a camp is saved. */
+export function normalizeMethod(value = '') {
+  return normalizeCampName(trimStr(value)).replace(/\s+/g, ' ').toLowerCase();
 }
 
 /** Canonical HH:mm — "9:00", "09:00:00", "9:00 AM", "9.00 AM" → comparable form. */
@@ -110,6 +116,7 @@ export function campIdentityFingerprint(camp = {}, client = null) {
     clientName: camp.clientName || client?.name,
     doctorName: camp.doctorName,
     campaignType: camp.campaignType,
+    campaignName: camp.campaignName,
     campDate: camp.campDate,
     startTime: camp.startTime,
   });
@@ -126,11 +133,13 @@ export function normalizeDoctorName(value = '') {
     .toLowerCase();
 }
 
+/** Method may be blank (device bookings don't record one); the other five are needed for a key. */
 export function buildCampDuplicateKey({
   clientId = '',
   clientName = '',
   doctorName = '',
   campaignType = '',
+  campaignName = '',
   campDate = '',
   startTime = '',
 } = {}) {
@@ -140,7 +149,7 @@ export function buildCampDuplicateKey({
   const doctor = normalizeDoctorName(doctorName);
   const clientKey = normalizeEntityId(clientId) || normalizeClientName(clientName);
   if (!clientKey || !doctor || !division || !date || !time) return '';
-  return [clientKey, doctor, division, date, time].join(DUPLICATE_KEY_SEPARATOR);
+  return [clientKey, doctor, division, normalizeMethod(campaignName), date, time].join(DUPLICATE_KEY_SEPARATOR);
 }
 
 export function campaignTypesMatch(row = {}, camp = {}) {
@@ -148,6 +157,13 @@ export function campaignTypesMatch(row = {}, camp = {}) {
   const campType = normalizeCampaignType(camp.campaignType);
   if (!rowType || !campType) return false;
   return rowType === campType;
+}
+
+/** A camp saved without a method could be any method, so it still counts as a match. */
+export function methodsMatch(row = {}, camp = {}) {
+  const rowMethod = normalizeMethod(row.campaignName);
+  const campMethod = normalizeMethod(camp.campaignName);
+  return !rowMethod || !campMethod || rowMethod === campMethod;
 }
 
 export function startTimesMatch(row = {}, camp = {}) {
@@ -187,6 +203,7 @@ export function duplicateRowFromCamp(camp = {}, client = null) {
     clientName: client?.name || camp.clientName,
     doctorName: camp.doctorName,
     campaignType: camp.campaignType,
+    campaignName: camp.campaignName,
     campDate: camp.campDate,
     startTime: camp.startTime,
   };
@@ -198,6 +215,7 @@ export function attachDuplicateKey(doc = {}, { client = null } = {}) {
     clientName: doc.clientName || client?.name,
     doctorName: doc.doctorName,
     campaignType: doc.campaignType,
+    campaignName: doc.campaignName,
     campDate: doc.campDate,
     startTime: doc.startTime,
   });
@@ -227,13 +245,14 @@ function campMatchesDuplicateRow(row, camp, client = null) {
     clientsMatch(client || { name: row?.clientName, clientName: row?.clientName }, camp)
     && campDatesMatch(row, camp)
     && campaignTypesMatch(row, camp)
+    && methodsMatch(row, camp)
     && startTimesMatch(row, camp)
     && doctorsMatch(row, camp)
   );
 }
 
 /**
- * Duplicate = Client + Doctor Name + Division/Therapy + Camp Date + Camp Start Time
+ * Duplicate = Client + Doctor Name + Division/Therapy + Method + Camp Date + Camp Start Time
  * against all non-deleted camps regardless of stage or status.
  */
 export async function findExistingDuplicateCamp({
@@ -259,6 +278,7 @@ export async function findExistingDuplicateCamp({
     clientName: client?.name || row?.clientName,
     doctorName,
     campaignType,
+    campaignName: row?.campaignName,
     campDate,
     startTime,
   });
@@ -338,12 +358,17 @@ export function isMongoDuplicateKeyError(err) {
 }
 
 export async function createCampEnsuringNoDuplicate(CampModel, doc, { client = null, row = null } = {}) {
-  const checkRow = row || duplicateRowFromCamp(doc, client);
+  const checkRow = {
+    ...(row || duplicateRowFromCamp(doc, client)),
+    // Compare the method that is actually being saved
+    campaignName: doc.campaignName,
+  };
   const key = buildCampDuplicateKey({
     clientId: client?._id || client?.id || doc.clientId,
     clientName: client?.name || checkRow?.clientName || doc.clientName,
     doctorName: checkRow?.doctorName,
     campaignType: checkRow?.campaignType,
+    campaignName: checkRow?.campaignName,
     campDate: checkRow?.campDate,
     startTime: checkRow?.startTime,
   });

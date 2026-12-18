@@ -16,7 +16,7 @@ import {
   resolveCollidingCampDuplicateKeys,
 } from './campDuplicate.js';
 
-test('buildCampDuplicateKey uses client + doctor + division + date + start time', () => {
+test('buildCampDuplicateKey uses client + doctor + division + method + date + start time', () => {
   const key = buildCampDuplicateKey({
     clientName: 'Acme Pharma',
     doctorName: 'Dr. Rajesh Kumar',
@@ -37,7 +37,7 @@ test('buildCampDuplicateKey uses client + doctor + division + date + start time'
   );
 });
 
-test('buildCampDuplicateKey requires all five parts', () => {
+test('buildCampDuplicateKey requires everything except the method', () => {
   assert.equal(
     buildCampDuplicateKey({
       clientName: 'Acme',
@@ -196,7 +196,7 @@ test('formatDuplicateCampMessage uses canonical duplicate entry text', () => {
     formatDuplicateCampMessage({ campId: 'CAMP-1' }),
     DUPLICATE_CAMP_MESSAGE,
   );
-  assert.match(DUPLICATE_CAMP_MESSAGE, /Client, Doctor, Division\/Campaign Type, Camp Date, and Start Time/);
+  assert.match(DUPLICATE_CAMP_MESSAGE, /Client, Doctor, Division\/Campaign Type, Method, Camp Date, and Start Time/);
 });
 
 test('camp duplicate unique index filter uses $type string (no $ne/$not)', () => {

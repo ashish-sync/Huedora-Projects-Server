@@ -1,6 +1,6 @@
 /**
  * Compatibility re-exports for communications ingest.
- * Canonical duplicate key: Client + Doctor Name + Division/Therapy + Camp Date + Start Time.
+ * Canonical duplicate key: Client + Doctor Name + Division/Therapy + Method + Camp Date + Start Time.
  */
 export {
   DUPLICATE_BLOCKING_STATUSES,

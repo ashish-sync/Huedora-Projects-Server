@@ -26,6 +26,7 @@ import {
 } from './import/importClientMasterValidation.js';
 import {
   buildCampDuplicateKey,
+  DUPLICATE_KEY_LABEL,
 } from './campDuplicate.js';
 import { findImportDuplicateToSkip } from './import/importSkipDuplicates.js';
 
@@ -53,6 +54,7 @@ function markBatchDuplicateRows(entries = []) {
       clientName: entry.row.clientName,
       doctorName: entry.row.doctorName,
       campaignType: entry.row.campaignType,
+      campaignName: entry.row.campaignName,
       campDate: entry.row.campDate,
       startTime: entry.row.startTime,
     });
@@ -69,7 +71,7 @@ function markBatchDuplicateRows(entries = []) {
         },
         errors: [
           ...(entry.errors || []),
-          `Duplicate of row ${first.rowNumber} for same client, doctor, division, date, and start time`,
+          `Duplicate of row ${first.rowNumber} for same ${DUPLICATE_KEY_LABEL}`,
         ],
       };
     }

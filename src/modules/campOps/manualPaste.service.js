@@ -31,6 +31,7 @@ import {
 import { normalizePasteStartTime } from './pasteTimeNormalize.js';
 import {
   buildCampDuplicateKey,
+  DUPLICATE_KEY_LABEL,
   CampDuplicateError,
   createCampEnsuringNoDuplicate,
   formatDuplicateCampMessage,
@@ -305,6 +306,7 @@ function markBatchDuplicateRows(entries = []) {
       clientName: entry.row.clientName,
       doctorName: entry.row.doctorName,
       campaignType: entry.row.campaignType,
+      campaignName: entry.row.campaignName,
       campDate: entry.row.campDate,
       startTime: entry.row.startTime,
     });
@@ -321,7 +323,7 @@ function markBatchDuplicateRows(entries = []) {
         },
         errors: [
           ...(entry.errors || []),
-          `Duplicate of row ${first.rowNumber} for same client, doctor, division, date, and start time`,
+          `Duplicate of row ${first.rowNumber} for same ${DUPLICATE_KEY_LABEL}`,
         ],
       };
     }
@@ -499,6 +501,7 @@ export async function processManualPaste({ previewData, text = '', defaults = {}
           clientName: client.name || entry.row.clientName,
           doctorName: entry.row.doctorName,
           campaignType: entry.row.campaignType,
+          campaignName: payload.campaignName,
           campDate: entry.row.campDate,
           startTime: entry.row.startTime,
           endTime: entry.row.endTime,
