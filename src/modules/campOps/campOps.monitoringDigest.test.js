@@ -33,12 +33,12 @@ describe('Camp monitoring daily digest', () => {
           city: 'Pune',
           scheduledStartTime: '09:00',
           hcwName: 'Neha',
-          punctuality: 'Poor',
+          punctuality: 'Irregular',
           selfieStatus: 'missing',
           attentionRequired: true,
           exceptions: [
             { code: MONITORING_EXCEPTION.MISSING_IN_SELFIE, label: 'Missing In Selfie' },
-            { code: MONITORING_EXCEPTION.POOR_PUNCTUALITY, label: 'Poor Punctuality' },
+            { code: MONITORING_EXCEPTION.POOR_PUNCTUALITY, label: 'Irregular Punctuality' },
           ],
         },
         {
@@ -48,7 +48,7 @@ describe('Camp monitoring daily digest', () => {
           city: 'Mumbai',
           scheduledStartTime: '11:00',
           hcwName: 'Ravi',
-          punctuality: 'Good',
+          punctuality: 'Consistent',
           selfieStatus: 'uploaded',
           attentionRequired: false,
           exceptions: [],
@@ -78,7 +78,7 @@ describe('Camp monitoring daily digest', () => {
     assert.match(rendered.digestHtml, /26-12-0001/);
     assert.match(rendered.digestHtml, /On track \(1\)/);
     assert.match(rendered.digestText, /Neha/);
-    assert.match(rendered.digestText, /Poor Punctuality/);
+    assert.match(rendered.digestText, /Irregular Punctuality/);
   });
 
   it('handles empty cohort with a clear analysis line', () => {

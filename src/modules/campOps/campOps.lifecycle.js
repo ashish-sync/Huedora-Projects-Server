@@ -465,7 +465,18 @@ export function resolveCampSlot(startTime) {
   return '';
 }
 
-/** On time / early through 5 min late → Good; 5–15 min late → Average; 15+ min late → Poor. */
+export const PUNCTUALITY_RATINGS = ['Consistent', 'Variable', 'Irregular'];
+
+/** Camps saved before the wording change still hold the old words. */
+const LEGACY_PUNCTUALITY = { Good: 'Consistent', Average: 'Variable', Poor: 'Irregular' };
+
+/** Stored punctuality in the current wording ('' when blank). */
+export function normalizePunctuality(value) {
+  const text = String(value || '').trim();
+  return LEGACY_PUNCTUALITY[text] || text;
+}
+
+/** On time / early through 5 min late → Consistent; 5–15 min late → Variable; 15+ min late → Irregular. */
 export function resolvePunctuality(campStartTime, inTime) {
   const startMins = parseTimeToMinutes(campStartTime);
   const inMins = parseTimeToMinutes(inTime);
@@ -475,9 +486,9 @@ export function resolvePunctuality(campStartTime, inTime) {
   if (lateMinutes < -12 * 60) lateMinutes += 24 * 60;
   if (lateMinutes > 12 * 60) lateMinutes -= 24 * 60;
 
-  if (lateMinutes <= 5) return 'Good';
-  if (lateMinutes <= 15) return 'Average';
-  return 'Poor';
+  if (lateMinutes <= 5) return 'Consistent';
+  if (lateMinutes <= 15) return 'Variable';
+  return 'Irregular';
 }
 
 function num(value, fallback = 0) {

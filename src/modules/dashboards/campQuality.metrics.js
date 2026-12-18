@@ -2,6 +2,8 @@ import { CampOpsCamp } from '../campOps/campOps.model.js';
 import {
   computeLifecycleDerived,
   isExecutionCancellationForFinance,
+  normalizePunctuality,
+  PUNCTUALITY_RATINGS,
   resolvePunctuality,
   campSnapshotPricing,
 } from '../campOps/campOps.lifecycle.js';
@@ -15,7 +17,7 @@ export const CAMP_QUALITY_METRICS = {
   punctuality: {
     id: 'punctuality',
     label: 'Punctuality',
-    buckets: ['Pending', 'Cancelled', 'Good', 'Average', 'Poor'],
+    buckets: ['Pending', 'Cancelled', ...PUNCTUALITY_RATINGS],
   },
   attire: {
     id: 'attire',
@@ -109,10 +111,10 @@ export function classifyChargeabilityBucket(chargeableStatus) {
 
 export function classifyPunctualityBucket(camp = {}) {
   if (isExecutionCancellationForFinance(camp)) return 'Cancelled';
-  const stored = String(camp.punctuality || '').trim();
-  if (stored === 'Good' || stored === 'Average' || stored === 'Poor') return stored;
+  const stored = normalizePunctuality(camp.punctuality);
+  if (PUNCTUALITY_RATINGS.includes(stored)) return stored;
   const derived = resolvePunctuality(camp.startTime, camp.inTime);
-  if (derived === 'Good' || derived === 'Average' || derived === 'Poor') return derived;
+  if (PUNCTUALITY_RATINGS.includes(derived)) return derived;
   return 'Pending';
 }
 

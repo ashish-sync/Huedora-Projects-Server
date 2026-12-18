@@ -174,7 +174,7 @@ export function summarizeCampOverviewKpis(camps = [], { fromIso = '', toIso = ''
   const eligibleTotal = eligible.length;
 
   const chargeCounts = { Pending: 0, Chargeable: 0, 'Non-Chargeable': 0 };
-  const punctCounts = { Pending: 0, Cancelled: 0, Good: 0, Average: 0, Poor: 0 };
+  const punctCounts = { Pending: 0, Cancelled: 0, Consistent: 0, Variable: 0, Irregular: 0 };
   let cancelledTylo = 0;
   let cancelledClient = 0;
 

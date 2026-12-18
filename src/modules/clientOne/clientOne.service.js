@@ -17,6 +17,8 @@ import {
   computeLifecycleDerived,
   campSnapshotPricing,
   isCampExecutedForPayout,
+  normalizePunctuality,
+  PUNCTUALITY_RATINGS,
   resolveCancelledClosureExecutionStatus,
 } from '../campOps/campOps.lifecycle.js';
 import {
@@ -819,7 +821,7 @@ export function toClientOneCampDto(camp) {
     inTime: row.inTime || '',
     outTime: row.outTime || '',
     chargeableStatus: row.chargeableStatus || '',
-    punctuality: row.punctuality || '',
+    punctuality: normalizePunctuality(row.punctuality),
     attire: row.attire || '',
     actualPatients: row.actualPatients ?? null,
     cancellationBy: row.cancellationBy || row.cancelledBy || '',
@@ -1186,9 +1188,7 @@ export function computeClientOneDashboardAnalytics(camps = []) {
       punctuality: slicesFromCountMap(punctualityMap, [
         'Pending',
         'Cancelled',
-        'Good',
-        'Average',
-        'Poor',
+        ...PUNCTUALITY_RATINGS,
       ]),
       extraHours: slicesFromCountMap(extraHoursMap, ['Within 4 hours', 'More than 4 hours']),
       executedClinics: slicesFromCountMap(executedMap, [

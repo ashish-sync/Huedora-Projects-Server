@@ -30,7 +30,7 @@ export const MONITORING_EXCEPTION = Object.freeze({
 export const MONITORING_EXCEPTION_LABEL = Object.freeze({
   [MONITORING_EXCEPTION.GPS_MISMATCH]: 'GPS Mismatch',
   [MONITORING_EXCEPTION.GPS_UNAVAILABLE]: 'GPS Unavailable',
-  [MONITORING_EXCEPTION.POOR_PUNCTUALITY]: 'Poor Punctuality',
+  [MONITORING_EXCEPTION.POOR_PUNCTUALITY]: 'Irregular Punctuality',
   [MONITORING_EXCEPTION.MISSING_IN_SELFIE]: 'Missing In Selfie',
 });
 
@@ -188,11 +188,11 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
     ));
   }
 
-  // Poor Punctuality — only when an arrival clock exists (orthogonal to Missing In Selfie).
-  if (selfie.hasSelfie && punctuality === 'Poor') {
+  // Irregular Punctuality — only when an arrival clock exists (orthogonal to Missing In Selfie).
+  if (selfie.hasSelfie && punctuality === 'Irregular') {
     exceptions.push(buildException(
       MONITORING_EXCEPTION.POOR_PUNCTUALITY,
-      'HCW punctuality is Poor per Camp One rules',
+      'HCW punctuality is Irregular per Camp One rules',
     ));
   }
 
@@ -229,12 +229,9 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
       attendanceStatus = 'awaiting';
       attendanceLabel = 'Awaiting';
     }
-  } else if (punctuality === 'Poor') {
+  } else if (punctuality === 'Irregular') {
     attendanceStatus = 'late';
     attendanceLabel = 'Late';
-  } else if (punctuality === 'Good' || punctuality === 'Average') {
-    attendanceStatus = 'on_time';
-    attendanceLabel = punctuality === 'Average' ? 'On Time' : 'On Time';
   } else {
     attendanceStatus = 'on_time';
     attendanceLabel = 'On Time';

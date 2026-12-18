@@ -28,10 +28,14 @@ test('punctuality uses cancellation and stored/derived ratings', () => {
     classifyPunctualityBucket({ executionStatus: 'Cancelled by Tylo' }),
     'Cancelled',
   );
-  assert.equal(classifyPunctualityBucket({ punctuality: 'Good' }), 'Good');
+  assert.equal(classifyPunctualityBucket({ punctuality: 'Consistent' }), 'Consistent');
+  // Camps saved with the old wording count under the new one.
+  assert.equal(classifyPunctualityBucket({ punctuality: 'Good' }), 'Consistent');
+  assert.equal(classifyPunctualityBucket({ punctuality: 'Average' }), 'Variable');
+  assert.equal(classifyPunctualityBucket({ punctuality: 'Poor' }), 'Irregular');
   assert.equal(
     classifyPunctualityBucket({ startTime: '09:00', inTime: '09:20' }),
-    'Poor',
+    'Irregular',
   );
   assert.equal(classifyPunctualityBucket({}), 'Pending');
 });
@@ -104,9 +108,9 @@ test('summarizeCampQualityCamps returns ordered bucket counts and average payout
     [
       ['Pending', 1],
       ['Cancelled', 1],
-      ['Good', 1],
-      ['Average', 1],
-      ['Poor', 0],
+      ['Consistent', 1],
+      ['Variable', 1],
+      ['Irregular', 0],
     ],
   );
 

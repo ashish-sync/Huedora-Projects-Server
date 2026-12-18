@@ -201,7 +201,7 @@ export const CAMP_EXPORT_SAMPLE_ROW = {
   totalHours: '04:05',
   extraHours: '00:05',
   kmRoundTrip: 24,
-  punctuality: 'Good',
+  punctuality: 'Consistent',
   attire: 'No Issues',
   labCoat: 'No Issues',
   patientsCount: 38,

@@ -1,6 +1,7 @@
 import {
   normalizeLifecycleStage,
   normalizePaymentSubmitStatus,
+  normalizePunctuality,
 } from './campOps.lifecycle.js';
 
 /** Confirmed Payment / Validation Completed camps in Financial stage. */
@@ -29,7 +30,7 @@ export function financialSaveSnapshot(camp = {}) {
     netContribution: n(camp.netContribution),
     extraHours: n(camp.extraHours),
     totalHours: camp.totalHours == null || camp.totalHours === '' ? null : n(camp.totalHours),
-    punctuality: String(camp.punctuality || ''),
+    punctuality: normalizePunctuality(camp.punctuality),
     clientMasterCampDuration: String(camp.clientMasterCampDuration || ''),
   };
 }

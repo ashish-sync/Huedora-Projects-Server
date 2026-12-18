@@ -78,7 +78,7 @@ test('GPS Unavailable is separate from GPS Mismatch', () => {
   assert.equal(mismatch.distanceMeters, 2800);
 });
 
-test('Poor Punctuality stays separate from Missing In Selfie', () => {
+test('Irregular Punctuality stays separate from Missing In Selfie', () => {
   const poor = projectCampMonitoring(
     baseCamp({
       inTimeSelfieUrl: '/uploads/x.jpg',
@@ -87,7 +87,7 @@ test('Poor Punctuality stays separate from Missing In Selfie', () => {
     }),
     NOW_1010_IST,
   );
-  assert.equal(poor.punctuality, 'Poor');
+  assert.equal(poor.punctuality, 'Irregular');
   assert.ok(poor.exceptions.some((e) => e.code === MONITORING_EXCEPTION.POOR_PUNCTUALITY));
   assert.equal(poor.exceptions.some((e) => e.code === MONITORING_EXCEPTION.MISSING_IN_SELFIE), false);
   assert.equal(poor.attendanceStatus, 'late');
