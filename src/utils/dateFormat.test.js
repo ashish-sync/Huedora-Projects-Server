@@ -80,3 +80,27 @@ describe('Standardized Date and Time Formatting (Server)', () => {
     assert.equal(formatDurationHhMm(null), '');
   });
 });
+
+describe('formatExportCell (downloads)', () => {
+  it('converts raw stored dates to the Tylo One standard', async () => {
+    const { formatExportCell } = await import('./dateFormat.js');
+    assert.equal(formatExportCell('2026-12-18'), '18-12-2026');
+    assert.equal(formatExportCell('2026-12-18T08:05:00.000Z'), '18-12-2026 01:35 PM');
+    assert.equal(formatExportCell(new Date('2026-12-18T08:05:00Z')), '18-12-2026 01:35 PM');
+  });
+  it('leaves non-date values untouched', async () => {
+    const { formatExportCell } = await import('./dateFormat.js');
+    assert.equal(formatExportCell('26-12-0042'), '26-12-0042');
+    assert.equal(formatExportCell('2026-12'), '2026-12');
+    assert.equal(formatExportCell(42), 42);
+    assert.equal(formatExportCell('Camp Executed'), 'Camp Executed');
+  });
+});
+
+describe('workbook/CSV downloads use the date standard', () => {
+  it('csvBuffer formats ISO cells', async () => {
+    const { csvBuffer } = await import('./excelExport.js');
+    const text = csvBuffer(['Date', 'At', 'Camp ID'], [['2026-12-18', '2026-12-18T08:05:00.000Z', '26-12-0042']]).toString('utf8');
+    assert.match(text, /18-12-2026,18-12-2026 01:35 PM,26-12-0042/);
+  });
+});

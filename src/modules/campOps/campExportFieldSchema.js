@@ -193,7 +193,7 @@ export const CAMP_EXPORT_SAMPLE_ROW = {
   hcwContact: '9888888888',
   hcwResourceType: 'Individual',
   hcwServiceProviderName: '',
-  executionStatus: 'Camp Completed',
+  executionStatus: 'Camp Executed',
   chargeableStatus: 'Chargeable',
   anyEscalation: 'No Escalation',
   inTime: '11:05',

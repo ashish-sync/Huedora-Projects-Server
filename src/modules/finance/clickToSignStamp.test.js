@@ -13,7 +13,7 @@ test('normalizeSignatoryDisplayName uppercases', () => {
 
 test('formatDigitallySignedOn includes seconds', () => {
   const stamp = formatDigitallySignedOn('2026-10-01T17:55:11.000');
-  assert.match(stamp, /^Digitally signed on \d{2}-\d{2}-2026 \d{2}:\d{2}:\d{2}$/);
+  assert.match(stamp, /^Digitally signed on \d{2}-\d{2}-2026 \d{2}:\d{2}:\d{2} (AM|PM)$/);
 });
 
 test('isClickToSignSignature requires mode name and signedAt', () => {

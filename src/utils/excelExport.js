@@ -1,6 +1,7 @@
 import XLSX from 'xlsx';
 import { MAX_EXPORT_ROWS } from './spreadsheetLimits.js';
 import { withUtf8Bom, withUtf8BomBuffer } from './csvEncoding.js';
+import { formatExportCell } from './dateFormat.js';
 
 /**
  * Build an .xlsx buffer from header + row arrays.
@@ -37,7 +38,8 @@ export function multiSheetBuffer(sheets) {
 }
 
 function appendSheet(wb, headers, rows, opts = {}) {
-  const aoa = [headers, ...(rows || []).map((r) => headers.map((_, i) => (r[i] == null ? '' : r[i])))];
+  // Every download uses the Tylo One date standard (DD-MM-YYYY / hh:mm AM/PM).
+  const aoa = [headers, ...(rows || []).map((r) => headers.map((_, i) => (r[i] == null ? '' : formatExportCell(r[i]))))];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   if (opts.colWidths?.length) {
     ws['!cols'] = opts.colWidths.map((wch) => ({ wch }));
@@ -65,7 +67,7 @@ export function sendExcel(res, filename, headers, rows, opts = {}) {
 
 export function csvBuffer(headers, rows) {
   const escapeCell = (value) => {
-    const text = value == null ? '' : String(value);
+    const text = value == null ? '' : String(formatExportCell(value));
     if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
     return text;
   };
@@ -88,7 +90,7 @@ export function sendCsvStream(res, filename, headers, rowIterator) {
   res.setHeader('Content-Disposition', `attachment; filename="${safe}"`);
 
   const escapeCell = (value) => {
-    const text = value == null ? '' : String(value);
+    const text = value == null ? '' : String(formatExportCell(value));
     if (/[",\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
     return text;
   };

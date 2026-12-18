@@ -82,3 +82,40 @@ describe('campFullExport date/time standards', () => {
     assert.equal(deleted.deletedBy, 'admin-1');
   });
 });
+
+describe('campFullExport camp status', () => {
+  it('exports Camp Status in Title Case', () => {
+    const cases = {
+      pending_review: 'Pending Review',
+      approved: 'Approved',
+      rejected: 'Rejected',
+      cancelled: 'Cancelled',
+      executed: 'Executed',
+    };
+    for (const [status, expected] of Object.entries(cases)) {
+      const row = prepareCampForFullExport({ campDate: '2026-08-15', status });
+      assert.equal(row.status, expected);
+    }
+  });
+});
+
+describe('campFullExport execution status wording', () => {
+  const exec = (camp) => prepareCampForFullExport({ campDate: '2026-08-15', status: 'approved', ...camp }).executionStatus;
+  it('Camp Completed / Marked Executed → Camp Executed', () => {
+    assert.equal(exec({ status: 'executed', executionStatus: 'Camp Completed' }), 'Camp Executed');
+    assert.equal(exec({ executionStatus: 'Marked Executed' }), 'Camp Executed');
+  });
+  it('scheduled but refused → Camp Refused', () => {
+    assert.equal(exec({ status: 'rejected', executionStatus: 'Camp Scheduled' }), 'Camp Refused');
+    assert.equal(exec({ executionStatus: 'Camp Scheduled', assignmentStatus: 'Refused', assignmentDecision: 'refuse' }), 'Camp Refused');
+  });
+  it('Planned (Scheduled / Ongoing) → Camp Scheduled', () => {
+    assert.equal(exec({ executionStatus: 'Camp Scheduled' }), 'Camp Scheduled');
+    assert.equal(exec({ executionStatus: 'Camp Ongoing' }), 'Camp Scheduled');
+    assert.equal(exec({}), 'Camp Scheduled');
+  });
+  it('Cancelled by Client / Tylo stay as is', () => {
+    assert.equal(exec({ status: 'cancelled', executionStatus: 'Cancelled by Client', assignmentStatus: 'Refused', assignmentDecision: 'refuse', assignmentRefusalReason: 'Cancelled by Client' }), 'Cancelled by Client');
+    assert.equal(exec({ status: 'cancelled', executionStatus: 'Cancelled by Tylo' }), 'Cancelled by Tylo');
+  });
+});

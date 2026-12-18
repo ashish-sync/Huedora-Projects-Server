@@ -1,5 +1,7 @@
-import { createHash, randomBytes } from 'crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
 import { AppError } from '../../utils/helpers.js';
+import { env } from '../../config/env.js';
+import { formatWeekdayDate } from '../../utils/dateFormat.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { assignPreservingExisting } from '../../store/dataIntegrity.js';
 import {
@@ -48,6 +50,38 @@ export function mintExecutionToken(length = EXECUTION_INVITE_TOKEN_LENGTH) {
     token += SHORT_TOKEN_ALPHABET[bytes[i] % SHORT_TOKEN_ALPHABET.length];
   }
   return token;
+}
+
+export const LINK_EXPIRED_MESSAGE = 'This execution link expired 72 hours after the camp start time';
+export const LINK_REPLACED_MESSAGE =
+  'This Activity Form link was replaced by a newer link. Ask your camp coordinator for the latest link.';
+
+function linkSealKey() {
+  const secret = process.env.EXECUTION_LINK_SECRET || env.jwtAccessSecret || 'tylo-execution-link';
+  return createHash('sha256').update(`execution-link:${secret}`).digest();
+}
+
+/** Encrypt a raw link token (AES-256-GCM) so the same link can be re-copied. */
+export function sealExecutionToken(raw) {
+  const token = String(raw || '');
+  if (!token) return '';
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', linkSealKey(), iv);
+  const body = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()]);
+  return [iv, cipher.getAuthTag(), body].map((b) => b.toString('base64url')).join('.');
+}
+
+/** Returns the raw token, or '' when missing / unreadable (e.g. secret rotated). */
+export function unsealExecutionToken(sealed) {
+  try {
+    const [iv, tag, body] = String(sealed || '').split('.').map((p) => Buffer.from(p, 'base64url'));
+    if (!iv?.length || !tag?.length || !body?.length) return '';
+    const decipher = createDecipheriv('aes-256-gcm', linkSealKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
 }
 
 /** Haversine distance in meters. */
@@ -104,15 +138,7 @@ function clinicLabel(camp) {
 function formatCampDateLabel(isoDate) {
   const raw = String(isoDate || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-  const d = new Date(`${raw}T12:00:00`);
-  if (Number.isNaN(d.getTime())) return raw;
-  return d.toLocaleDateString('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    weekday: 'long',
-  });
+  return formatWeekdayDate(raw) || raw;
 }
 
 function docsByType(docs = []) {
@@ -134,7 +160,7 @@ export function publicExecutionContext(invite, camp, mappedConsumables = []) {
   return {
     invite: {
       status: invite.status,
-      expiresAt: invite.expiresAt,
+      expiresAt: resolveExecutionInviteExpiresAt(camp)?.toISOString() || invite.expiresAt,
       submittedAt: invite.submittedAt || camp.executorSubmittedAt || null,
       locked,
     },
@@ -206,10 +232,11 @@ export function isExecutionInviteExpiredForCamp(camp, now = new Date()) {
   return expiresAt.getTime() <= now.getTime();
 }
 
-async function revokeExpiredInvite(invite) {
+async function revokeInvite(invite, reason) {
   if (!invite || invite.status !== 'PENDING') return invite;
   invite.status = 'REVOKED';
   invite.revokedAt = new Date().toISOString();
+  invite.revokedReason = reason;
   await invite.save();
   return invite;
 }
@@ -227,25 +254,20 @@ export async function resolveExecutionInvite(rawToken) {
   });
   if (!camp) throw new AppError('Camp not found', 404, 'NOT_FOUND');
 
-  const now = Date.now();
-  const campExpiresAt = resolveExecutionInviteExpiresAt(camp);
-  const inviteExpired = Boolean(
-    invite.expiresAt && new Date(invite.expiresAt).getTime() <= now,
-  );
-  const campWindowExpired = Boolean(
-    campExpiresAt && campExpiresAt.getTime() <= now,
-  );
-
-  if (invite.status === 'PENDING' && (inviteExpired || campWindowExpired)) {
-    await revokeExpiredInvite(invite);
-    throw new AppError(
-      'This execution link expired 72 hours after the camp start time',
-      410,
-      'LINK_EXPIRED',
-    );
+  // Expiry always follows the camp's CURRENT date + start time, so a reschedule
+  // extends (or shortens) the link. The expiresAt saved at mint is display-only.
+  if (invite.status === 'PENDING' && isExecutionInviteExpiredForCamp(camp)) {
+    await revokeInvite(invite, 'expired');
+    throw new AppError(LINK_EXPIRED_MESSAGE, 410, 'LINK_EXPIRED');
   }
 
   if (invite.status === 'REVOKED') {
+    if (invite.revokedReason === 'replaced') {
+      throw new AppError(LINK_REPLACED_MESSAGE, 410, 'LINK_REPLACED');
+    }
+    if (invite.revokedReason === 'expired') {
+      throw new AppError(LINK_EXPIRED_MESSAGE, 410, 'LINK_EXPIRED');
+    }
     throw new AppError('This execution link is no longer active', 410, 'LINK_REVOKED');
   }
 
@@ -272,11 +294,7 @@ export async function assertInviteEditable(invite, camp) {
     throw new AppError('This execution link is no longer active', 410, 'LINK_REVOKED');
   }
   if (isExecutionInviteExpiredForCamp(camp)) {
-    throw new AppError(
-      'This execution link expired 72 hours after the camp start time',
-      410,
-      'LINK_EXPIRED',
-    );
+    throw new AppError(LINK_EXPIRED_MESSAGE, 410, 'LINK_EXPIRED');
   }
 }
 
@@ -416,10 +434,16 @@ export async function createOrRefreshExecutionInvite(camp, actor = {}) {
     status: 'PENDING',
   });
   if (existing) {
-    // Cannot recover raw token — mint a fresh one and revoke old.
-    existing.status = 'REVOKED';
-    existing.revokedAt = new Date().toISOString();
-    await existing.save();
+    // Re-copy hands back the SAME live link so links already shared keep working.
+    const existingToken = unsealExecutionToken(existing.tokenSealed);
+    if (existingToken && hashExecutionToken(existingToken) === existing.tokenHash) {
+      existing.expiresAt = expiresAt.toISOString();
+      await existing.save();
+      return executionInviteLinkResult(existing, existingToken, { reused: true });
+    }
+    // Legacy link (raw token never stored) — mint a fresh one; the old link then
+    // tells the health worker it was replaced.
+    await revokeInvite(existing, 'replaced');
   }
 
   let token = '';
@@ -433,6 +457,7 @@ export async function createOrRefreshExecutionInvite(camp, actor = {}) {
       campRefId: camp._id,
       campId: camp.campId || '',
       tokenHash,
+      tokenSealed: sealExecutionToken(token),
       status: 'PENDING',
       expiresAt: expiresAt.toISOString(),
       createdById: actor.id || actor._id || null,
@@ -444,12 +469,16 @@ export async function createOrRefreshExecutionInvite(camp, actor = {}) {
     throw new AppError('Could not create Activity Form link', 500, 'LINK_MINT_FAILED');
   }
 
+  return executionInviteLinkResult(invite, token, { reused: false });
+}
+
+function executionInviteLinkResult(invite, token, { reused = false } = {}) {
   // Prefer short /e/:token for WhatsApp/share copy; /camp-execute/:token still works.
   // CLIENT_ORIGIN may be a comma-separated CORS allowlist — never interpolate the raw list.
   const path = `/e/${token}`;
   const origin = primaryClientOrigin();
   const url = origin ? `${origin}${path}` : path;
-  return { invite, token, url, path, expiresAt: invite.expiresAt };
+  return { invite, token, url, path, expiresAt: invite.expiresAt, reused };
 }
 
 export { EXECUTION_DOC_TYPES };

@@ -59,6 +59,7 @@ import picklistRoutes from './modules/picklists/picklist.routes.js';
 import fileRoutes from './modules/files/file.routes.js';
 import retentionRoutes from './modules/retention/retention.routes.js';
 import objectStorageRoutes from './storage/objectStorage.routes.js';
+import zenRoutes from './modules/zen/zen.routes.js';
 
 export function createApp(options = {}) {
   const checkReady = options.checkReady || defaultCheckPersistenceReady;
@@ -254,6 +255,7 @@ export function createApp(options = {}) {
   app.use('/api/v1/files', fileRoutes);
   app.use('/api/v1/system', objectStorageRoutes);
   app.use('/api/v1/retention', retentionRoutes);
+  app.use('/api/v1/zen', zenRoutes);
   // Scoped mounts only. never mount repairs as a /api/v1 catch-all (it hid missing routes).
   app.use('/api/v1/repairs', repairRoutes);
   app.use('/api/v1/maintenance', maintenanceRoutes);

@@ -1,4 +1,5 @@
 import { formatDate, formatDateTime, formatDurationHhMm, formatTimeOfDay } from '../../utils/dateFormat.js';
+import { toProperTitleCase } from '../../utils/textFormat.js';
 import { formatConsumablesUsedSummary } from './campConsumables.js';
 import {
   CAMP_EXPORT_SAMPLE_ROW,
@@ -11,6 +12,11 @@ import {
   computeLifecycleDerived,
   normalizeExecutionDocType,
   withCampLifecycle,
+} from './campOps.lifecycle.js';
+import {
+  EXECUTION_STATUS,
+  normalizeExecutionStatus,
+  resolveCancelledClosureExecutionStatus,
 } from './campOps.lifecycle.js';
 import { withRequestReview, REQUEST_REVIEW_LABELS } from './campOps.requestReview.js';
 import { withCampSchedule } from './campOps.helpers.js';
@@ -38,11 +44,19 @@ const CANCELLED_BY_LABELS = {
 
 export const CAMP_FULL_EXPORT_COLUMNS = getCampExportColumns();
 
+/** Selected columns in the order the user chose (Advanced export templates); unknown keys and repeats are dropped. */
 export function resolveExportColumns(columnKeys) {
   const all = getCampExportColumns();
   if (!Array.isArray(columnKeys) || !columnKeys.length) return all;
-  const allowed = new Set(columnKeys.map((key) => String(key || '').trim()).filter(Boolean));
-  const selected = all.filter((column) => allowed.has(column.key));
+  const byKey = new Map(all.map((column) => [column.key, column]));
+  const seen = new Set();
+  const selected = [];
+  for (const raw of columnKeys) {
+    const key = String(raw || '').trim();
+    if (!key || seen.has(key) || !byKey.has(key)) continue;
+    seen.add(key);
+    selected.push(byKey.get(key));
+  }
   return selected.length ? selected : all;
 }
 
@@ -79,6 +93,30 @@ function countExecutionDocs(docs = [], targetType) {
   return docs.filter((doc) => normalizeExecutionDocType(doc?.docType) === targetType).length;
 }
 
+/**
+ * Execution Status wording for Camp One downloads only (stored values unchanged):
+ * - Cancelled by Client / Cancelled by Tylo → as is
+ * - Camp Completed / Marked Executed → Camp Executed
+ * - Scheduled but refused (camp rejected, HCW assignment refused, or legacy Refused) → Camp Refused
+ * - Everything else (Planned: Camp Scheduled / Camp Ongoing) → Camp Scheduled
+ */
+export function exportExecutionStatusLabel(camp = {}) {
+  const closure = resolveCancelledClosureExecutionStatus(camp);
+  if (closure) return closure;
+  const exec = normalizeExecutionStatus(camp.executionStatus || camp.effectiveExecutionStatus);
+  if (exec === EXECUTION_STATUS.CAMP_COMPLETED || exec === EXECUTION_STATUS.MARKED_EXECUTED) {
+    return 'Camp Executed';
+  }
+  if (exec === 'Cancelled') return 'Cancelled';
+  const refused = exec === 'Refused'
+    || String(camp.status || '').trim() === 'rejected'
+    || String(camp.assignmentDecision || '').trim().toLowerCase() === 'refuse'
+    || String(camp.assignmentStatus || '').trim() === 'Refused'
+    || normalizeExecutionStatus(camp.assignmentRefusalReason) === 'Refused';
+  if (refused) return 'Camp Refused';
+  return 'Camp Scheduled';
+}
+
 export function prepareCampForFullExport(camp = {}) {
   const base = camp?.toObject ? camp.toObject() : { ...camp };
   const enriched = withRequestReview(withCampLifecycle(withCampSchedule(base)));
@@ -93,7 +131,8 @@ export function prepareCampForFullExport(camp = {}) {
     deletedAt: formatExportDate(enriched.deletedAt),
     deletionReason: String(enriched.deletionReason || '').trim(),
     deletedBy: enriched.deletedBy == null ? '' : String(enriched.deletedBy),
-    status: String(enriched.status || '').replaceAll('_', ' '),
+    status: toProperTitleCase(String(enriched.status || '').replaceAll('_', ' ')),
+    executionStatus: exportExecutionStatusLabel(enriched),
     lifecycleStage: LIFECYCLE_STAGE_LABELS[enriched.lifecycleStage] || enriched.lifecycleStage || '',
     requestReviewStatusLabel: enriched.requestReviewStatusLabel
       || REQUEST_REVIEW_LABELS[enriched.requestReviewStatus]

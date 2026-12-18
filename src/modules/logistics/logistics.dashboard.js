@@ -1,5 +1,43 @@
 /** Dashboard aggregations for Inventory & Logistics */
 
+import fs from 'node:fs';
+import { indiaStateKey } from '../../utils/indiaStateKey.js';
+
+/** City name → state region key, from the geo city master (only unambiguous names). */
+let cityStateIndex = null;
+function cityStateKey(city) {
+  if (!cityStateIndex) {
+    cityStateIndex = new Map();
+    try {
+      const list = JSON.parse(
+        fs.readFileSync(new URL('../geo/seed/city-master.json', import.meta.url), 'utf8'),
+      );
+      for (const row of Array.isArray(list) ? list : []) {
+        const name = String(row?.name || '').trim().toLowerCase();
+        const key = indiaStateKey(row?.stateName);
+        if (!name || !key) continue;
+        const prev = cityStateIndex.get(name);
+        cityStateIndex.set(name, prev === undefined || prev === key ? key : '');
+      }
+    } catch {
+      /* no city master: fall back to explicit state fields only */
+    }
+  }
+  return cityStateIndex.get(String(city || '').trim().toLowerCase()) || '';
+}
+
+/** Map region key for a movement's location (state field, else its city). */
+export function movementStateKey(state, city) {
+  return indiaStateKey(state) || cityStateKey(city);
+}
+
+function rowLocation(row) {
+  return {
+    city: String(row.city || row.recipientCity || row.toCity || row.machineCity || '').trim(),
+    state: String(row.state || row.recipientState || row.toState || '').trim(),
+  };
+}
+
 const INWARD_TYPES = new Set([
   'Inward',
   'Inward to Warehouse',
@@ -154,6 +192,7 @@ function filterRows(rows, query, labelFn = productLabel) {
   const dateTo = parseBound(query.dateTo);
   const inventoryType = String(query.inventoryType || 'all').trim();
   const hcwId = String(query.hcwId || 'all').trim();
+  const stateKey = query.state && query.state !== 'all' ? indiaStateKey(query.state) : '';
 
   return rows.filter((row) => {
     const txnDate = parseTxnDate(row);
@@ -174,6 +213,10 @@ function filterRows(rows, query, labelFn = productLabel) {
     if (hcwId && hcwId !== 'all') {
       const eid = String(row.empId || row.hcwId || '').trim();
       if (eid !== hcwId) return false;
+    }
+    if (stateKey) {
+      const loc = rowLocation(row);
+      if (movementStateKey(loc.state, loc.city) !== stateKey) return false;
     }
     return true;
   });
@@ -254,8 +297,12 @@ export function buildDashboard(ledgerRows = [], usageRows = [], query = {}) {
   const byInventoryType = new Map();
   const byHcw = new Map();
   const byRoute = new Map();
+  const byState = new Map();
 
   const bumpCity = (city, state, qtyDelta, amtDelta, role = 'destination') => {
+    // Locations & routes shows where goods went: Goods Issue destinations only.
+    // Warehouse origins and receipt sources are left out (routes still start there).
+    if (role !== 'destination') return;
     const label = String(city || '').trim() || 'Unknown';
     const region = String(state || '').trim();
     const cityKey = `${label.toLowerCase()}|${region.toLowerCase()}`;
@@ -272,6 +319,14 @@ export function buildDashboard(ledgerRows = [], usageRows = [], query = {}) {
     if (role === 'origin') cityAgg.inwardQty += qtyDelta;
     if (role === 'destination') cityAgg.outwardQty += qtyDelta;
     byCity.set(cityKey, cityAgg);
+
+    const stateKey = movementStateKey(region, label === 'Unknown' ? '' : label);
+    if (stateKey) {
+      const stateAgg = byState.get(stateKey) || { key: stateKey, qty: 0, amount: 0 };
+      stateAgg.qty += qtyDelta;
+      stateAgg.amount += amtDelta;
+      byState.set(stateKey, stateAgg);
+    }
   };
 
   const bumpRoute = (fromCity, fromState, toCity, toState, qtyDelta, amtDelta) => {
@@ -474,6 +529,8 @@ export function buildDashboard(ledgerRows = [], usageRows = [], query = {}) {
       wastage: 'Usage.wastage (camp-linked)',
     },
     byCity: [...byCity.values()].sort((a, b) => b.qty - a.qty),
+    byState: [...byState.values()].sort((a, b) => b.qty - a.qty),
+    selectedState: query.state && query.state !== 'all' ? indiaStateKey(query.state) || null : null,
     routes: [...byRoute.values()].sort((a, b) => b.qty - a.qty).slice(0, 40),
     byInventoryType: [...byInventoryType.values()].sort((a, b) => b.qty - a.qty),
     byHcw: hcwRows,

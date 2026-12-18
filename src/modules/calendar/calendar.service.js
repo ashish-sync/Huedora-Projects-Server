@@ -1,4 +1,5 @@
 import { AppError } from '../../utils/helpers.js';
+import { formatDateTime } from '../../utils/dateFormat.js';
 import { idsEqual } from '../../utils/entityIds.js';
 import { User } from '../users/user.model.js';
 import { notifyUser, notifyEvent } from '../notifications/notifyEvent.js';
@@ -222,7 +223,7 @@ async function scheduleReminder(event, actor) {
   const notification = await notifyUser(event.ownerId, {
     type: 'CALENDAR_REMINDER',
     title: `Reminder: ${event.title}`,
-    body: event.body || `Scheduled for ${new Date(event.startAt).toLocaleString('en-IN')}`,
+    body: event.body || `Scheduled for ${formatDateTime(event.startAt)}`,
     entityType: 'CalendarEvent',
     entityId: asId(event._id),
     scheduledFor: reminderAt,
@@ -312,7 +313,7 @@ export async function createEvent(userId, payload = {}, actor = null) {
       title: `Event invitation: ${title}`,
       body:
         body ||
-        `${actor?.fullName || 'A colleague'} invited you to “${title}” on ${new Date(start).toLocaleString('en-IN')}. Accept or decline to confirm.`,
+        `${actor?.fullName || 'A colleague'} invited you to “${title}” on ${formatDateTime(start)}. Accept or decline to confirm.`,
       entityType: 'CalendarEvent',
       entityId: asId(event._id),
       recipients: participantIds,
@@ -490,7 +491,7 @@ export async function suggestAlternative(userId, eventId, payload = {}, actor = 
     title: `Alternative suggested: ${event.title}`,
     body:
       event.responseNote ||
-      `${actor?.fullName || 'Colleague'} suggested ${new Date(start).toLocaleString('en-IN')} – ${new Date(end).toLocaleString('en-IN')}.`,
+      `${actor?.fullName || 'Colleague'} suggested ${formatDateTime(start)} – ${formatDateTime(end)}.`,
     entityType: 'CalendarEvent',
     entityId: asId(event._id),
     includeWatchers: false,

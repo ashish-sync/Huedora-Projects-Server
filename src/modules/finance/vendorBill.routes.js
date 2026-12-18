@@ -142,13 +142,15 @@ function serializeVendorBill(row, vendorContact = null) {
     vendorIfscCode: trimStr(contact?.ifscCode),
     vendorPanCardCopyUrl: signAttachmentUrl(contact?.panCardCopyUrl),
     vendorPassbookCopyUrl: signAttachmentUrl(contact?.passbookCopyUrl),
+    vendorContactDeleted: Boolean(contact?.isDeleted),
   };
 }
 
+/** Includes deleted contacts so bills already raised keep their bank details. */
 async function loadVendorContactsByIds(ids = []) {
   const unique = [...new Set(ids.map((id) => String(id || '').trim()).filter(Boolean))];
   if (!unique.length) return new Map();
-  const rows = await Contact.find({ _id: { $in: unique }, isDeleted: false });
+  const rows = await Contact.find({ _id: { $in: unique } });
   return new Map(rows.map((row) => [String(row._id), row]));
 }
 

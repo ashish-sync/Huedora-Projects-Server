@@ -4,7 +4,9 @@
  * - Working days: Monday–Saturday
  * - Working hours: 10:00–19:00 Asia/Kolkata (IST)
  * - Sundays and hours outside the window are excluded
- * - Require ≥ 18 working hours between request datetime and camp start
+ * - Require ≥ N working hours between request datetime and camp start, where N
+ *   comes from the programme's Booking Notice (Client configuration > SPOC &
+ *   Communication). Default: 18 working hours.
  */
 
 import { AppError } from '../../utils/helpers.js';
@@ -25,6 +27,46 @@ export const REQUEST_ACCEPTANCE_WINDOW_ERROR =
 export const ADVANCE_BOOKING_LEAD_TIME_ERROR =
   'Camp must be booked at least 18 working hours in advance (Mon–Sat, 10 AM–7 PM IST; Sundays excluded).';
 
+/** Working hours in one Mon–Sat working day (10 AM–7 PM IST). */
+export const ADVANCE_BOOKING_HOURS_PER_WORKING_DAY =
+  ADVANCE_BOOKING_WORK_END_HOUR - ADVANCE_BOOKING_WORK_START_HOUR;
+/** Upper bound for a configured Booking Notice (40 working days). */
+export const BOOKING_NOTICE_MAX_WORKING_HOURS = 360;
+
+/**
+ * Parse a programme Booking Notice (free text) into working hours.
+ * Accepts e.g. "Minimum 18 working hours", "24 hrs", "36", "2 working days".
+ * A day counts as one full working day (9 working hours).
+ * Returns null when no usable number/unit is found or it is out of range.
+ */
+export function parseBookingNoticeHours(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 && value <= BOOKING_NOTICE_MAX_WORKING_HOURS
+      ? value
+      : null;
+  }
+  const text = String(value ?? '').trim().toLowerCase();
+  if (!text) return null;
+  const match = text.match(/(\d+(?:\.\d+)?)\s*(?:working\s*|business\s*)?(hours?|hrs?|h|days?|d)?\b/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) return null;
+  const unit = match[2] || 'h';
+  const hours = unit.startsWith('d') ? amount * ADVANCE_BOOKING_HOURS_PER_WORKING_DAY : amount;
+  if (hours < 0 || hours > BOOKING_NOTICE_MAX_WORKING_HOURS) return null;
+  return hours;
+}
+
+/** Booking Notice → required working hours (falls back to the 18-hour default). */
+export function resolveBookingNoticeHours(value) {
+  const parsed = parseBookingNoticeHours(value);
+  return parsed == null ? ADVANCE_BOOKING_WORKING_HOURS : parsed;
+}
+
+function requiredWorkingMs(requiredHours) {
+  return resolveBookingNoticeHours(requiredHours) * 60 * 60 * 1000;
+}
+
 export function formatAdvanceBookingWorkingHours(ms) {
   const totalMinutes = Math.max(0, Math.floor(Number(ms) / 60000));
   const hours = Math.floor(totalMinutes / 60);
@@ -40,7 +82,9 @@ export function formatAdvanceBookingWorkingHours(ms) {
 export function getAdvanceBookingEligibility(
   { campDate, startTime, requestDate, requestTime } = {},
   now = new Date(),
+  { requiredHours } = {},
 ) {
+  const requiredMs = requiredWorkingMs(requiredHours);
   const requestAt = parseRequestDateTime(requestDate, requestTime, now);
   const campStart = parseCampStartDateTime(campDate, startTime);
   if (!campStart) {
@@ -48,21 +92,21 @@ export function getAdvanceBookingEligibility(
       ok: false,
       ready: false,
       workingMs: 0,
-      requiredMs: ADVANCE_BOOKING_WORKING_MS,
+      requiredMs,
       workingHoursLabel: formatAdvanceBookingWorkingHours(0),
-      requiredHoursLabel: formatAdvanceBookingWorkingHours(ADVANCE_BOOKING_WORKING_MS),
+      requiredHoursLabel: formatAdvanceBookingWorkingHours(requiredMs),
       message: 'Select camp date and start time to check advance notice.',
     };
   }
   const workingMs = elapsedAdvanceBookingWorkingMs(requestAt, campStart);
-  const ok = workingMs >= ADVANCE_BOOKING_WORKING_MS;
+  const ok = workingMs >= requiredMs;
   const workingHoursLabel = formatAdvanceBookingWorkingHours(workingMs);
-  const requiredHoursLabel = formatAdvanceBookingWorkingHours(ADVANCE_BOOKING_WORKING_MS);
+  const requiredHoursLabel = formatAdvanceBookingWorkingHours(requiredMs);
   return {
     ok,
     ready: true,
     workingMs,
-    requiredMs: ADVANCE_BOOKING_WORKING_MS,
+    requiredMs,
     workingHoursLabel,
     requiredHoursLabel,
     message: ok
@@ -204,7 +248,7 @@ export function elapsedAdvanceBookingWorkingMs(start, end) {
   let day = startIst.day;
 
   // Walk IST calendar days until past end.
-  for (let guard = 0; guard < 60; guard += 1) {
+  for (let guard = 0; guard < 400; guard += 1) {
     const dayStartUtc = istWallToUtcMs({ year, month, day, hour: 0, minute: 0 });
     if (dayStartUtc >= t1) break;
 
@@ -224,9 +268,9 @@ export function elapsedAdvanceBookingWorkingMs(start, end) {
   return total;
 }
 
-export function hasMinimumAdvanceBookingLeadTime(campStart, requestAt = new Date()) {
+export function hasMinimumAdvanceBookingLeadTime(campStart, requestAt = new Date(), requiredHours) {
   if (!campStart) return false;
-  return elapsedAdvanceBookingWorkingMs(requestAt, campStart) >= ADVANCE_BOOKING_WORKING_MS;
+  return elapsedAdvanceBookingWorkingMs(requestAt, campStart) >= requiredWorkingMs(requiredHours);
 }
 
 /**
@@ -234,12 +278,16 @@ export function hasMinimumAdvanceBookingLeadTime(campStart, requestAt = new Date
  * for the given camp start time (defaults to 19:00 — latest same-day working bound
  * still may need later calendar days depending on request time).
  */
-export function minCampDateIsoSatisfyingAdvanceBooking(now = new Date(), startTime = '10:00') {
+export function minCampDateIsoSatisfyingAdvanceBooking(
+  now = new Date(),
+  startTime = '10:00',
+  requiredHours,
+) {
   const time = normalizeTimeOfDay(startTime) || '10:00';
   let dateIso = istTodayIso(now);
-  for (let i = 0; i < 21; i += 1) {
+  for (let i = 0; i < 120; i += 1) {
     const campStart = parseCampStartDateTime(dateIso, time);
-    if (campStart && hasMinimumAdvanceBookingLeadTime(campStart, now)) {
+    if (campStart && hasMinimumAdvanceBookingLeadTime(campStart, now, requiredHours)) {
       return dateIso;
     }
     dateIso = addIstCalendarDays(dateIso, 1);
@@ -256,7 +304,7 @@ export function minCampDateIsoSatisfyingAdvanceBooking(now = new Date(), startTi
 export function getAdvanceBookingErrors(
   { campDate, startTime, requestDate, requestTime } = {},
   now = new Date(),
-  { checkAcceptanceWindow = false } = {},
+  { checkAcceptanceWindow = false, requiredHours } = {},
 ) {
   const errors = [];
   const requestAt = parseRequestDateTime(requestDate, requestTime, now);
@@ -270,6 +318,7 @@ export function getAdvanceBookingErrors(
   const eligibility = getAdvanceBookingEligibility(
     { campDate, startTime, requestDate, requestTime },
     now,
+    { requiredHours },
   );
   if (!eligibility.ready) return errors;
   if (!eligibility.ok) {

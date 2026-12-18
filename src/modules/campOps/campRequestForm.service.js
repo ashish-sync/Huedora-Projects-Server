@@ -45,7 +45,7 @@ import {
   normalizeFormSettings,
   validateFormMasterValues,
 } from '../forms/formFieldRuntime.js';
-import { assertAdvanceBookingAllowed } from './campAdvanceBooking.js';
+import { assertAdvanceBookingAllowed, resolveBookingNoticeHours } from './campAdvanceBooking.js';
 
 /** Same alphabet as execution invite tokens — URL-safe, unambiguous. */
 const PROGRAM_LINK_TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -249,6 +249,7 @@ export function publicProgramRequestContext(master, client, form = null) {
     campName: normalizeCampName(master?.campName || 'BMD'),
     campDuration: trimStr(master?.campDuration),
     campType: trimStr(master?.campType),
+    ...programBookingNotice(master),
     formMasterId: formMasterId || '',
     form: form
       ? {
@@ -294,13 +295,19 @@ function enforceFormMasterOnBody(form, body = {}) {
   return next;
 }
 
-function assertPublicAdvanceBooking(body = {}) {
+/** Programme Booking Notice (Client configuration > SPOC & Communication). */
+export function programBookingNotice(master) {
+  const text = trimStr(master?.requestTimeline);
+  return { bookingNotice: text, bookingNoticeHours: resolveBookingNoticeHours(text) };
+}
+
+function assertPublicAdvanceBooking(body = {}, master = null) {
   assertAdvanceBookingAllowed({
     campDate: body.campDate,
     startTime: body.startTime,
     requestDate: body.requestDate,
     requestTime: body.requestTime,
-  });
+  }, new Date(), { requiredHours: programBookingNotice(master).bookingNoticeHours });
 }
 
 export function programRequestFormUrl(token) {
@@ -580,7 +587,7 @@ async function createProgramCampFromBody(master, client, body = {}, form = null)
     campDate: payload.campDate,
     startTime: payload.startTime,
     requestDate,
-  });
+  }, master);
 
   const tracking = captureSubmissionTracking();
   let camp;

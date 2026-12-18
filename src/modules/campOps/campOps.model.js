@@ -403,6 +403,8 @@ export const CampOpsExecutionInvite = defineCollection('camp_ops_execution_invit
   campRefId: null,
   campId: '',
   tokenHash: '',
+  /** AES-GCM sealed raw token so Copy details can hand back the same live link. */
+  tokenSealed: '',
   status: 'PENDING', // PENDING | SUBMITTED | REVOKED
   expiresAt: null,
   submittedAt: null,
@@ -410,4 +412,6 @@ export const CampOpsExecutionInvite = defineCollection('camp_ops_execution_invit
   createdById: null,
   createdByEmail: '',
   revokedAt: null,
+  /** Why the link stopped: 'expired' | 'replaced' (newer link minted). */
+  revokedReason: '',
 });

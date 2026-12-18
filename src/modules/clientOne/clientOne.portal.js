@@ -21,6 +21,7 @@ import {
   loadScopedCamps,
   toClientOneCampDto,
 } from './clientOne.service.js';
+import { formatExportCell } from '../../utils/dateFormat.js';
 
 const campUploadRoot = uploadDir('camp-ops');
 const financeUploadRoot = uploadDir('finance');
@@ -268,7 +269,7 @@ export function misToCsv(payload) {
 }
 
 function csvEscape(value) {
-  const s = value == null ? '' : String(value);
+  const s = value == null ? '' : String(formatExportCell(value));
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }

@@ -106,6 +106,7 @@ import {
   mapImportRows,
   validateMappedImportRows,
 } from './campOps.helpers.js';
+import { parseBookingNoticeHours } from './campAdvanceBooking.js';
 import {
   restoreCampById,
   createRestoreBatch,
@@ -1267,6 +1268,9 @@ router.get(
   })
 );
 
+const MONITORING_MAX_RANGE_DAYS = 31;
+const MONITORING_MAX_CAMPS = 2000;
+
 /**
  * Camp Monitoring (Sab Theek?) — same-day IST register with GPS/selfie/punctuality projection.
  * Read-only; reuses existing camp fields (no duplicate records).
@@ -1276,9 +1280,22 @@ router.get(
   canRead,
   asyncHandler(async (req, res) => {
     const today = istTodayIso();
+    // Optional IST date range (YYYY-MM-DD); defaults to today. Capped so one poll stays light.
+    const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(trimStr(v)) ? trimStr(v) : '');
+    let dateFrom = isoDay(req.query.dateFrom) || today;
+    let dateTo = isoDay(req.query.dateTo) || dateFrom;
+    if (dateTo < dateFrom) [dateFrom, dateTo] = [dateTo, dateFrom];
+    const spanDays = Math.round((Date.parse(`${dateTo}T00:00:00Z`) - Date.parse(`${dateFrom}T00:00:00Z`)) / 86400000) + 1;
+    if (spanDays > MONITORING_MAX_RANGE_DAYS) {
+      throw new AppError(
+        `Pick a date range of up to ${MONITORING_MAX_RANGE_DAYS} days`,
+        400,
+        'VALIDATION_ERROR',
+      );
+    }
     const baseFilter = await scopeCampFilter(req, {
       isDeleted: false,
-      campDate: today,
+      campDate: dateFrom === dateTo ? dateFrom : { $gte: dateFrom, $lte: dateTo },
     });
     // Lean select — skip executionDocuments (large) and skip per-camp selfie heal
     // (heal does disk/registry scans and was timing out this poll endpoint).
@@ -1311,10 +1328,11 @@ router.get(
         'executorGps',
         'isDeleted',
       ].join(' '))
-      .limit(2000)
+      .limit(MONITORING_MAX_CAMPS)
       .maxTime(8000);
 
     if (req.destroyed || res.writableEnded) return;
+    const truncated = (camps || []).length >= MONITORING_MAX_CAMPS;
 
     const raw = (camps || []).map((row) => (row?.toObject ? row.toObject() : row));
     const clientIds = [
@@ -1344,6 +1362,8 @@ router.get(
     }
     const payload = buildMonitoringPayload(raw, {
       now: new Date(),
+      dateFrom,
+      dateTo,
       filters: {
         client: trimStr(req.query.client || req.query.clientName || req.query.clientId),
         programme: trimStr(req.query.programme || req.query.programName || req.query.campaignType),
@@ -1351,6 +1371,7 @@ router.get(
         hcw: trimStr(req.query.hcw || req.query.hcwName || req.query.hcwContactId),
         attendance: trimStr(req.query.attendance || req.query.attendanceStatus),
         selfie: trimStr(req.query.selfie || req.query.selfieStatus),
+        location: trimStr(req.query.location || req.query.locationStatus),
       },
     });
 
@@ -1363,6 +1384,9 @@ router.get(
     res.json({
       data: {
         date: payload.date,
+        dateFrom: payload.dateFrom,
+        dateTo: payload.dateTo,
+        truncated,
         summary: payload.summary,
         rows,
       },
@@ -2514,18 +2538,20 @@ router.post(
       );
     }
     const a = actor(req);
-    const { url, path: linkPath, expiresAt, token } = await createOrRefreshExecutionInvite(camp, a);
+    const { url, path: linkPath, expiresAt, token, reused } = await createOrRefreshExecutionInvite(camp, a);
     await audit(req, 'camp_ops.execution_link_mint', 'camp_ops_camp', camp._id, null, {
       campId: camp.campId,
       expiresAt,
+      reusedExistingLink: Boolean(reused),
     });
     res.json({
       data: {
         url,
         path: linkPath,
         expiresAt,
-        // Token only returned at mint time so staff can copy the link.
+        // Same token is handed back on re-copy while the link is live.
         token,
+        reused: Boolean(reused),
         executorFormStatus: camp.executorFormStatus || '',
       },
     });
@@ -2554,8 +2580,7 @@ router.get(
             submittedAt: invite.submittedAt,
             // Raw token is not recoverable after mint.
             hasActiveLink: invite.status === 'PENDING'
-              && !isExecutionInviteExpiredForCamp(camp)
-              && (!invite.expiresAt || new Date(invite.expiresAt).getTime() > Date.now()),
+              && !isExecutionInviteExpiredForCamp(camp),
           }
           : null,
       },
@@ -4680,6 +4705,14 @@ function assertClientMasterPayload(payload) {
   const method = trimStr(payload.campName);
   if (!method || method.toLowerCase() === 'others') {
     throw new AppError('Method is required', 400, 'VALIDATION_ERROR');
+  }
+  const bookingNotice = trimStr(payload.requestTimeline);
+  if (bookingNotice && parseBookingNoticeHours(bookingNotice) == null) {
+    throw new AppError(
+      "Booking Notice must state working hours or days, e.g. 'Minimum 18 working hours' or '2 working days' (max 360 hours)",
+      400,
+      'VALIDATION_ERROR',
+    );
   }
   const spocNumber = trimStr(payload.spocNumber);
   if (spocNumber) assertValidPhone(spocNumber, 'SPOC mobile number');

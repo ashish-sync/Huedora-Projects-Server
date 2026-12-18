@@ -8,6 +8,7 @@ import path from 'path';
 import { queryCollection } from '../../store/persistence.js';
 import { uploadDir } from '../../config/paths.js';
 import { parseCampId, findDuplicateCampIdGroups, inventoryCampIds } from './campIdSequence.js';
+import { formatExportCell } from '../../utils/dateFormat.js';
 
 const FULL_SNAPSHOT_KEY_THRESHOLD = 80;
 const CAMP_AUDIT_ACTIONS = new Set([
@@ -496,7 +497,7 @@ export function recoveryInventoryToCsv(inventory) {
     'deletionReason',
   ];
   const escape = (v) => {
-    const s = v == null ? '' : String(v);
+    const s = v == null ? '' : String(formatExportCell(v));
     if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
     return s;
   };

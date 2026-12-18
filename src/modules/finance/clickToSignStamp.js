@@ -1,9 +1,9 @@
 /**
  * Finance Click-to-Sign stamp for PDFKit commercial documents.
- * Matches UI: UPPERCASE NAME + "Digitally signed on DD-MM-YYYY HH:MM:SS"
+ * Matches UI: UPPERCASE NAME + "Digitally signed on DD-MM-YYYY hh:mm:ss AM/PM"
  */
 
-import { formatDate, TIME_ZONE } from '../../utils/dateFormat.js';
+import { formatDateTimeWithSeconds, TIME_ZONE } from '../../utils/dateFormat.js';
 
 export const CLICK_TO_SIGN_MODE = 'click_to_sign';
 
@@ -42,7 +42,7 @@ export function formatTimeWithSeconds(value) {
 export function formatDigitallySignedOn(signedAt) {
   const date = parseToDate(signedAt);
   if (!date) return '';
-  return `Digitally signed on ${formatDate(date)} ${formatTimeWithSeconds(date)}`;
+  return `Digitally signed on ${formatDateTimeWithSeconds(date)}`;
 }
 
 export function normalizeSignatoryDisplayName(name) {

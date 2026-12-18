@@ -2639,13 +2639,17 @@ async function applyQtyDeltaToStock(txn, warehouseId, quantityDelta, actor) {
   });
 }
 
-async function applyInventoryUpdate(txn, actor) {
-  if (txn.inventoryAppliedAt) return null;
+async function applyInventoryUpdate(txn, actor, { force = false } = {}) {
+  if (txn.inventoryAppliedAt && !force) return null;
 
-  const priorLedger = await LogisticsLedgerEntry.findOne({
-    referenceType: 'IN_OUT',
-    referenceId: String(txn._id),
-  });
+  // `force` is only used by edit: the old movement was just reversed, so the
+  // original IN_OUT ledger row must not block re-applying the edited movement.
+  const priorLedger = force
+    ? null
+    : await LogisticsLedgerEntry.findOne({
+      referenceType: 'IN_OUT',
+      referenceId: String(txn._id),
+    });
   if (priorLedger) {
     txn.inventoryAppliedAt = priorLedger.at || new Date().toISOString();
     if (typeof txn.save === 'function') await txn.save();
@@ -2799,6 +2803,59 @@ async function reverseInventoryUpdate(txn, actor) {
 
   txn.inventoryAppliedAt = '';
   txn.inventoryReversedAt = at;
+}
+
+/** Fields that decide which stock row moves and by how much. */
+const IN_OUT_STOCK_FIELDS = [
+  'entryType', 'adjustmentType', 'qty', 'productId', 'productType', 'sku', 'batchNumber',
+  'serialNumber', 'warehouseId', 'sourceWarehouseId', 'destinationWarehouseId',
+  'toLocationId', 'fromLocationId', 'perUnitCost', 'status',
+];
+
+function inOutStockChanged(before, after) {
+  return IN_OUT_STOCK_FIELDS.some(
+    (key) => String(before?.[key] ?? '') !== String(after?.[key] ?? ''),
+  );
+}
+
+/**
+ * Edit of a Goods Receipt / Goods Issue: reverse the old stock movement and apply
+ * the edited one. If applying fails (e.g. not enough stock), the original movement
+ * is restored and the error is re-thrown.
+ */
+const INVENTORY_MARKER_KEYS = ['inventoryAppliedAt', 'inventoryReversedAt'];
+
+async function reapplyInventoryAfterEdit(row, before, actor) {
+  await reverseInventoryUpdate({ ...before, _id: row._id, inventoryReversedAt: '' }, actor);
+  // Save the edited row as "not applied" first: the lot re-sync that runs before a
+  // stock debit rebuilds lots from applied rows and must not count the old quantity.
+  row.inventoryAppliedAt = '';
+  row.inventoryReversedAt = '';
+  await row.save({ clearKeys: INVENTORY_MARKER_KEYS });
+  try {
+    await applyInventoryUpdate(row, actor, { force: true });
+  } catch (err) {
+    // Put the original record and its stock movement back.
+    const clearKeys = [...INVENTORY_MARKER_KEYS];
+    for (const key of Object.keys(row)) {
+      if (key === '_id' || typeof row[key] === 'function') continue;
+      if (!(key in before)) clearKeys.push(key);
+    }
+    for (const [key, value] of Object.entries(before)) {
+      if (key === '_id') continue;
+      row[key] = value;
+      if (value === '' || value == null) clearKeys.push(key);
+    }
+    row.inventoryAppliedAt = '';
+    row.inventoryReversedAt = '';
+    await row.save({ clearKeys });
+    try {
+      await applyInventoryUpdate(row, actor, { force: true });
+    } catch (restoreErr) {
+      console.error('[inventory] restore after failed edit', restoreErr?.message || restoreErr);
+    }
+    throw err;
+  }
 }
 
 function requestLineId(line, index) {
@@ -3511,6 +3568,18 @@ router.patch(
 
     const filesMeta = attachmentsFromUpload(req, row);
     const body = normalizeInOutBody({ ...req.body, ...filesMeta }, row, req.user);
+    const before = row.toObject ? row.toObject() : { ...row };
+    const probe = { ...before };
+    assignPreservingExisting(probe, body, { clearKeys: [] });
+    const stockChanged = inOutStockChanged(before, probe);
+    const stockApplied = Boolean(before.inventoryAppliedAt) && !before.inventoryReversedAt;
+    if (stockChanged && before.assetRequestId) {
+      throw new AppError(
+        'Quantity, product and warehouse cannot be changed on a request fulfilment. Delete it and create a new Goods Issue instead.',
+        409,
+        'FULFILLMENT_STOCK_IMMUTABLE'
+      );
+    }
     if (body.uniqueKey && body.uniqueKey !== row.uniqueKey) {
       const clash = await LogisticsInOutEntry.findOne({
         uniqueKey: body.uniqueKey,
@@ -3522,12 +3591,16 @@ router.patch(
     }
     // Preserve attachments — empty arrays must not wipe existing stock txn docs.
     assignPreservingExisting(row, body, { clearKeys: [] });
+    if (stockChanged && stockApplied) {
+      await reapplyInventoryAfterEdit(row, before, req.user);
+    }
     await row.save();
 
     await writeAudit({
       actorId: req.user._id,
       actorEmail: req.user.email,
       action: 'LogisticsInOutEntry.UPDATE',
+      before,
       entityType: 'LogisticsInOutEntry',
       entityId: row._id,
       after: row.toObject ? row.toObject() : row,
@@ -3661,31 +3734,31 @@ router.patch(
   })
 );
 
-router.delete(
-  '/in-out/:id',
-  requireDeleteAccess,
-  asyncHandler(async (req, res) => {
-    const row = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
-    if (!row) throw new AppError('Transaction not found', 404);
-    const { requireDeletionReason, commitUserSoftDeletion } = await import(
-      '../deletion/deletionRemark.js'
-    );
-    const deletionReason = requireDeletionReason(req);
-    await reverseInventoryUpdate(row, req.user);
-    const before = row.toObject ? row.toObject() : { ...row };
-    await commitUserSoftDeletion({
-      req,
-      collection: 'logistics_in_out_entries',
-      doc: row,
-      before,
-      module: 'logistics',
-      entityType: 'LogisticsInOutEntry',
-      action: 'LogisticsInOutEntry.DELETE',
-      deletionReason,
-    });
-    res.json({ data: { ok: true } });
-  })
-);
+const deleteInOutEntry = asyncHandler(async (req, res) => {
+  const row = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
+  if (!row) throw new AppError('Transaction not found', 404);
+  const { requireDeletionReason, commitUserSoftDeletion } = await import(
+    '../deletion/deletionRemark.js'
+  );
+  const deletionReason = requireDeletionReason(req);
+  await reverseInventoryUpdate(row, req.user);
+  const before = row.toObject ? row.toObject() : { ...row };
+  await commitUserSoftDeletion({
+    req,
+    collection: 'logistics_in_out_entries',
+    doc: row,
+    before,
+    module: 'logistics',
+    entityType: 'LogisticsInOutEntry',
+    action: 'LogisticsInOutEntry.DELETE',
+    deletionReason,
+  });
+  res.json({ data: { ok: true } });
+});
+
+router.delete('/in-out/:id', requireDeleteAccess, deleteInOutEntry);
+// POST alias — some hosts block HTTP DELETE (same as other modules' /delete routes).
+router.post('/in-out/:id/delete', requireDeleteAccess, deleteInOutEntry);
 
 function computeKpis(items) {
   let totalQty = 0;
@@ -3854,6 +3927,7 @@ router.get(
       dateTo: req.query.dateTo,
       inventoryType: req.query.inventoryType,
       hcwId: req.query.hcwId,
+      state: req.query.state,
     });
     res.json({ data });
   })
@@ -4254,5 +4328,8 @@ router.get(
     res.json({ data: rows });
   })
 );
+
+/** Test seam: stock movement helpers for Goods Receipt / Goods Issue edits and deletes. */
+export const inOutInventoryForTests = { applyInventoryUpdate, reverseInventoryUpdate, reapplyInventoryAfterEdit };
 
 export default router;

@@ -1,4 +1,5 @@
 import { AppError } from '../../utils/helpers.js';
+import { assertAdvanceBookingAllowed } from '../campOps/campAdvanceBooking.js';
 import { normalizeCampName } from '../campOps/campOps.constants.js';
 import { CampOpsCamp, CampOpsClient } from '../campOps/campOps.model.js';
 import {
@@ -61,6 +62,8 @@ export async function confirmHoldAsCamp({
   camp: campInput = {},
   actor = null,
   requestId = null,
+  /** Programme Booking Notice (working hours). Omit to skip the lead-time check. */
+  bookingNoticeHours,
 } = {}) {
   const holdRows = await loadHoldRows(softLockToken);
   const sample = holdRows[0];
@@ -75,6 +78,11 @@ export async function confirmHoldAsCamp({
   const endTime = trimStr(campInput.endTime || sample.endTime);
   if (!campDate || !startTime || !endTime) {
     throw new AppError('campDate, startTime and endTime are required', 400, 'VALIDATION_ERROR');
+  }
+  if (bookingNoticeHours !== undefined) {
+    assertAdvanceBookingAllowed({ campDate, startTime }, new Date(), {
+      requiredHours: bookingNoticeHours,
+    });
   }
 
   const cityId = trimStr(campInput.cityId || campInput.campCityId);

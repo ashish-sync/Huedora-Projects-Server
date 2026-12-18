@@ -62,11 +62,17 @@ export function isCancelledForMonitoring(camp = {}) {
 }
 
 /** Same-day monitoring cohort: IST today, assigned HCW, not cancelled. */
-export function isMonitoringCohortCamp(camp = {}, now = new Date()) {
+export function isMonitoringCohortCamp(camp = {}, now = new Date(), { dateFrom = '', dateTo = '' } = {}) {
   if (!camp || camp.isDeleted) return false;
-  const today = istTodayIso(now);
   const campDate = String(camp.campDate || '').slice(0, 10);
-  if (campDate !== today) return false;
+  if (dateFrom || dateTo) {
+    // Optional IST date range (Sab Theek date filter); default stays same-day.
+    if (!campDate) return false;
+    if (dateFrom && campDate < dateFrom) return false;
+    if (dateTo && campDate > dateTo) return false;
+  } else if (campDate !== istTodayIso(now)) {
+    return false;
+  }
   if (isCancelledForMonitoring(camp)) return false;
   if (!hasAssignedHcw(camp)) return false;
   return true;
@@ -108,7 +114,12 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
   const selfie = resolveInSelfieMeta(camp);
   const clinicGps = hasClinicGps(camp);
   const startMins = parseTimeToMinutes(camp.startTime);
-  const nowMins = istMinutesOfDay(now);
+  // Past camp days are over (grace has passed); future days have not started yet.
+  const campDay = String(camp.campDate || '').slice(0, 10);
+  const today = istTodayIso(now);
+  const nowMins = !campDay || campDay === today
+    ? istMinutesOfDay(now)
+    : campDay < today ? 48 * 60 : -1;
   const inTime = trim(camp.inTime);
   const punctuality = resolvePunctuality(camp.startTime, inTime || null);
 
@@ -316,6 +327,8 @@ function matchesFilter(row, filters = {}) {
   if (attendance && attendance !== 'all' && row.attendanceStatus !== attendance) return false;
   const selfie = trim(filters.selfie || filters.selfieStatus).toLowerCase();
   if (selfie && selfie !== 'all' && row.selfieStatus !== selfie) return false;
+  const location = trim(filters.location || filters.locationStatus).toLowerCase();
+  if (location && location !== 'all' && row.locationStatus !== location) return false;
   return true;
 }
 
@@ -327,21 +340,25 @@ function startTimeSortKey(row) {
 /**
  * Project + filter + sort a camp list for the monitoring register.
  */
-export function buildMonitoringPayload(camps = [], { now = new Date(), filters = {} } = {}) {
+export function buildMonitoringPayload(camps = [], { now = new Date(), filters = {}, dateFrom = '', dateTo = '' } = {}) {
   const rows = [];
   for (const camp of camps) {
-    if (!isMonitoringCohortCamp(camp, now)) continue;
+    if (!isMonitoringCohortCamp(camp, now, { dateFrom, dateTo })) continue;
     const row = projectCampMonitoring(camp, now);
     if (!matchesFilter(row, filters)) continue;
     rows.push(row);
   }
   rows.sort((a, b) => {
+    const byDate = String(a.campDate || '').localeCompare(String(b.campDate || ''));
+    if (byDate !== 0) return byDate;
     const byTime = startTimeSortKey(a) - startTimeSortKey(b);
     if (byTime !== 0) return byTime;
     return String(a.campId || '').localeCompare(String(b.campId || ''));
   });
   return {
     date: istTodayIso(now),
+    dateFrom: dateFrom || istTodayIso(now),
+    dateTo: dateTo || dateFrom || istTodayIso(now),
     summary: summarizeMonitoringRows(rows),
     rows,
   };

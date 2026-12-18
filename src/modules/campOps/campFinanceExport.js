@@ -1,4 +1,5 @@
 import { formatDate, formatDateTime, formatDurationHhMm, formatTimeOfDay } from '../../utils/dateFormat.js';
+import { toProperTitleCase } from '../../utils/textFormat.js';
 import {
   campSnapshotPricing,
   computeLifecycleDerived,
@@ -109,7 +110,7 @@ export function buildCampFinanceExportRow(camp = {}) {
     durationHours: formatDurationHhMm(row.durationHours ?? derived.durationHours),
     totalHours: formatDurationHhMm(derived.totalHours ?? row.totalHours),
     extraHours: formatDurationHhMm(derived.extraHours ?? row.extraHours),
-    status: String(row.status || '').replaceAll('_', ' '),
+    status: toProperTitleCase(String(row.status || '').replaceAll('_', ' ')),
   };
 
   return CAMP_FINANCE_EXPORT_COLUMNS.map((column) => values[column.key] ?? '');

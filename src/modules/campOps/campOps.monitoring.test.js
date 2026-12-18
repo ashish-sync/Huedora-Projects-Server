@@ -131,3 +131,40 @@ test('buildMonitoringPayload sorts by scheduled time and summarizes', () => {
   assert.equal(payload.summary.total, 2);
   assert.equal(payload.summary.selfiesUploaded, 1);
 });
+
+test('date range: past days are treated as over, future days as not started', () => {
+  const camps = [
+    baseCamp({ _id: 'past', campId: 'P', campDate: '2026-12-05', startTime: '18:00' }),
+    baseCamp({ _id: 'today', campId: 'T', campDate: TODAY, startTime: '09:00' }),
+    baseCamp({ _id: 'future', campId: 'F', campDate: '2026-12-09', startTime: '08:00' }),
+    baseCamp({ _id: 'outside', campId: 'O', campDate: '2026-12-20' }),
+  ];
+  const payload = buildMonitoringPayload(camps, { now: NOW_1010_IST, dateFrom: '2026-12-05', dateTo: '2026-12-09' });
+  assert.deepEqual(payload.rows.map((r) => r.campId), ['P', 'T', 'F'], 'sorted by date, outside range dropped');
+  assert.equal(payload.dateFrom, '2026-12-05');
+  assert.equal(payload.dateTo, '2026-12-09');
+  const byId = Object.fromEntries(payload.rows.map((r) => [r.campId, r]));
+  assert.equal(byId.P.attendanceStatus, 'investigate', 'past camp with no selfie, even though 18:00 is later than now');
+  assert.equal(byId.F.attendanceStatus, 'awaiting');
+  assert.equal(byId.F.selfieStatus, 'awaiting');
+});
+
+test('no range keeps the same-day behaviour', () => {
+  const camps = [baseCamp({ campDate: '2026-12-05' }), baseCamp({ _id: 'c2', campId: 'X' })];
+  const payload = buildMonitoringPayload(camps, { now: NOW_1010_IST });
+  assert.deepEqual(payload.rows.map((r) => r.campId), ['X']);
+  assert.equal(payload.dateFrom, TODAY);
+  assert.equal(payload.dateTo, TODAY);
+});
+
+test('location filter matches each location state', () => {
+  const camps = [
+    baseCamp({ _id: 'u', campId: 'U', latitude: '', longitude: '' }),
+    baseCamp({ _id: 'p', campId: 'P' }),
+  ];
+  const only = (location) => buildMonitoringPayload(camps, { now: NOW_1010_IST, filters: { location } }).rows.map((r) => r.campId);
+  assert.deepEqual(only('unavailable'), ['U']);
+  assert.deepEqual(only('pending'), ['P']);
+  assert.deepEqual(only('matched'), []);
+  assert.deepEqual(only('all'), ['P', 'U'].sort());
+});

@@ -238,3 +238,58 @@ export function formatDurationHhMm(value, { unit = 'hours' } = {}) {
   const minutes = totalMinutes % 60;
   return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
 }
+
+const WEEKDAY_FORMATTERS = {
+  long: new Intl.DateTimeFormat('en-GB', { timeZone: TIME_ZONE, weekday: 'long' }),
+  short: new Intl.DateTimeFormat('en-GB', { timeZone: TIME_ZONE, weekday: 'short' }),
+};
+
+/** Heading style with weekday: "Friday, 18-12-2026" (or "Fri, 18-12-2026"). */
+export function formatWeekdayDate(value = new Date(), { weekday = 'long' } = {}) {
+  const date = parseToDate(value);
+  if (!date) return '';
+  const fmt = WEEKDAY_FORMATTERS[weekday] || WEEKDAY_FORMATTERS.long;
+  return `${fmt.format(date)}, ${formatDate(date)}`;
+}
+
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATE_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+
+/**
+ * Downloads safety net: turn raw stored dates into the Tylo One standard.
+ * - Date objects / ISO timestamps → DD-MM-YYYY hh:mm AM/PM (IST)
+ * - YYYY-MM-DD → DD-MM-YYYY
+ * Anything else is returned unchanged.
+ */
+export function formatExportCell(value) {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : formatDateTime(value);
+  }
+  if (typeof value !== 'string') return value;
+  const text = value.trim();
+  if (ISO_DATE_ONLY_RE.test(text)) return formatDate(text);
+  if (ISO_DATE_TIME_RE.test(text)) {
+    const out = formatDateTime(text);
+    return out && out !== '-' ? out : value;
+  }
+  return value;
+}
+
+const TIME_WITH_SECONDS_12H = new Intl.DateTimeFormat('en-US', {
+  timeZone: TIME_ZONE,
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: true,
+});
+
+/** Evidence stamps (signatures, GPS selfies): "DD-MM-YYYY hh:mm:ss AM/PM" in IST. */
+export function formatDateTimeWithSeconds(value) {
+  const date = parseToDate(value);
+  if (!date) return '';
+  const parts = Object.fromEntries(
+    TIME_WITH_SECONDS_12H.formatToParts(date).map((p) => [p.type, p.value]),
+  );
+  const hour = String(Number(parts.hour) % 12 || 12).padStart(2, '0');
+  return `${formatDate(date)} ${hour}:${parts.minute}:${parts.second} ${String(parts.dayPeriod || '').toUpperCase()}`;
+}

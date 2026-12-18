@@ -202,6 +202,9 @@ test('matchesExecutionFilter maps execution filter values to effective status', 
 test('resolveExportColumns keeps requested order and ignores unknown keys', () => {
   const columns = resolveExportColumns(['campId', 'unknown', 'clientName']);
   assert.deepEqual(columns.map((column) => column.key), ['campId', 'clientName']);
+  // A custom sequence (not the default column order) is kept, and repeats are dropped
+  const custom = resolveExportColumns(['clientName', 'campId', 'clientName']);
+  assert.deepEqual(custom.map((column) => column.key), ['clientName', 'campId']);
 });
 
 test('parseExportColumnKeys accepts arrays and comma-separated strings', () => {

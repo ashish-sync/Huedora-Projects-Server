@@ -16,6 +16,8 @@ import {
   isServiceProviderContact,
 } from './contact.constants.js';
 import { writeAudit } from '../../utils/audit.js';
+import { contactDeletionCheck } from './contactDeletionGuard.js';
+import { DeletionHistory } from '../deletion/deletionHistory.model.js';
 import { sendExcel, sendCsv } from '../../utils/excelExport.js';
 import { notifyImportFailures } from '../imports/importErrorReport.js';
 import {
@@ -77,8 +79,12 @@ const canReadContacts = requirePermission(
   PERMISSIONS.ASSET_REQUESTS_REQUEST,
   PERMISSIONS.ASSET_REQUESTS_APPROVE
 );
+// Super Admin-only safeguard views (deleted list, deletion check) are gated by
+// requireDeleteAccess on the route itself, not by the general read permission.
+const SUPER_ADMIN_READ_PATHS = [/^\/deleted\/?$/, /^\/[^/]+\/deletion-check\/?$/];
 router.use((req, res, next) => {
   if (req.method !== 'GET') return next();
+  if (SUPER_ADMIN_READ_PATHS.some((re) => re.test(req.path))) return next();
   return canReadContacts(req, res, next);
 });
 
@@ -490,6 +496,71 @@ router.get(
         providerEmployees: provider.providerEmployees || [],
       },
     });
+  })
+);
+
+/** Latest soft-delete history row per contact id (who deleted, when, why). */
+async function latestDeletionRows(ids) {
+  const want = new Set(ids.map(String));
+  if (!want.size) return new Map();
+  const rows = await DeletionHistory.find({ entityType: 'Contact', deletionKind: 'soft' });
+  const latest = new Map();
+  for (const row of rows) {
+    const id = String(row.entityId || '');
+    if (!want.has(id)) continue;
+    const prev = latest.get(id);
+    if (!prev || String(row.at || '') > String(prev.at || '')) latest.set(id, row);
+  }
+  return latest;
+}
+
+/** Super Admin: soft-deleted contacts, newest first, with who / when / why. */
+router.get(
+  '/deleted',
+  requireDeleteAccess,
+  asyncHandler(async (req, res) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    let rows = await Contact.find({ isDeleted: true });
+    rows = rows.map((row) => (row.toObject ? row.toObject() : row));
+    if (q) {
+      rows = rows.filter((row) =>
+        [row.name, row.contact, row.mobile, row.email, row.city, row.contactCategory]
+          .some((v) => String(v || '').toLowerCase().includes(q)));
+    }
+    rows.sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || '')));
+    const history = await latestDeletionRows(rows.map((r) => r._id));
+    const data = rows.slice(0, 500).map((row) => {
+      const h = history.get(String(row._id));
+      return {
+        _id: row._id,
+        name: row.name || '',
+        contactCategory: row.contactCategory || '',
+        resourceType: row.resourceType || '',
+        contact: row.contact || row.mobile || '',
+        email: row.email || '',
+        city: row.city || '',
+        state: row.state || '',
+        deletedAt: row.deletedAt || h?.at || null,
+        deletedByEmail: h?.userEmail || '',
+        deletionReason: row.deletionReason || h?.deletionReason || '',
+        documentCount: [
+          'panCardCopyUrl', 'aadhaarFrontUrl', 'aadhaarBackUrl', 'passbookCopyUrl',
+          'educationalQualificationUrl', 'resumeUrl',
+        ].filter((k) => String(row[k] || '').trim()).length,
+      };
+    });
+    res.json({ data, meta: { total: rows.length } });
+  })
+);
+
+/** Super Admin: what deleting this contact would affect (blockers + warnings). */
+router.get(
+  '/:id/deletion-check',
+  requireDeleteAccess,
+  asyncHandler(async (req, res) => {
+    const contact = await Contact.findOne({ _id: req.params.id, isDeleted: false });
+    if (!contact) throw new AppError('Contact not found', 404, 'NOT_FOUND');
+    res.json({ data: await contactDeletionCheck(contact) });
   })
 );
 
@@ -1122,9 +1193,32 @@ router.post(
   })
 );
 
+function describeGroups(groups) {
+  return groups.map((g) => `${g.label} (${g.count})`).join('; ');
+}
+
 async function softDeleteContact(req, res) {
   const contact = await Contact.findOne({ _id: req.params.id, isDeleted: false });
   if (!contact) throw new AppError('Contact not found', 404, 'NOT_FOUND');
+
+  const check = await contactDeletionCheck(contact);
+  if (check.blockers.length) {
+    throw new AppError(
+      `This contact can't be deleted yet: ${describeGroups(check.blockers)}. Settle these first.`,
+      409,
+      'CONTACT_DELETE_BLOCKED',
+      check,
+    );
+  }
+  const confirmed = [true, 'true', '1', 1].includes(req.body?.confirmWarnings ?? req.query?.confirmWarnings);
+  if (check.warnings.length && !confirmed) {
+    throw new AppError(
+      `Confirm before deleting: ${describeGroups(check.warnings)}.`,
+      409,
+      'CONTACT_DELETE_CONFIRM_REQUIRED',
+      check,
+    );
+  }
 
   const before = contact.toObject();
   const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
@@ -1140,6 +1234,59 @@ async function softDeleteContact(req, res) {
 
   res.json({ data: { ok: true, id: contact._id } });
 }
+
+/** Super Admin: bring back a soft-deleted contact with all its documents and links. */
+router.post(
+  '/:id/restore',
+  requireDeleteAccess,
+  asyncHandler(async (req, res) => {
+    const contact = await Contact.findOne({ _id: req.params.id, isDeleted: true });
+    if (!contact) throw new AppError('Deleted contact not found', 404, 'NOT_FOUND');
+
+    const phone = normalizePhone(contact.contact || contact.mobile || '');
+    const email = String(contact.email || '').trim().toLowerCase();
+    const pan = String(contact.panNumber || '').trim().toUpperCase();
+    if (phone || email || pan) {
+      const active = await Contact.find({ isDeleted: false });
+      const clash = active.find((row) =>
+        (phone && normalizePhone(row.contact || row.mobile || '') === phone)
+        || (email && String(row.email || '').trim().toLowerCase() === email)
+        || (pan && String(row.panNumber || '').trim().toUpperCase() === pan));
+      if (clash) {
+        throw new AppError(
+          `An active contact already has the same phone, email or PAN: ${clash.name || clash._id}. Merge or remove that record before restoring.`,
+          409,
+          'CONTACT_RESTORE_DUPLICATE',
+          { duplicateId: String(clash._id), duplicateName: clash.name || '' },
+        );
+      }
+    }
+
+    const before = contact.toObject();
+    const at = new Date().toISOString();
+    contact.isDeleted = false;
+    contact.deletedAt = null;
+    contact.deletedBy = null;
+    contact.deletionReason = '';
+    contact.restoredAt = at;
+    contact.restoredBy = req.user?._id != null ? String(req.user._id) : null;
+    contact.updatedAt = at;
+    await contact.save({ clearKeys: ['deletedAt', 'deletedBy', 'deletionReason'] });
+
+    await writeAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'CONTACT.RESTORE',
+      entityType: 'Contact',
+      entityId: contact._id,
+      before,
+      after: contact.toObject(),
+      requestId: req.requestId,
+      source: 'UI',
+    });
+    res.json({ data: { ok: true, id: contact._id, name: contact.name || '' } });
+  })
+);
 
 // Prefer POST /:id/delete — some hosts/proxies do not forward DELETE reliably.
 router.post(

@@ -124,3 +124,30 @@ describe('campAdvanceBooking', () => {
     assert.equal(minCampDateIsoSatisfyingAdvanceBooking(now, '11:00'), '2026-03-20');
   });
 });
+
+describe('programme Booking Notice', () => {
+  it('parses Booking Notice text into working hours', async () => {
+    const { parseBookingNoticeHours, resolveBookingNoticeHours } = await import('./campAdvanceBooking.js');
+    assert.equal(parseBookingNoticeHours('Minimum 18 working hours'), 18);
+    assert.equal(parseBookingNoticeHours('36 hrs'), 36);
+    assert.equal(parseBookingNoticeHours('2 working days'), 18);
+    assert.equal(parseBookingNoticeHours('24'), 24);
+    assert.equal(parseBookingNoticeHours('ASAP'), null);
+    assert.equal(parseBookingNoticeHours('Minimum 500 hours'), null);
+    assert.equal(resolveBookingNoticeHours(''), 18);
+    assert.equal(resolveBookingNoticeHours('Minimum 36 working hours'), 36);
+  });
+
+  it('enforces the configured notice instead of the 18-hour default', () => {
+    // Friday 18 Dec 2026, 11:00 IST → Monday 12:00 IST gives 19 working hours.
+    const now = new Date(istWallToUtcMs({ year: 2026, month: 11, day: 18, hour: 11 }));
+    const values = { campDate: '2026-12-21', startTime: '12:00' };
+    assert.deepEqual(getAdvanceBookingErrors(values, now), []);
+    assert.deepEqual(getAdvanceBookingErrors(values, now, { requiredHours: 'Minimum 18 working hours' }), []);
+    const errors = getAdvanceBookingErrors(values, now, { requiredHours: 'Minimum 36 working hours' });
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /minimum 36 working hours required/);
+    // Fri 8h + Sat 9h + Mon 9h + Tue 9h + Wed 2h = 37 ≥ 36 → Wednesday.
+    assert.equal(minCampDateIsoSatisfyingAdvanceBooking(now, '12:00', 36), '2026-12-23');
+  });
+});

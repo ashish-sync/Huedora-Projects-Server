@@ -57,8 +57,6 @@ export function formatDisplayDate(iso) {
   return String(iso);
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /** ERP document headers — same DD-MM-YYYY standard. */
 export function formatDisplayDateErp(iso) {
   if (!iso) return '—';
@@ -66,14 +64,10 @@ export function formatDisplayDateErp(iso) {
   return formatted || '—';
 }
 
-/** e.g. 05 Aug 2024 for proforma PDF header */
+/** Proforma PDF header date — Tylo One standard DD-MM-YYYY. */
 export function formatDisplayDateLong(iso) {
   if (!iso) return '—';
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
-  if (!m) return formatDisplayDate(iso);
-  const day = String(Number(m[3])).padStart(2, '0');
-  const month = MONTHS[Number(m[2]) - 1] || m[2];
-  return `${day} ${month} ${m[1]}`;
+  return formatDisplayDate(iso) || '—';
 }
 
 const ONES = [

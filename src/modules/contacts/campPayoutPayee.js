@@ -134,15 +134,19 @@ export function resolveCampPayoutPayee({
   };
 }
 
-async function loadContactsByIds(ids = []) {
+async function loadContactsByIds(ids = [], { includeDeleted = false } = {}) {
   const unique = [...new Set(ids.map((id) => String(id || '').trim()).filter(Boolean))];
   if (!unique.length) return new Map();
-  const rows = await Contact.find({ _id: { $in: unique }, isDeleted: false });
+  const filter = { _id: { $in: unique } };
+  if (!includeDeleted) filter.isDeleted = false;
+  const rows = await Contact.find(filter);
   return new Map(rows.map((row) => [String(row._id), row]));
 }
 
 /**
  * Enrich camp payout summaries with payee identity + bank/KYC from Contact Directory.
+ * Deleted contacts are still read here (flagged payeeContactDeleted) so a payout that
+ * is already due can be paid even if the worker was later removed from the directory.
  */
 export async function enrichCampPayoutsWithPayee(summaries = []) {
   const assignmentIds = summaries
@@ -150,7 +154,7 @@ export async function enrichCampPayoutsWithPayee(summaries = []) {
     .filter(Boolean);
 
   const directIds = assignmentIds.filter((id) => !id.startsWith('spe:'));
-  const contactsById = await loadContactsByIds(directIds);
+  const contactsById = await loadContactsByIds(directIds, { includeDeleted: true });
 
   const providerIds = new Set();
   for (const id of assignmentIds) {
@@ -162,7 +166,7 @@ export async function enrichCampPayoutsWithPayee(summaries = []) {
     if (linked) providerIds.add(linked);
   }
 
-  const providersById = await loadContactsByIds([...providerIds]);
+  const providersById = await loadContactsByIds([...providerIds], { includeDeleted: true });
   for (const [id, contact] of providersById.entries()) {
     contactsById.set(id, contact);
   }
@@ -205,6 +209,8 @@ export async function enrichCampPayoutsWithPayee(summaries = []) {
       payeeName: resolved.payeeName || liveAssignedName,
       payeeIsServiceProvider: Boolean(resolved.payeeIsServiceProvider),
       assignedHcwName: liveAssignedName,
+      payeeContactDeleted: Boolean(payee?.isDeleted),
+      assignedContactDeleted: Boolean(resolved.assignedContact?.isDeleted),
       ...payeeBankFieldsFromContact(payee, { signUrls: true }),
     };
   });

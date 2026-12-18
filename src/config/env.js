@@ -107,6 +107,20 @@ export const env = {
   openaiApiKey: String(process.env.OPENAI_API_KEY || '').trim(),
   openaiModel: String(process.env.OPENAI_MODEL || 'gpt-4o-mini').trim() || 'gpt-4o-mini',
   openaiTimeoutMs: Math.max(5000, Number(process.env.OPENAI_TIMEOUT_MS || 25000) || 25000),
+  /** Zen assistant: live AI answers need GEMINI_API_KEY or OPENAI_API_KEY; set ZEN_AI_ENABLED=false to force preview mode. */
+  zenAiEnabled: String(process.env.ZEN_AI_ENABLED || 'true').toLowerCase() !== 'false',
+  /** Optional model override for Zen (defaults to GEMINI_MODEL or OPENAI_MODEL for the active provider). */
+  zenModel: String(process.env.ZEN_MODEL || '').trim(),
+  /** Zen provider: 'gemini', 'openai', or empty for automatic (Gemini when GEMINI_API_KEY is set). */
+  zenProvider: String(process.env.ZEN_PROVIDER || '').trim().toLowerCase(),
+  /** Optional idle timeout for Zen's AI stream (defaults to OPENAI_TIMEOUT_MS). */
+  zenTimeoutMs: Number(process.env.ZEN_TIMEOUT_MS || 0) || 0,
+  /** Google Gemini API key (server-only; never put it in a VITE_* variable). */
+  geminiApiKey: String(process.env.GEMINI_API_KEY || '').trim(),
+  geminiModel: String(process.env.GEMINI_MODEL || '').trim(),
+  /** Zen voice dictation uses the browser's cloud speech service; set false to hide the mic. */
+  zenVoiceInputEnabled:
+    String(process.env.ZEN_VOICE_INPUT_ENABLED || 'true').toLowerCase() !== 'false',
   /** When false, Manual Paste stays deterministic-only even if a key is present. */
   eventExtractorEnabled:
     String(process.env.EVENT_EXTRACTOR_ENABLED || 'true').toLowerCase() !== 'false',

@@ -1007,6 +1007,29 @@ router.get(
 
 /* ── Device booking (Client One) ─────────────────────────────── */
 
+/**
+ * Programme Booking Notice (Client configuration > SPOC & Communication) —
+ * same lead-time rule as the Request Form.
+ */
+async function loadClientOneBookingNotice(req) {
+  const { CampOpsClientMaster } = await import('../campOps/campOps.model.js');
+  const { programBookingNotice } = await import('../campOps/campRequestForm.service.js');
+  const masterId = req.clientOne.access?.clientMasterId;
+  const master = masterId
+    ? await CampOpsClientMaster.findOne({ _id: masterId, isDeleted: false })
+    : null;
+  return programBookingNotice(master);
+}
+
+router.get(
+  '/device-booking/booking-notice',
+  requireClientOneSession,
+  requireFeature('deviceBooking'),
+  asyncHandler(async (req, res) => {
+    res.json({ data: await loadClientOneBookingNotice(req) });
+  }),
+);
+
 function resolveMemberClientHqIds(req) {
   const fromMember = Array.isArray(req.clientOne.member?.clientHqIds)
     ? req.clientOne.member.clientHqIds.map(String).filter(Boolean)
@@ -1092,6 +1115,14 @@ router.post(
   asyncHandler(async (req, res) => {
     assertCanBookCamps(req.clientOne.access, req.clientOne.member);
     const { createSoftLockHold } = await import('../deviceBooking/deviceBooking.allocate.js');
+    const { assertAdvanceBookingAllowed } = await import('../campOps/campAdvanceBooking.js');
+    const { bookingNoticeHours } = await loadClientOneBookingNotice(req);
+    if (req.body?.campDate && req.body?.startTime) {
+      assertAdvanceBookingAllowed({
+        campDate: req.body.campDate,
+        startTime: req.body.startTime,
+      }, new Date(), { requiredHours: bookingNoticeHours });
+    }
     const { listProgrammeDeviceRequirements } = await import(
       '../deviceSchedule/clientMapping.js'
     );
@@ -1152,8 +1183,10 @@ router.post(
   asyncHandler(async (req, res) => {
     assertCanBookCamps(req.clientOne.access, req.clientOne.member);
     const { confirmHoldAsCamp } = await import('../deviceBooking/deviceBooking.campBridge.js');
+    const { bookingNoticeHours } = await loadClientOneBookingNotice(req);
     const data = await confirmHoldAsCamp({
       softLockToken: req.params.token,
+      bookingNoticeHours,
       camp: {
         clientId: req.clientOne.access.clientId,
         clientMasterId: req.clientOne.access.clientMasterId,
