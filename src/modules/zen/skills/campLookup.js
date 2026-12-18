@@ -37,7 +37,7 @@ function timeRange(camp) {
   return start && end ? `${start} – ${end}` : start || end;
 }
 
-function campItem(camp, now) {
+export function campItem(camp, now) {
   const { stage, status } = zenLoaders.campStageStatus(camp, now);
   const payout = camp.submittedToFinanceAt
     ? PAYOUT_STATUS_LABELS[String(camp.financePaymentStatus || 'not_paid')] || ''

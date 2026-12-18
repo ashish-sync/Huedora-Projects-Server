@@ -43,7 +43,7 @@ export function extractProgramClientName(text) {
   return '';
 }
 
-async function searchPrograms(name, user) {
+export async function searchPrograms(name, user) {
   const regex = new RegExp(escapeRegex(name), 'i');
   const scoped = await zenAccess.resolveCampClientScope(user);
   let clientFilter = { isDeleted: false, name: regex };

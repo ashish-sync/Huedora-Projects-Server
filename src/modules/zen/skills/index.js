@@ -11,6 +11,7 @@
  *   canUse({ user, permissions })  the same permission rule as the app's own screen
  *   run({ params, user, permissions, now })
  *                server_only -> { text, card, resultCount }; ai_context -> { context, resultCount }
+ *                server_only may return { noMatch: true } to let the question be answered another way
  *   forbiddenText (server_only) / forbiddenContext (ai_context)  used when canUse is false
  *
  * Skills read data ONLY through ./readOnlyData.js (read methods only). Zen never edits anything.
@@ -28,17 +29,51 @@ import campLookup from './campLookup.js';
 import campSchedule from './campSchedule.js';
 import sabTheek from './sabTheek.js';
 import clientPrograms from './clientPrograms.js';
+import inbox from './inbox.js';
+import { requestCounts, requestLookup } from './requests.js';
+import { movementSummary, stockLookup } from './movement.js';
+import { documentCounts, documentLookup } from './documents.js';
+import { verificationCounts, verificationList } from './verification.js';
+import campSearch from './campSearch.js';
+import financeList from './financeList.js';
+import clientSummary from './clientSummary.js';
+import { createWorkspaceSummary } from './workspaceSummary.js';
+import { isHowTo, parseDateRange, stripDatePhrases } from './askShared.js';
+
+const workspaceSummary = createWorkspaceSummary([
+  campPipeline,
+  sabTheek,
+  financeSummary,
+  requestCounts,
+  movementSummary,
+  documentCounts,
+  verificationCounts,
+  assetCounts,
+]);
 
 // Order matters: specific lookups first, then topic counts (assets before the broader camp words)
 export const ZEN_SKILLS = Object.freeze([
   // server_only lookups (first match answers)
+  inbox,
+  stockLookup,
   clientContacts,
   clientPrograms,
   assetLookup,
   financeLookup,
   campLookup,
+  requestLookup,
+  documentLookup,
+  verificationList,
+  financeList,
+  campSearch,
+  clientSummary,
   // ai_context summaries (up to two are combined)
+  workspaceSummary,
+  requestCounts,
   sabTheek,
+  documentCounts,
+  verificationCounts,
+  movementSummary,
   assetCounts,
   financeSummary,
   campPipeline,
@@ -47,21 +82,42 @@ export const ZEN_SKILLS = Object.freeze([
 
 export const ZEN_MAX_CONTEXT_SKILLS = 2;
 
+const FOLLOW_UP_WORDS_RE = /\b(and|so|ok(?:ay)?|what|how|about|for|in|on|of|the|same|then|now|please|only|just|is|it|that|was)\b/gi;
+
+/**
+ * A follow-up that only changes the dates ("And last month?") is read together with the question
+ * before it, so "How many camps were cancelled?" then "And last month?" works. Anything else is
+ * returned unchanged.
+ * @param {{role: string, content: string}[]} messages
+ */
+export function resolveQuestion(messages) {
+  const users = messages.filter((m) => m.role === 'user').map((m) => String(m.content || ''));
+  const question = users[users.length - 1] || '';
+  const range = question.length <= 80 ? parseDateRange(question) : null;
+  if (!range || stripDatePhrases(question).replace(FOLLOW_UP_WORDS_RE, ' ').replace(/[^a-z0-9]/gi, '')) return question;
+  const base = users.slice(0, -1).reverse().map(stripDatePhrases).find((t) => t.replace(FOLLOW_UP_WORDS_RE, ' ').trim().length > 3);
+  return base ? `${base.replace(/[?.!\s]+$/, '')} ${range.phrase}` : question;
+}
+
 /**
  * Everything a question needs: a server-only lookup, or the ai_context summaries to add.
  * @returns {{ serverOnly: {skill, params} | null, aiContext: {skill, params}[] }}
  */
-export function planZenSkills(text, skills = ZEN_SKILLS) {
+export function planZenSkills(text, skills = ZEN_SKILLS, skipIds = []) {
   for (const skill of skills) {
-    if (skill.privacy !== 'server_only') continue;
+    if (skill.privacy !== 'server_only' || skipIds.includes(skill.id)) continue;
     const params = skill.match(text);
     if (params) return { serverOnly: { skill, params }, aiContext: [] };
   }
+  // "How do I see pending payouts?" needs steps, not figures
+  if (isHowTo(text)) return { serverOnly: null, aiContext: [] };
   const aiContext = [];
   for (const skill of skills) {
     if (skill.privacy !== 'ai_context' || aiContext.length >= ZEN_MAX_CONTEXT_SKILLS) continue;
     const params = skill.match(text);
-    if (params) aiContext.push({ skill, params });
+    if (!params) continue;
+    if (skill.exclusive) return { serverOnly: null, aiContext: [{ skill, params }] };
+    aiContext.push({ skill, params });
   }
   return { serverOnly: null, aiContext };
 }

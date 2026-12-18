@@ -4,7 +4,9 @@
  * Privacy: ai_context. Only counts and rupee totals by status go to the AI; no payee, HCW, vendor or
  * client names, bank details or UTRs.
  * Access: finance:read or finance:write, the same as Finance One.
+ * Range: all dates, or the dates in the question (camp date, invoice date, bill date).
  */
+import { inRange, istDay, parseDateRange } from './askShared.js';
 import { zenData, zenLoaders } from './readOnlyData.js';
 import {
   ISSUED_STATUSES,
@@ -143,30 +145,40 @@ export default {
   match(text) {
     if (!COUNT_RE.test(String(text || ''))) return null;
     const sections = financeSections(text);
-    return sections.length ? { sections } : null;
+    return sections.length ? { sections, question: String(text) } : null;
   },
 
   canUse: canReadFinance,
 
   async run({ params, now = new Date() }) {
+    const range = parseDateRange(params.question, now);
     const parts = [];
     let results = 0;
     if (params.sections.includes('payouts')) {
-      const camps = await zenData.camps.find({ isDeleted: false, submittedToFinanceAt: { $ne: null } });
+      const camps = (await zenData.camps.find({ isDeleted: false, submittedToFinanceAt: { $ne: null } })).filter((c) =>
+        inRange(c.campDate, range),
+      );
       results += camps.length;
       parts.push(summarizePayouts(camps));
     }
     if (params.sections.includes('client')) {
-      const docs = await zenData.commercialDocs.find({ isDeleted: false, documentType: { $in: RECEIVABLE_TYPES } });
+      const docs = (
+        await zenData.commercialDocs.find({ isDeleted: false, documentType: { $in: RECEIVABLE_TYPES } })
+      ).filter((d) => inRange(d.documentDate, range));
       results += docs.length;
       parts.push(summarizeClientInvoices(docs, now));
     }
     if (params.sections.includes('vendor')) {
-      const bills = await zenData.vendorBills.find({ isDeleted: false });
+      const bills = (await zenData.vendorBills.find({ isDeleted: false })).filter((b) =>
+        inRange(b.billDate || b.invoiceDate, range),
+      );
       results += bills.length;
       parts.push(summarizeVendorBills(bills, now));
     }
-    return { context: `As of ${todayIso(now)}:\n${parts.join('\n')}`, resultCount: results };
+    const scope = range
+      ? `Only records dated ${range.label} (by camp date, invoice date or bill date, not by payment date).`
+      : 'All dates.';
+    return { context: `Finance One as of ${istDay(now)}. ${scope}\n${parts.join('\n')}`, resultCount: results };
   },
 
   forbiddenContext:

@@ -151,7 +151,7 @@ function postChat(content, token) {
   return new Promise((resolve, reject) => {
     const server = http.createServer(app);
     server.listen(0, '127.0.0.1', () => {
-      const payload = JSON.stringify({ messages: [{ role: 'user', content }], context: { module: 'Home' } });
+      const payload = JSON.stringify({ messages: Array.isArray(content) ? content : [{ role: 'user', content }], context: { module: 'Home' } });
       const req = http.request(
         {
           hostname: '127.0.0.1',
@@ -537,4 +537,36 @@ test('route: schedule and Sab Theek questions add counts to one AI request', asy
   assert.match(sent[0].systemInstruction.parts[0].text, /Camp Schedule for this user[\s\S]*Tomorrow/);
   assert.match(sent[1].systemInstruction.parts[0].text, /Sab Theek for today/);
   for (const body of sent) assert.doesNotMatch(body.systemInstruction.parts[0].text, /Asha|9988776655|26-12-0012/);
+});
+
+test('route: follow-up dates reuse the last question, and a summary that is not a client goes to the AI', async () => {
+  env.zenProvider = 'gemini';
+  env.geminiApiKey = 'test-key';
+  env.zenAiEnabled = true;
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).includes('googleapis')) return realFetch(url, init);
+    sent.push(JSON.parse(init.body));
+    const event = { candidates: [{ content: { parts: [{ text: 'ok' }] } }] };
+    return new Response(`data: ${JSON.stringify(event)}\r\n\r\n`, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+  await postChat(
+    [
+      { role: 'user', content: 'How many camps were executed this month?' },
+      { role: 'assistant', content: '2 camps.' },
+      { role: 'user', content: 'And in November 2025?' },
+    ],
+    allowedToken,
+  );
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].systemInstruction.parts[0].text, /Camp Pipeline for this user, camp dates 01-11-2025 to 30-11-2025/);
+
+  const other = JSON.parse((await postChat('Summary for the Diwali festival', allowedToken)).body.trim().split('\n').pop());
+  assert.equal(other.text, 'ok');
+  assert.equal(sent.length, 2, 'answered by the AI, once');
+
+  const client = JSON.parse((await postChat('Summary for Demo Pharma', allowedToken)).body.trim());
+  assert.equal(client.source, 'data');
+  assert.equal(client.card.kind, 'records');
+  assert.equal(sent.length, 2, 'client figures never reach the AI');
 });

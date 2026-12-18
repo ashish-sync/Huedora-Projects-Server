@@ -13,7 +13,7 @@ import {
   zenModel,
   zenProvider,
 } from './zen.service.js';
-import { planZenSkills, runZenSkill } from './skills/index.js';
+import { planZenSkills, resolveQuestion, runZenSkill } from './skills/index.js';
 
 const router = Router();
 
@@ -68,11 +68,20 @@ router.post(
     const { messages, context } = parseZenChatRequest(req.body);
     const startedAt = Date.now();
     const replyId = `zen-${randomUUID()}`;
-    const question = messages[messages.length - 1].content;
-    const plan = planZenSkills(question);
+    const question = resolveQuestion(messages);
+    let plan = planZenSkills(question);
     const runAs = { user: req.user, permissions: req.permissions };
-    const planned = plan.serverOnly ? [plan.serverOnly] : plan.aiContext;
-    const runs = await Promise.all(planned.map((m) => runZenSkill(m, runAs)));
+    const skipped = [];
+    let planned;
+    let runs;
+    for (;;) {
+      planned = plan.serverOnly ? [plan.serverOnly] : plan.aiContext;
+      runs = await Promise.all(planned.map((m) => runZenSkill(m, runAs)));
+      if (!plan.serverOnly || !runs[0].noMatch) break;
+      // The lookup turned out not to fit (e.g. no such client): plan again without it
+      skipped.push(plan.serverOnly.skill.id);
+      plan = planZenSkills(question, undefined, skipped);
+    }
     const skillRun = runs[0] || null;
     const skillMeta = planned.length
       ? {

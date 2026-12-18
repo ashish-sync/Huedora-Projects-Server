@@ -32,7 +32,7 @@ export function extractFinanceIdentifier(text) {
   return '';
 }
 
-function commercialItem(d) {
+export function commercialItem(d) {
   const total = Number(d.grandTotal) || 0;
   const paid = Number(d.paidAmount) || 0;
   return {
@@ -51,7 +51,7 @@ function commercialItem(d) {
   };
 }
 
-function vendorBillItem(b) {
+export function vendorBillItem(b) {
   const status = zenLoaders.normalizeVendorBillStatus(b.status);
   const total = Number(b.totalAmount) || Number(b.amount) || 0;
   const paid = Number(b.paidAmount) || 0;
@@ -71,7 +71,7 @@ function vendorBillItem(b) {
   };
 }
 
-function payoutItem(camp) {
+export function payoutItem(camp) {
   const submitted = Boolean(camp.submittedToFinanceAt);
   const f = zenLoaders.campPayoutFigures(camp);
   return {

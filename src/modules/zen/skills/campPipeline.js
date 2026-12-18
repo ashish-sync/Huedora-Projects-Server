@@ -3,10 +3,13 @@
  * Privacy: ai_context. Only stage counts (no names, numbers or records) are given to the AI,
  * which then answers in one request.
  * Access: dashboards:read, the same permission as Home > Camp Pipeline, with the same user scoping.
- * Range: the current calendar month, the Home page's default.
+ * Range: the dates in the question ("last month", "in November"), or the current calendar month,
+ * the Home page's default.
  */
 import { formatDate } from '../../../utils/dateFormat.js';
+import { istDay, parseDateRange } from './askShared.js';
 import { zenAccess, zenLoaders } from './readOnlyData.js';
+import { isRequestQuestion } from './requests.js';
 
 const COUNT_WORDS_RE =
   /\b(how many|count|number of|total|pending|overdue|status|summary|summari[sz]e|breakdown)\b/i;
@@ -51,7 +54,7 @@ export function summarizePipelineBoard(board, range) {
     return `- ${label}: ${parts.join(', ')}`;
   });
   return [
-    `Camp Pipeline for this user, ${formatDate(range.from)} to ${formatDate(range.to)} (the Home page's default range):`,
+    `Camp Pipeline for this user, camp dates ${formatDate(range.from)} to ${formatDate(range.to)}${range.asked ? '' : " (the Home page's default range)"}:`,
     ...lines,
     `- Total camps: ${Number(board?.total) || 0}`,
   ].join('\n');
@@ -64,13 +67,18 @@ export default {
 
   match(text) {
     const t = String(text || '');
-    return COUNT_WORDS_RE.test(t) && PIPELINE_WORDS_RE.test(t) ? {} : null;
+    if (!COUNT_WORDS_RE.test(t) || !PIPELINE_WORDS_RE.test(t)) return null;
+    // "Pending repair requests" is about Request One; only add camps when they are mentioned
+    return isRequestQuestion(t) && !/\b(camps?|pipeline)\b/i.test(t) ? null : { question: t };
   },
 
   canUse: ({ permissions }) => zenAccess.hasPermission(permissions, zenAccess.PERMISSIONS.DASHBOARDS_READ),
 
-  async run({ user, now = new Date() }) {
-    const range = currentMonthRange(now);
+  async run({ params, user, now = new Date() }) {
+    const asked = parseDateRange(params?.question, now);
+    const range = asked
+      ? { dateFrom: asked.from, dateTo: asked.to, from: asked.from, to: asked.to, asked: true }
+      : currentMonthRange(new Date(`${istDay(now)}T12:00:00`));
     const board = await zenLoaders.campPipelineBoard({ dateFrom: range.dateFrom, dateTo: range.dateTo }, user);
     return {
       context: `${summarizePipelineBoard(board, range)}\nWhere to see it: Home > Camp Pipeline (click a count to open those camps).`,

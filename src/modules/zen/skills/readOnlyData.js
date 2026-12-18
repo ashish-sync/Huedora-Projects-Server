@@ -28,7 +28,19 @@ import {
   filterRowsByCampClientScope,
   resolveCampClientScope,
 } from '../../campOps/campOps.clientAccess.js';
-import { loadCampPipelineBoard } from '../../dashboards/campPipeline.js';
+import { buildCampPipelineFilter, loadCampPipelineBoard } from '../../dashboards/campPipeline.js';
+import { AssetRequest, HIRING_PROGRESS_LABELS, typeLabel } from '../../assetRequests/assetRequest.model.js';
+import { ALL_TYPE_MANAGE_PERMISSIONS, applyActorListScope } from '../../assetRequests/requestAccess.js';
+import { applyArchiveListFilter } from '../../retention/archivePolicy.js';
+import { Notification } from '../../notifications/notification.model.js';
+import { PREVIEW_SELECT, buildListFilter, passesCategorySafety } from '../../notifications/notificationQuery.js';
+import { Agreement } from '../../agreements/agreement.model.js';
+import { AGREEMENT_STATUS_META } from '../../agreements/agreements.meta.js';
+import { VerificationCampaign, VerificationRecord } from '../../verifications/verification.model.js';
+import { computeDeviceCondition } from '../../verifications/verification.condition.js';
+import { isVerificationOneEligibleAsset, medicalDeviceProductTypeQuery } from '../../devices/device.constants.js';
+import { LogisticsInOutEntry, LogisticsStockItem, LogisticsWarehouse } from '../../logistics/logistics.model.js';
+import { IN_OUT_ENTRY_TYPE_ALIASES, isOutwardDispatchInProgress } from '../../logistics/logistics.constants.js';
 
 const READ_METHODS = ['find', 'findOne', 'countDocuments', 'aggregate', 'distinct', 'exists'];
 
@@ -50,7 +62,14 @@ export const zenData = Object.freeze({
   camps: readOnly(CampOpsCamp),
   vendorBills: readOnly(FinanceInvoice),
   commercialDocs: readOnly(FinanceCommercialDocument),
+  agreements: readOnly(Agreement),
+  inOut: readOnly(LogisticsInOutEntry),
+  stock: readOnly(LogisticsStockItem),
+  warehouses: readOnly(LogisticsWarehouse),
 });
+
+const CAMP_LIST_LIMIT = 5000;
+const INBOX_LIMIT = 200;
 
 /** Read-only loaders shared with the app's own screens (same numbers the user sees there). */
 export const zenLoaders = Object.freeze({
@@ -86,6 +105,58 @@ export const zenLoaders = Object.freeze({
     };
   },
   normalizeVendorBillStatus,
+  /** Camps in a date range, with the same filter and programme scope as Home > Camp Pipeline. */
+  async campsInRange(user, { from, to }, extra = []) {
+    const { filter } = await buildCampPipelineFilter({ dateFrom: from, dateTo: to }, user);
+    if (extra.length) filter.$and = [...(filter.$and || []), ...extra];
+    return CampOpsCamp.find(filter).sort('campDate').limit(CAMP_LIST_LIMIT);
+  },
+  /** Request One rows this user may see: own, their reports', and the types they process. */
+  async requestsFor(user, permissions, extra = {}) {
+    const filter = { isDeleted: false, ...extra };
+    applyArchiveListFilter(filter, {});
+    await applyActorListScope(filter, user, permissions);
+    return AssetRequest.find(filter).sort('-createdAt').limit(5000);
+  },
+  requestTypeLabel: typeLabel,
+  hiringProgressLabels: HIRING_PROGRESS_LABELS,
+  /** The user's own unread inbox, in the same three buckets as the Notifications page. */
+  async inboxFor(user) {
+    const load = async (category) => {
+      const rows = await Notification.find(buildListFilter(user._id, { unread: 'true', category }))
+        .sort({ createdAt: -1 })
+        .limit(INBOX_LIMIT)
+        .select(PREVIEW_SELECT);
+      return rows.filter((n) => passesCategorySafety(n, category));
+    };
+    const [approvals, reviews, updates] = await Promise.all(['approvals', 'reviews', 'updates'].map(load));
+    return { approvals, reviews, updates };
+  },
+  /** Document One rows, hiding archived ones as its list does. */
+  agreements(extra = {}) {
+    return Agreement.find(applyArchiveListFilter({ isDeleted: false, ...extra }, {})).sort('-updatedAt').limit(5000);
+  },
+  agreementStatusLabel: (status) => AGREEMENT_STATUS_META[status]?.label || String(status || 'Draft'),
+  /**
+   * Verification One board for a month, read-only. The app's own board creates missing campaign and
+   * device records as it loads; this one never does, and treats a missing record as "not verified".
+   */
+  async verificationBoard(day) {
+    const [y, m, d] = day.split('-').map(Number);
+    const campaign = await VerificationCampaign.findOne({ periodKey: day.slice(0, 7), isDeleted: false });
+    const [candidates, records] = await Promise.all([
+      Asset.find({ isDeleted: false, ...medicalDeviceProductTypeQuery() }),
+      campaign ? VerificationRecord.find({ campaignId: campaign._id, isDeleted: false }) : [],
+    ]);
+    const byAsset = new Map();
+    for (const r of records) if (!byAsset.has(String(r.assetId))) byAsset.set(String(r.assetId), r);
+    const anchor = new Date(y, m - 1, Math.min(d, 28));
+    return candidates
+      .filter(isVerificationOneEligibleAsset)
+      .map((asset) => ({ asset, condition: computeDeviceCondition(asset, byAsset.get(String(asset._id)) || {}, anchor) }));
+  },
+  movementType: (raw) => IN_OUT_ENTRY_TYPE_ALIASES[String(raw || '').trim()] || String(raw || '').trim(),
+  isIssueInProgress: isOutwardDispatchInProgress,
 });
 
 /** Camp filter limited to the programmes this user may see (same as Camp One / Sab Theek). */
@@ -102,6 +173,16 @@ export const zenAccess = Object.freeze({
   PERMISSIONS,
   hasPermission,
   canAccessCampModule,
+  /** Mirrors canRead in assetRequest.routes.js; keep the two in step. */
+  canReadRequests: (permissions) =>
+    [
+      PERMISSIONS.ASSET_REQUESTS_READ,
+      PERMISSIONS.ASSET_REQUESTS_REQUEST,
+      PERMISSIONS.ASSET_REQUESTS_APPROVE,
+      PERMISSIONS.REPAIRS_READ,
+      PERMISSIONS.MOVEMENTS_READ,
+      ...ALL_TYPE_MANAGE_PERMISSIONS,
+    ].some((p) => hasPermission(permissions, p)),
   scopeCampFilter,
   resolveCampClientScope,
   applyClientScopeToIdField,
