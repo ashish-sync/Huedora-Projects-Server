@@ -21,6 +21,8 @@ export const BuzzPost = defineCollection('buzz_posts', {
   pollClosesAt: null,
   /** Image attachments: [{ fileId, fileName, mimeType, size, urlKey }] */
   attachments: [],
+  /** Optional sticker or GIF (posts and polls) — shape in buzzMedia.js; null = none. */
+  media: null,
   /** Hide author identity in feed/detail as "Chhupa Rustam". */
   isAnonymous: false,
   likedBy: [],

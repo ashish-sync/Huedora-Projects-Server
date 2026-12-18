@@ -4,6 +4,7 @@ import { PERMISSIONS } from '../../config/constants.js';
 import { durableUploadRelativePath, toSignedUploadUrl } from '../files/file.routes.js';
 import { User } from '../users/user.model.js';
 import { BuzzComment, BuzzPost } from './buzz.model.js';
+import { normalizeBuzzMedia } from './buzzMedia.js';
 
 const MAX_BODY = 2000;
 const MAX_TITLE = 120;
@@ -125,6 +126,14 @@ export function normalizeAttachments(attachments) {
     .slice(0, MAX_IMAGES);
 }
 
+/** Media from a request: missing/null = none; anything unusable is refused, not silently dropped. */
+function mediaFromPayload(value) {
+  if (value == null) return null;
+  const media = normalizeBuzzMedia(value);
+  if (!media) throw new AppError('That sticker or GIF cannot be used', 400, 'BUZZ_BAD_MEDIA');
+  return media;
+}
+
 function parseClosesAt(value) {
   if (value == null || value === '') return null;
   const raw = String(value).trim();
@@ -227,6 +236,7 @@ export function serializePost(post, {
     isAnonymous,
     isMine,
     attachments: normalizeAttachments(post.attachments),
+    media: normalizeBuzzMedia(post.media),
     likeCount: likedIds.length,
     likedByMe: Boolean(viewer && likedIds.includes(viewer)),
     likedBy: likedByPeople,
@@ -364,6 +374,7 @@ export async function createPost(authorId, payload = {}, actor = null) {
   );
   // Chhupa Rustam is only for posts and polls (not company announcements).
   const isAnonymous = wantsAnonymous && (type === 'post' || type === 'poll');
+  const media = mediaFromPayload(payload.media);
 
   if (type === 'poll') {
     const pollOptions = normalizePollOptions(payload.pollOptions || payload.options);
@@ -392,6 +403,7 @@ export async function createPost(authorId, payload = {}, actor = null) {
       pollAllowMultiple,
       pollClosesAt,
       attachments: [],
+      media,
       isAnonymous,
       likedBy: [],
       viewedBy: [],
@@ -403,8 +415,8 @@ export async function createPost(authorId, payload = {}, actor = null) {
   }
 
   const attachments = normalizeAttachments(payload.attachments);
-  if (!body && !attachments.length) {
-    throw new AppError('Post content or an image is required', 400, 'BUZZ_BODY_REQUIRED');
+  if (!body && !attachments.length && !media) {
+    throw new AppError('Post content, an image, a sticker or a GIF is required', 400, 'BUZZ_BODY_REQUIRED');
   }
 
   const post = await BuzzPost.create({
@@ -417,6 +429,7 @@ export async function createPost(authorId, payload = {}, actor = null) {
     pollAllowMultiple: false,
     pollClosesAt: null,
     attachments,
+    media,
     isAnonymous: type === 'announcement' ? false : isAnonymous,
     likedBy: [],
     viewedBy: [],
@@ -554,13 +567,22 @@ export async function updatePost(postId, actorId, payload = {}, actor = null) {
   const attachments = Object.prototype.hasOwnProperty.call(payload, 'attachments')
     ? normalizeAttachments(payload.attachments)
     : normalizeAttachments(post.attachments);
-  if (!body && !attachments.length) {
-    throw new AppError('Post content or an image is required', 400, 'BUZZ_BODY_REQUIRED');
+  const media = Object.prototype.hasOwnProperty.call(payload, 'media')
+    ? mediaFromPayload(payload.media)
+    : normalizeBuzzMedia(post.media);
+  if (!body && !attachments.length && !media) {
+    throw new AppError('Post content, an image, a sticker or a GIF is required', 400, 'BUZZ_BODY_REQUIRED');
   }
   post.body = body;
   if (type === 'announcement') post.title = title;
   post.attachments = attachments;
-  await post.save(attachments.length ? undefined : { clearKeys: ['attachments'] });
+  post.media = media;
+  const clearKeys = [];
+  if (!attachments.length) clearKeys.push('attachments');
+  if (!media) clearKeys.push('media');
+  // Body can now be emptied when a sticker/GIF or image remains.
+  if (!body) clearKeys.push('body');
+  await post.save(clearKeys.length ? { clearKeys } : undefined);
   const authorMap = await loadAuthorMap([post.authorId]);
   return serializePost(post, { author: authorMap.get(asId(post.authorId)), viewerId: asId(actorId) });
 }

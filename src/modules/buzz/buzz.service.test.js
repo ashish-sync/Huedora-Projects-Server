@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { signUploadFileUrl } from '../files/file.routes.js';
 import { User } from '../users/user.model.js';
 import { BuzzComment, BuzzPost } from './buzz.model.js';
+import { normalizeBuzzMedia } from './buzzMedia.js';
 import {
   addComment,
   createPost,
@@ -331,4 +332,94 @@ test('buzz attachments keep durable keys for GIF uploads and re-sign stored link
   assert.equal(resigned.length, 1);
   assert.equal(resigned[0].urlKey, 'buzz/existing.gif');
   assert.match(resigned[0].url, /^\/api\/v1\/files\/signed\?token=/);
+});
+
+const GIF = {
+  kind: 'gif',
+  id: 'abc123XYZ',
+  url: 'https://media2.giphy.com/media/v1.abc/abc123XYZ/200.webp?cid=1&ct=g',
+  stillUrl: 'https://media2.giphy.com/media/v1.abc/abc123XYZ/200_s.gif?cid=1',
+  title: 'Well done',
+  width: 356,
+  height: 200,
+};
+
+test('buzz media: only known stickers shapes and GIPHY-hosted GIFs are accepted', () => {
+  assert.deepEqual(normalizeBuzzMedia({ kind: 'sticker', id: 'well-done', url: 'x' }), { kind: 'sticker', id: 'well-done' });
+  assert.deepEqual(normalizeBuzzMedia(GIF), GIF);
+  for (const bad of [
+    undefined,
+    'well-done',
+    [],
+    { kind: 'video', id: 'a' },
+    { kind: 'sticker', id: '../secret' },
+    { ...GIF, id: 'a/b' },
+    { ...GIF, url: 'http://media2.giphy.com/a.gif' },
+    { ...GIF, url: 'https://media2.giphy.com.evil.test/a.gif' },
+    { ...GIF, url: 'https://user@media.giphy.com/a.gif' },
+    { ...GIF, url: 'javascript:alert(1)' },
+  ]) {
+    assert.equal(normalizeBuzzMedia(bad), null);
+  }
+});
+
+test('buzz media: posts and polls carry a sticker or GIF, edits keep, change or remove it', async () => {
+  const user = await seedUser(`media_${Date.now()}`);
+  const userId = String(user._id);
+  try {
+    const post = await createPost(userId, { type: 'post', body: '', media: { kind: 'sticker', id: 'well-done' } });
+    assert.deepEqual(post.media, { kind: 'sticker', id: 'well-done' });
+
+    // An older client edits text without knowing about media: it must survive
+    const textOnly = await updatePost(post.id, userId, { body: 'Nice 🎉👩‍💻' });
+    assert.equal(textOnly.body, 'Nice 🎉👩‍💻');
+    assert.equal(textOnly.media.id, 'well-done');
+
+    assert.deepEqual((await updatePost(post.id, userId, { media: GIF })).media, GIF);
+
+    // Text can be cleared while the GIF stays
+    await updatePost(post.id, userId, { body: '' });
+    const reread = await getPost(post.id, userId);
+    assert.equal(reread.body, '');
+    assert.deepEqual(reread.media, GIF);
+
+    await assert.rejects(updatePost(post.id, userId, { media: null }), { code: 'BUZZ_BODY_REQUIRED' });
+    await updatePost(post.id, userId, { body: 'Back', media: null });
+    assert.equal((await getPost(post.id, userId)).media, null);
+
+    const poll = await createPost(userId, {
+      type: 'poll',
+      body: 'Lunch? 🍕',
+      pollOptions: [{ text: '🍕 Pizza' }, { text: '🥗 Salad' }],
+      pollClosesAt: new Date(Date.now() + 3600000).toISOString(),
+      media: GIF,
+    });
+    assert.deepEqual(poll.media, GIF);
+    const voted = await votePoll(poll.id, userId, { optionId: poll.poll.options[0].id });
+    assert.deepEqual(voted.media, GIF);
+    assert.equal(voted.poll.options[0].text, '🍕 Pizza');
+
+    await assert.rejects(
+      createPost(userId, { type: 'post', body: 'x', media: { ...GIF, url: 'https://evil.test/a.gif' } }),
+      { code: 'BUZZ_BAD_MEDIA' },
+    );
+  } finally {
+    for (const row of await BuzzPost.find({ authorId: userId })) {
+      row.isDeleted = true;
+      await row.save();
+    }
+  }
+});
+
+test('buzz media: posts saved before stickers existed still load', async () => {
+  const user = await seedUser(`legacy_${Date.now()}`);
+  const row = await BuzzPost.create({ authorId: String(user._id), type: 'post', body: 'Old post', media: undefined });
+  try {
+    const post = await getPost(String(row._id), String(user._id));
+    assert.equal(post.body, 'Old post');
+    assert.equal(post.media, null);
+  } finally {
+    row.isDeleted = true;
+    await row.save();
+  }
 });

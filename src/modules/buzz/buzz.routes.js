@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import path from 'path';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { PERMISSIONS } from '../../config/constants.js';
+import { env } from '../../config/env.js';
 import { asyncHandler, paginated, AppError } from '../../utils/helpers.js';
 import { uploadDir } from '../../config/paths.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
@@ -56,6 +57,15 @@ router.get(
     res.json(paginated(result.data, result.total, result.page, result.limit));
   }),
 );
+
+/**
+ * GIPHY key for signed-in Buzz users. GIPHY requires searches to come straight from the browser
+ * (no server proxy), so this key is a browser key by design — never reuse it for anything else.
+ */
+router.get('/media-config', (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ data: { giphyApiKey: env.giphyApiKey || null } });
+});
 
 router.post(
   '/attachments',

@@ -101,6 +101,8 @@ export const env = {
   googleMapsApiKey: String(
     process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || ''
   ).trim(),
+  /** GIPHY key for Buzz Box GIF search. Sent to signed-in browsers (GIPHY forbids server proxying). */
+  giphyApiKey: String(process.env.GIPHY_API_KEY || '').trim(),
   /** Server-only Ola Maps key for the public Camp Request Form autocomplete. */
   olaMapsApiKey: String(process.env.OLA_MAPS_API_KEY || '').trim(),
   /** OpenAI key for Manual Paste hybrid event extraction (server-only). */
