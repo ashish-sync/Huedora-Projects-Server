@@ -2818,6 +2818,82 @@ function inOutStockChanged(before, after) {
   );
 }
 
+/** Fields that decide which lot a movement belongs to (quantity, cost and bin are not among them). */
+const IN_OUT_LOT_FIELDS = ['productId', 'sku', 'warehouseId'];
+
+/** An edited receipt / return / increase that still adds stock to the very same lot. */
+function isSameLotStockIncrease(before, after) {
+  const type = resolveEntryType(after.entryType);
+  if (type === 'Transfer' || type !== resolveEntryType(before.entryType)) return false;
+  if (IN_OUT_LOT_FIELDS.some((key) => String(before?.[key] ?? '') !== String(after?.[key] ?? ''))) return false;
+  if (displayItemName(before) !== displayItemName(after)) return false;
+  if (stockLotIdentityKey(before) !== stockLotIdentityKey(after)) return false;
+  return (
+    entryTypeLedgerDefaults(type, before.qty, before.adjustmentType).quantityDelta > 0 &&
+    entryTypeLedgerDefaults(type, after.qty, after.adjustmentType).quantityDelta > 0
+  );
+}
+
+/**
+ * Receipt edited within the same lot: move only the difference. Taking the whole old quantity out
+ * first would refuse valid corrections (1000 → 950) as soon as any of the receipt had been issued.
+ */
+async function adjustReceiptInPlace(row, before, actor) {
+  const oldLedger = entryTypeLedgerDefaults(before.entryType, before.qty, before.adjustmentType);
+  const newLedger = entryTypeLedgerDefaults(row.entryType, row.qty, row.adjustmentType);
+  const difference = newLedger.quantityDelta - oldLedger.quantityDelta;
+  const itemName = displayItemName(row);
+
+  if (difference < 0) {
+    const available = await sumAvailableQty(before, row.warehouseId);
+    if (available < -difference) {
+      const lowest = oldLedger.quantityDelta - available;
+      throw new AppError(
+        `Cannot reduce “${itemName}” to ${newLedger.quantityDelta}. ${lowest} of the ${oldLedger.quantityDelta} received have already left stock, so the quantity must be at least ${lowest}.`,
+        400,
+        'INSUFFICIENT_STOCK'
+      );
+    }
+  }
+  // No quantity change (cost, status or bin only): update the stock row if there is one, never create it.
+  const stockItem =
+    difference !== 0 || (await findStockForTxn(row, row.warehouseId))
+      ? await applyQtyDeltaToStock(row, row.warehouseId, difference, actor)
+      : null;
+  if (difference === 0) return;
+
+  // Same ledger trail as any other edit: old movement reversed, edited movement posted.
+  const at = new Date().toISOString();
+  const shared = {
+    stockItemId: stockItem?._id || null,
+    warehouseId: row.warehouseId || null,
+    referenceId: row._id,
+    actorId: actor?._id || null,
+    actorEmail: actor?.email || null,
+  };
+  await LogisticsLedgerEntry.create({
+    ...shared,
+    movementTypeCode: `${oldLedger.movementTypeCode}_REV`,
+    direction: 'OUT',
+    quantityDelta: -oldLedger.quantityDelta,
+    referenceType: 'IN_OUT_REVERSAL',
+    remarks: `REVERSAL · ${before.entryType} · ${itemName}`,
+    at,
+  });
+  await LogisticsLedgerEntry.create({
+    ...shared,
+    movementTypeCode: newLedger.movementTypeCode,
+    direction: newLedger.direction,
+    quantityDelta: newLedger.quantityDelta,
+    locationId: row.toLocationId || row.fromLocationId || null,
+    fromWarehouseId: row.sourceWarehouseId || null,
+    toWarehouseId: row.destinationWarehouseId || null,
+    referenceType: 'IN_OUT',
+    remarks: row.remark || `${row.entryType} · ${row.productType} · ${itemName}`,
+    at: row.transactionDateTime || row.transactionDate || at,
+  });
+}
+
 /**
  * Edit of a Goods Receipt / Goods Issue: reverse the old stock movement and apply
  * the edited one. If applying fails (e.g. not enough stock), the original movement
@@ -2826,6 +2902,10 @@ function inOutStockChanged(before, after) {
 const INVENTORY_MARKER_KEYS = ['inventoryAppliedAt', 'inventoryReversedAt'];
 
 async function reapplyInventoryAfterEdit(row, before, actor) {
+  if (isSameLotStockIncrease(before, row)) {
+    await adjustReceiptInPlace(row, before, actor);
+    return;
+  }
   await reverseInventoryUpdate({ ...before, _id: row._id, inventoryReversedAt: '' }, actor);
   // Save the edited row as "not applied" first: the lot re-sync that runs before a
   // stock debit rebuilds lots from applied rows and must not count the old quantity.
