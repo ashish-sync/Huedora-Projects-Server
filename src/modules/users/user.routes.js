@@ -17,6 +17,7 @@ import { User } from './user.model.js';
 import { Role } from './role.model.js';
 import { PERMISSION_CATALOG, MODULE_ACCESS_CATALOG, ALL_PERMISSION_KEYS, ACCESS_ACTIONS } from './permission.catalog.js';
 import { writeAudit } from '../../utils/audit.js';
+import { notifyPasswordChanged } from '../emailCenter/accountEmails.js';
 import { publicUser } from '../auth/auth.service.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { normalizeEmail, normalizePhone, throwIfIdentityClash, assertValidEmail, assertValidPhone } from '../../utils/identityNormalize.js';
@@ -916,6 +917,9 @@ router.patch(
       user.tokenVersion = (user.tokenVersion || 0) + 1;
     }
     await user.save();
+    if (!teamScoped && req.body.password) {
+      void notifyPasswordChanged(user, { byAdmin: String(req.user._id) !== String(user._id) });
+    }
     const { invalidateAuthCache } = await import('../../middleware/auth.js');
     invalidateAuthCache(user._id);
     if (deactivated) {

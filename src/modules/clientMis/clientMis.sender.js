@@ -65,7 +65,7 @@ async function queueOne(run, settings, { key, to, cc, programmes, mis }) {
   if (!mis.campCount && settings.whenEmpty === 'skip') return { ...entry, status: 'skipped' };
   const practice = Boolean(run.practiceTo);
   try {
-    const { deliveryId } = await queueEmail({
+    const { deliveryId, reason } = await queueEmail({
       triggerCode: 'client-mis',
       to: practice ? [run.practiceTo] : to,
       cc: practice ? [] : cc,
@@ -80,6 +80,7 @@ async function queueOne(run, settings, { key, to, cc, programmes, mis }) {
       expiresAt: inFuture(EMAIL_EXPIRES_MS),
       meta: { source: 'client-mis', runId: run._id },
     });
+    if (reason === 'rule_off') throw invalid('Client MIS emails are turned off in Email Centre > Notification rules');
     return { ...entry, deliveryId: String(deliveryId) };
   } catch (error) {
     // Wrong in itself, such as a file that is too large: the other programmes still go out.

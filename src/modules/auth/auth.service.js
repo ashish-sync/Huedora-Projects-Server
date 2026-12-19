@@ -6,10 +6,27 @@ import { User } from '../users/user.model.js';
 import { RefreshToken } from './refreshToken.model.js';
 import { AppError } from '../../utils/helpers.js';
 import { writeAudit } from '../../utils/audit.js';
+import { primaryClientOrigin } from '../../config/corsOrigins.js';
+import { EmailDelivery } from '../emailCenter/emailCenter.model.js';
+import { isEmailTransportConfigured } from '../emailCenter/emailCenter.service.js';
+import {
+  PASSWORD_RESET_RULE,
+  canReceiveEmail,
+  notifyAccountLocked,
+  notifyPasswordChanged,
+  sendPasswordResetEmail,
+} from '../emailCenter/accountEmails.js';
 import {
   alternateLegacyLocalEmail,
   normalizeLoginEmail,
 } from '../../utils/legacyMigration.js';
+
+const LOCK_MINUTES = 15;
+const RESET_LINK_MINUTES = 30;
+const MAX_RESET_LINKS = 3;
+
+/** The database returns dates as text, so they must be parsed before comparing. */
+const isLocked = (user) => Date.parse(user.lockUntil) > Date.now();
 
 function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -115,7 +132,7 @@ export async function login({ email, password, ip, userAgent, requestId }) {
     throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
   }
 
-  if (user.lockUntil && user.lockUntil > new Date()) {
+  if (isLocked(user)) {
     throw new AppError('Account locked. Try again later.', 423, 'ACCOUNT_LOCKED');
   }
 
@@ -123,10 +140,11 @@ export async function login({ email, password, ip, userAgent, requestId }) {
   if (!ok) {
     user.failedLoginAttempts += 1;
     if (user.failedLoginAttempts >= 5) {
-      user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+      user.lockUntil = new Date(Date.now() + LOCK_MINUTES * 60 * 1000);
       user.failedLoginAttempts = 0;
     }
     await user.save();
+    if (isLocked(user)) void notifyAccountLocked(user, { minutes: LOCK_MINUTES });
     await writeAudit({
       actorId: user._id,
       actorEmail: user.email,
@@ -321,6 +339,7 @@ export async function changePassword({ user, currentPassword, newPassword, reque
     ip,
     requestId,
   });
+  void notifyPasswordChanged(fresh);
 }
 
 /** Self-service reset from the login screen (requires current password). */
@@ -348,7 +367,7 @@ export async function resetPasswordWithCurrent({
     throw new AppError('Invalid email or current password', 401, 'INVALID_CREDENTIALS');
   }
 
-  if (user.lockUntil && user.lockUntil > new Date()) {
+  if (isLocked(user)) {
     throw new AppError('Account locked. Try again later.', 423, 'ACCOUNT_LOCKED');
   }
 
@@ -356,10 +375,11 @@ export async function resetPasswordWithCurrent({
   if (!ok) {
     user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
     if (user.failedLoginAttempts >= 5) {
-      user.lockUntil = new Date(Date.now() + 15 * 60 * 1000);
+      user.lockUntil = new Date(Date.now() + LOCK_MINUTES * 60 * 1000);
       user.failedLoginAttempts = 0;
     }
     await user.save();
+    if (isLocked(user)) void notifyAccountLocked(user, { minutes: LOCK_MINUTES });
     await writeAudit({
       actorId: user._id,
       actorEmail: user.email,
@@ -397,4 +417,99 @@ export async function resetPasswordWithCurrent({
     userAgent,
     requestId,
   });
+  void notifyPasswordChanged(user);
+}
+
+/**
+ * Signing key of a reset link. It includes the current password hash, so every link
+ * stops working the moment the password changes: each one can be used only once.
+ */
+function resetLinkKey(user) {
+  return hashToken(`password-reset:${env.jwtAccessSecret}:${user.passwordHash}:${user.email}`);
+}
+
+/** Says nothing about the account, only whether this server can send the email at all. */
+export function assertResetEmailPossible() {
+  if (!isEmailTransportConfigured() || !primaryClientOrigin()) {
+    throw new AppError(
+      'Password reset by email is not available right now. Please ask your administrator.',
+      503,
+      'EMAIL_NOT_CONFIGURED',
+    );
+  }
+}
+
+/** Emails a reset link if the account exists. The caller must answer the same way whatever happens here. */
+export async function sendPasswordResetLink({ email, ip, userAgent, requestId }) {
+  const { user } = await findUserByLoginEmail(email);
+  let problem = '';
+  if (!user || !user.isActive) problem = 'Unknown or inactive account';
+  else if (!canReceiveEmail(user)) problem = 'No mailbox for this account';
+  else {
+    const recent = await EmailDelivery.countDocuments({
+      triggerCode: PASSWORD_RESET_RULE,
+      'meta.userId': String(user._id),
+      createdAt: { $gte: new Date(Date.now() - RESET_LINK_MINUTES * 60_000).toISOString() },
+    });
+    if (recent >= MAX_RESET_LINKS) problem = 'Too many reset links asked for';
+  }
+  if (!problem) {
+    const token = jwt.sign({ sub: String(user._id), typ: 'password-reset' }, resetLinkKey(user), {
+      expiresIn: `${RESET_LINK_MINUTES}m`,
+    });
+    // After the #, so the link never reaches a server log.
+    const url = `${primaryClientOrigin().replace(/\/$/, '')}/login#reset=${token}`;
+    const { sent } = await sendPasswordResetEmail({ user, url, minutes: RESET_LINK_MINUTES });
+    if (!sent) problem = 'The email could not be sent';
+  }
+  await writeAudit({
+    actorId: user?._id || null,
+    actorEmail: user?.email || String(email || '').slice(0, 200),
+    action: 'USER.PASSWORD_RESET_LINK',
+    ip,
+    userAgent,
+    requestId,
+    result: problem ? 'FAILURE' : 'SUCCESS',
+    message: problem || 'Reset link emailed',
+  });
+}
+
+/** Sets a new password from an emailed link. */
+export async function resetPasswordWithLink({ token, newPassword, ip, userAgent, requestId }) {
+  const invalid = () =>
+    new AppError('This link has expired or was already used. Ask for a new one.', 400, 'RESET_LINK_INVALID');
+  const userId = jwt.decode(String(token || ''))?.sub;
+  if (typeof userId !== 'string') throw invalid();
+  const user = await User.findOne({ _id: userId, isDeleted: false, isActive: true });
+  if (!user) throw invalid();
+  try {
+    const payload = jwt.verify(String(token), resetLinkKey(user), { algorithms: ['HS256'] });
+    if (payload.typ !== 'password-reset') throw invalid();
+  } catch {
+    throw invalid();
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 12) {
+    throw new AppError('New password must be at least 12 characters', 400, 'VALIDATION_ERROR');
+  }
+
+  user.passwordHash = await bcrypt.hash(newPassword, 12);
+  user.passwordChangedAt = new Date();
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  user.failedLoginAttempts = 0;
+  user.lockUntil = null;
+  // Without clearKeys a null is ignored on save and the old lock would stay.
+  await user.save({ clearKeys: ['lockUntil'] });
+  await RefreshToken.updateMany({ userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  const { invalidateAuthCache } = await import('../../middleware/auth.js');
+  invalidateAuthCache(user._id);
+  await writeAudit({
+    actorId: user._id,
+    actorEmail: user.email,
+    action: 'USER.PASSWORD_RESET',
+    ip,
+    userAgent,
+    requestId,
+    message: 'Reset with an emailed link',
+  });
+  void notifyPasswordChanged(user);
 }

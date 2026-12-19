@@ -13,6 +13,7 @@ import {
   listEmailTemplates,
   listEmailTriggers,
   processEmailQueue,
+  restoreEmailTemplate,
   sendSmtpTest,
   updateEmailCenterSettings,
   updateEmailTemplate,
@@ -115,6 +116,15 @@ router.patch(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const data = await updateEmailTemplate(req.params.code, req.body || {}, req.user, requestMeta(req));
+    res.json({ data });
+  })
+);
+
+router.post(
+  '/templates/:code/restore',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await restoreEmailTemplate(req.params.code, req.user, requestMeta(req));
     res.json({ data });
   })
 );

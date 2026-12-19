@@ -30,6 +30,15 @@ const loginLimiter = rateLimit({
   message: { error: { message: 'Too many login attempts. Try again later.', code: 'RATE_LIMIT' } },
 });
 
+const resetLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: env.isProd ? 20 : 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.ip || 'unknown',
+  message: { error: { message: 'Too many password reset attempts. Try again later.', code: 'RATE_LIMIT' } },
+});
+
 const refreshLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: env.isProd ? 120 : 300,
@@ -181,6 +190,42 @@ router.post(
       ip: req.ip,
       userAgent: req.headers['user-agent'],
     });
+    res.json({ data: { ok: true } });
+  })
+);
+
+router.post(
+  '/forgot-password',
+  resetLinkLimiter,
+  asyncHandler(async (req, res) => {
+    assertTrustedOrigin(req);
+    authService.assertResetEmailPossible();
+    // Answer at once and always the same way, so nobody can find out which emails have an account.
+    authService
+      .sendPasswordResetLink({
+        email: req.body?.email,
+        ip: req.ip,
+        userAgent: req.headers['user-agent'],
+        requestId: req.requestId,
+      })
+      .catch((err) => console.error('[auth] reset link failed:', err?.message || err));
+    res.json({ data: { ok: true } });
+  })
+);
+
+router.post(
+  '/reset-password/link',
+  resetLinkLimiter,
+  asyncHandler(async (req, res) => {
+    assertTrustedOrigin(req);
+    await authService.resetPasswordWithLink({
+      token: req.body?.token,
+      newPassword: req.body?.newPassword,
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+      requestId: req.requestId,
+    });
+    clearRefreshCookie(res);
     res.json({ data: { ok: true } });
   })
 );

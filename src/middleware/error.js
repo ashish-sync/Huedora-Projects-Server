@@ -15,6 +15,14 @@ function isImportishRequest(req) {
   return isTabularImportPath(req);
 }
 
+/** Loaded only when something fails, and never allowed to make it worse. */
+function reportServerError(req) {
+  const route = req?.route?.path ? `${req.method} ${req.baseUrl || ''}${req.route.path}` : '';
+  import('../modules/emailCenter/systemAlerts.js')
+    .then(({ recordServerError }) => recordServerError({ route }))
+    .catch(() => {});
+}
+
 export function errorHandler(err, req, res, _next) {
   // Best-effort: remove deferred disk uploads that never committed
   if (req) {
@@ -70,6 +78,7 @@ export function errorHandler(err, req, res, _next) {
 
   if (status >= 500) {
     console.error('[error]', req.requestId, err);
+    reportServerError(req);
     if (importish) {
       message = IMPORT_ERROR.GENERIC;
       status = 400;

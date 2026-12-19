@@ -893,6 +893,13 @@ router.post(
           'EMAIL_DISABLED'
         );
       }
+      if (reason === 'email_rule_off') {
+        throw new AppError(
+          'Document emails are turned off in Email Centre > Notification rules',
+          400,
+          'EMAIL_RULE_OFF'
+        );
+      }
       throw new AppError('Could not email this document', 400, 'EMAIL_FAILED');
     }
 

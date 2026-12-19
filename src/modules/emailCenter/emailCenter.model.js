@@ -21,36 +21,25 @@ export const EmailCenterSettings = defineCollection('email_center_settings', {
   updatedBy: null,
 });
 
+/** Holds the wording an admin changed. The originals are in DEFAULT_EMAIL_TEMPLATES. */
 export const EmailTemplate = defineCollection('email_templates', {
   ...softDelete,
   code: '',
   name: '',
-  description: '',
-  category: 'critical',
   subject: '',
   html: '',
   text: '',
-  placeholders: [],
-  isActive: true,
+  customized: false,
   createdBy: null,
   updatedBy: null,
 });
 
+/** Holds the on/off switch of each rule in DEFAULT_EMAIL_TRIGGERS. */
 export const EmailTrigger = defineCollection('email_triggers', {
   ...softDelete,
   code: '',
   name: '',
-  description: '',
-  module: 'system',
-  level: 'routine',
-  emailMode: 'disabled',
-  inAppEnabled: true,
-  emailEnabled: false,
-  digestCadence: 'daily',
-  dedupeWindowMinutes: 60,
-  recipientRule: 'actor',
-  templateCode: '',
-  isActive: true,
+  emailEnabled: true,
   createdBy: null,
   updatedBy: null,
 });

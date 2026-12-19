@@ -19,9 +19,6 @@ import {
 import { DEFAULT_EMAIL_TEMPLATES, DEFAULT_EMAIL_TRIGGERS } from './emailCenter.defaults.js';
 
 const SETTINGS_ID = 'default';
-const EMAIL_LEVELS = ['critical', 'important', 'routine'];
-const EMAIL_MODES = ['immediate', 'digest', 'disabled'];
-const DIGEST_CADENCES = ['daily', 'weekly', 'monthly'];
 const MAX_QUEUE_ATTEMPTS = 3;
 /** Most mail servers refuse emails over about 10 MB, and a file grows by a third when emailed. */
 export const MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024;
@@ -129,29 +126,6 @@ export async function ensureEmailCenterDefaults(actor = null) {
       updatedBy: actor?._id || actor?.id || null,
     });
   }
-
-  for (const row of DEFAULT_EMAIL_TEMPLATES) {
-    const existing = await EmailTemplate.findOne({ code: row.code, isDeleted: false });
-    if (!existing) {
-      await EmailTemplate.create(row);
-      continue;
-    }
-    // Keep seeded system templates aligned with code defaults (copy/branding).
-    existing.name = row.name;
-    existing.description = row.description;
-    existing.category = row.category;
-    existing.subject = row.subject;
-    existing.html = row.html;
-    existing.text = row.text;
-    existing.placeholders = Array.isArray(row.placeholders) ? [...row.placeholders] : [];
-    existing.isActive = true;
-    await existing.save();
-  }
-
-  for (const row of DEFAULT_EMAIL_TRIGGERS) {
-    const existing = await EmailTrigger.findOne({ code: row.code, isDeleted: false });
-    if (!existing) await EmailTrigger.create(row);
-  }
 }
 
 export async function getEmailCenterSettings() {
@@ -225,83 +199,124 @@ export async function updateEmailCenterSettings(input = {}, actor = {}, requestM
   return getEmailCenterSettings();
 }
 
-export async function listEmailTemplates() {
-  await ensureEmailCenterDefaults();
-  return EmailTemplate.find({ isDeleted: false }).sort({ code: 1 });
+const WORDING = ['subject', 'html', 'text'];
+const PLACEHOLDER = /\{\{\s*([\w.]+)\s*\}\}/g;
+
+/** Why this wording cannot be used, or ''. */
+function wordingProblem(template, wording) {
+  const labels = { subject: 'The subject', html: 'The HTML version', text: 'The plain-text version' };
+  for (const field of WORDING) {
+    const value = String(wording[field] || '');
+    if (!value.trim()) return `${labels[field]} cannot be empty`;
+    const used = [...value.matchAll(PLACEHOLDER)].map((m) => m[1]);
+    const unknown = used.find((name) => !template.placeholders.includes(name));
+    if (unknown) return `${labels[field]} uses {{${unknown}}}, which this email does not have`;
+    const missing = (template.required?.[field] || []).find((name) => !used.includes(name));
+    if (missing) return `${labels[field]} must keep {{${missing}}}, or the email would not make sense`;
+  }
+  return '';
 }
 
-export async function updateEmailTemplate(code, input = {}, actor = {}, requestMeta = {}) {
-  await ensureEmailCenterDefaults(actor);
-  const row = await EmailTemplate.findOne({ code, isDeleted: false });
-  if (!row) throw new Error('Email template not found');
-  const before = JSON.parse(JSON.stringify(row));
-  row.name = String(input.name || row.name || '').trim();
-  row.description = String(input.description || row.description || '').trim();
-  row.subject = String(input.subject || row.subject || '').trim();
-  row.html = String(input.html || row.html || '');
-  row.text = String(input.text || row.text || '');
-  row.isActive = input.isActive !== false;
-  row.updatedBy = actor?._id || actor?.id || null;
+/** Only edited wording is stored. Everything else comes from DEFAULT_EMAIL_TEMPLATES, so it improves with each release. */
+export async function listEmailTemplates() {
+  const stored = await EmailTemplate.find({ isDeleted: false, customized: true });
+  return DEFAULT_EMAIL_TEMPLATES.map((template) => {
+    const own = stored.find((row) => row.code === template.code);
+    // Wording that a later release made unusable falls back to the original, so the email still goes out.
+    if (!own || wordingProblem(template, own)) return { ...template, customized: false };
+    return { ...template, subject: own.subject, html: own.html, text: own.text, customized: true };
+  });
+}
+
+async function saveWording(code, wording, actor, requestMeta) {
+  const current = (await listEmailTemplates()).find((t) => t.code === code);
+  const original = DEFAULT_EMAIL_TEMPLATES.find((t) => t.code === code);
+  if (!current) throw new AppError('Email template not found', 404, 'NOT_FOUND');
+  const next = Object.fromEntries(WORDING.map((field) => [field, String(wording(original, current)[field] ?? '')]));
+  const problem = wordingProblem(original, next);
+  if (problem) throw new AppError(problem, 400, 'VALIDATION_ERROR');
+
+  const actorId = actor?._id || actor?.id || null;
+  const row = (await EmailTemplate.findOne({ code, isDeleted: false }))
+    || (await EmailTemplate.create({ code, createdBy: actorId }));
+  Object.assign(row, next, {
+    name: original.name,
+    customized: WORDING.some((field) => next[field] !== original[field]),
+    updatedBy: actorId,
+  });
   await row.save();
+  const snapshot = (t) => Object.fromEntries(WORDING.map((field) => [field, t[field]]));
   await writeAudit({
-    actorId: actor?._id || actor?.id || null,
+    actorId,
     actorEmail: actor?.email || null,
     action: 'EMAIL_CENTER.TEMPLATE_UPDATE',
     entityType: 'email_template',
     entityId: row._id,
-    before,
-    after: row,
+    before: snapshot(current),
+    after: snapshot(next),
     ip: requestMeta.ip || null,
     userAgent: requestMeta.userAgent || null,
     source: 'UI',
   });
-  return row;
+  return { ...original, ...next, customized: row.customized };
 }
 
+export function updateEmailTemplate(code, input = {}, actor = {}, requestMeta = {}) {
+  return saveWording(code, (_original, current) => ({ ...current, ...input }), actor, requestMeta);
+}
+
+export function restoreEmailTemplate(code, actor = {}, requestMeta = {}) {
+  return saveWording(code, (original) => original, actor, requestMeta);
+}
+
+/** The rules with their switches. A rule nobody has switched is on. */
 export async function listEmailTriggers() {
-  await ensureEmailCenterDefaults();
-  return EmailTrigger.find({ isDeleted: false }).sort({ level: 1, code: 1 });
+  const stored = await EmailTrigger.find({ isDeleted: false });
+  const switches = new Map(stored.map((row) => [row.code, row.emailEnabled]));
+  return DEFAULT_EMAIL_TRIGGERS.map((rule) => ({
+    ...rule,
+    emailEnabled: rule.alwaysOn === true || switches.get(rule.code) !== false,
+  }));
 }
 
+export async function isEmailRuleOn(code) {
+  const rule = (await listEmailTriggers()).find((t) => t.code === code);
+  return rule ? rule.emailEnabled : true;
+}
+
+/** Turns the emails of one rule on or off. */
 export async function updateEmailTrigger(code, input = {}, actor = {}, requestMeta = {}) {
-  await ensureEmailCenterDefaults(actor);
-  const row = await EmailTrigger.findOne({ code, isDeleted: false });
-  if (!row) throw new Error('Email trigger not found');
-  const before = JSON.parse(JSON.stringify(row));
-  const level = String(input.level || row.level || 'routine').toLowerCase();
-  const emailMode = String(input.emailMode || row.emailMode || 'disabled').toLowerCase();
-  const digestCadence = String(input.digestCadence || row.digestCadence || 'daily').toLowerCase();
-  row.name = String(input.name || row.name || '').trim();
-  row.description = String(input.description || row.description || '').trim();
-  row.level = EMAIL_LEVELS.includes(level) ? level : row.level;
-  row.emailMode = EMAIL_MODES.includes(emailMode) ? emailMode : row.emailMode;
-  row.inAppEnabled = input.inAppEnabled !== false;
-  row.emailEnabled = input.emailEnabled === true || input.emailEnabled === 'true';
-  row.digestCadence = DIGEST_CADENCES.includes(digestCadence) ? digestCadence : row.digestCadence;
-  row.dedupeWindowMinutes = Math.max(1, Number(input.dedupeWindowMinutes || row.dedupeWindowMinutes || 60) || 60);
-  row.recipientRule = String(input.recipientRule || row.recipientRule || '').trim() || row.recipientRule;
-  row.templateCode = String(input.templateCode || row.templateCode || '').trim() || row.templateCode;
-  row.isActive = input.isActive !== false;
-  row.updatedBy = actor?._id || actor?.id || null;
+  const rule = (await listEmailTriggers()).find((t) => t.code === code);
+  if (!rule) throw new AppError('Email rule not found', 404, 'NOT_FOUND');
+  if (typeof input.emailEnabled !== 'boolean') {
+    throw new AppError('Choose on or off for this rule', 400, 'VALIDATION_ERROR');
+  }
+  if (rule.alwaysOn && !input.emailEnabled) {
+    throw new AppError('This email is always on, so nobody is locked out of their account', 400, 'RULE_ALWAYS_ON');
+  }
+  const actorId = actor?._id || actor?.id || null;
+  const row = (await EmailTrigger.findOne({ code, isDeleted: false }))
+    || (await EmailTrigger.create({ code, name: rule.name, createdBy: actorId }));
+  row.emailEnabled = input.emailEnabled;
+  row.updatedBy = actorId;
   await row.save();
   await writeAudit({
-    actorId: actor?._id || actor?.id || null,
+    actorId,
     actorEmail: actor?.email || null,
     action: 'EMAIL_CENTER.TRIGGER_UPDATE',
     entityType: 'email_trigger',
     entityId: row._id,
-    before,
-    after: row,
+    before: { name: rule.name, emailEnabled: rule.emailEnabled },
+    after: { name: rule.name, emailEnabled: row.emailEnabled },
     ip: requestMeta.ip || null,
     userAgent: requestMeta.userAgent || null,
     source: 'UI',
   });
-  return row;
+  return { ...rule, emailEnabled: row.emailEnabled };
 }
 
 export async function renderEmailTemplate(templateCode, payload = {}) {
-  await ensureEmailCenterDefaults();
-  const template = await EmailTemplate.findOne({ code: templateCode, isDeleted: false, isActive: true });
+  const template = (await listEmailTemplates()).find((t) => t.code === templateCode);
   if (!template) throw new Error(`Email template not found: ${templateCode}`);
   return {
     template,
@@ -377,6 +392,9 @@ export async function queueEmail({
   if (!recipients.length) {
     return { queued: false, skipped: true, reason: 'missing_recipients' };
   }
+  if (triggerCode && !(await isEmailRuleOn(triggerCode))) {
+    return { queued: false, skipped: true, reason: 'rule_off' };
+  }
   if (dedupeKey) {
     // Cleared emails still count: deleting a sent or waiting email must not make it go out again.
     const duplicate = await EmailDelivery.findOne({
@@ -451,6 +469,41 @@ export async function sendNow({
     html,
     text,
   });
+}
+
+/**
+ * Sends right away, even while Email Centre is paused, and records it in Activity with the `hide`
+ * values in place of the real ones. Admins can read every email there, so a private link must not be kept.
+ */
+export async function sendPrivateEmail({ triggerCode, templateCode, to, payload = {}, hide = {}, meta = {} }) {
+  const real = await renderEmailTemplate(templateCode, payload);
+  const shown = await renderEmailTemplate(templateCode, { ...payload, ...hide });
+  let info = null;
+  let lastError = '';
+  try {
+    info = await sendNow({ to, subject: real.subject, html: real.html, text: real.text });
+  } catch (error) {
+    lastError = String(error?.message || error).slice(0, 500);
+  }
+  await EmailDelivery.create({
+    triggerCode,
+    templateCode,
+    priority: 'critical',
+    status: lastError ? 'failed' : 'sent',
+    to: uniqueEmails(to),
+    subject: shown.subject,
+    html: shown.html,
+    text: shown.text,
+    attempts: 1,
+    maxAttempts: 1,
+    // The queue must never retry the recorded copy: it has no working link.
+    nextAttemptAt: NO_MORE_ATTEMPTS,
+    sentAt: lastError ? null : new Date().toISOString(),
+    providerMessageId: String(info?.messageId || ''),
+    lastError,
+    meta,
+  });
+  return { sent: !lastError };
 }
 
 export async function verifySmtpConnection() {
@@ -841,6 +894,10 @@ export async function composeDirectEmail({
   const settings = await getEmailCenterSettings();
   if (!settings.enabled) {
     throw new Error('Email Centre processing is turned off. Turn it on under Email Centre Home first.');
+  }
+
+  if (!(await isEmailRuleOn('document-one-direct'))) {
+    throw new AppError('Direct emails are turned off in Email Centre > Notification rules', 400, 'EMAIL_RULE_OFF');
   }
 
   const displayName = String(recipientName || '').trim() || recipient;

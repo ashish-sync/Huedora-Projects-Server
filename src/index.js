@@ -15,11 +15,19 @@ import { configureSharpForLowMemory } from './storage/media/sharpConfig.js';
 
 configureSharpForLowMemory();
 
+function reportCrash(error) {
+  import('./modules/emailCenter/systemAlerts.js')
+    .then(({ recordCrash }) => recordCrash(error))
+    .catch(() => {});
+}
+
 process.on('uncaughtException', (err) => {
   console.error('[process] Uncaught Exception:', err);
+  reportCrash(err);
 });
 process.on('unhandledRejection', (reason, promise) => {
   console.error('[process] Unhandled Rejection at:', promise, 'reason:', reason);
+  reportCrash(reason);
 });
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -497,6 +505,9 @@ async function main() {
         console.log('[email-center] queue pump started on web process');
       })
       .catch((err) => console.warn('[email-center] failed to start:', err?.message || err));
+    import('./modules/emailCenter/systemAlerts.js')
+      .then(({ startSystemAlerts }) => startSystemAlerts())
+      .catch((err) => console.warn('[system-alert] failed to start:', err?.message || err));
     import('./modules/clientMis/clientMis.sender.js')
       .then(({ startClientMisSender }) => startClientMisSender())
       .catch((err) => console.error('[client-mis] failed to start:', err?.message || err));

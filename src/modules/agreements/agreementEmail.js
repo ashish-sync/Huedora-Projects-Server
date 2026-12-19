@@ -1,6 +1,7 @@
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import {
   getEmailCenterSettings,
+  isEmailRuleOn,
   isEmailTransportConfigured,
   processEmailQueue,
   queueEmail,
@@ -109,6 +110,9 @@ export async function emailAgreementDocument({
   const settings = await getEmailCenterSettings();
   if (!settings.enabled) {
     return { ok: false, skipped: true, reason: 'email_centre_disabled' };
+  }
+  if (!(await isEmailRuleOn('document-one-envelope'))) {
+    return { ok: false, skipped: true, reason: 'email_rule_off' };
   }
 
   const actionUrl = buildAgreementRecipientUrl(agreement);

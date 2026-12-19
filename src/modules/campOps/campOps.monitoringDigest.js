@@ -12,7 +12,7 @@ import {
 } from './campOps.monitoring.js';
 import { resolveCoordinatorStakeholders } from './campOps.coordinatorNotify.js';
 import { istDateTimeParts, istTodayIso } from './istTime.js';
-import { isEmailTransportConfigured, queueEmail } from '../emailCenter/emailCenter.service.js';
+import { isEmailRuleOn, isEmailTransportConfigured, queueEmail } from '../emailCenter/emailCenter.service.js';
 
 /** Send once after this hour IST (18:00). */
 export const MONITORING_DIGEST_HOUR_IST = 18;
@@ -298,6 +298,10 @@ export async function runCampMonitoringDigest({
 
   if (!isEmailTransportConfigured() && process.env.MONITORING_DIGEST_ALLOW_UNCONFIGURED !== 'true') {
     return { sent: false, skipped: true, reason: 'smtp_not_configured' };
+  }
+
+  if (!(await isEmailRuleOn(MONITORING_DIGEST_TRIGGER))) {
+    return { sent: false, skipped: true, reason: 'rule_off' };
   }
 
   const digest = await buildCampMonitoringDigest({ now });

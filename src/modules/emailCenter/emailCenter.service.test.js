@@ -10,6 +10,7 @@ import {
   composeDirectEmail,
   countEmailsSentToday,
   ensureEmailCenterDefaults,
+  ensureEmailQueuePump,
   processEmailQueue,
   queueEmail,
   renderEmailTemplate,
@@ -22,6 +23,14 @@ function setupStore() {
   configurePersistence({ backend: 'file', dataDirectory: dir });
   return dir;
 }
+
+// The first queued email starts the background sender. Let its first run finish here, so it cannot
+// send a test's emails before the test does.
+test.before(async () => {
+  setupStore();
+  ensureEmailQueuePump();
+  while ((await processEmailQueue()).skipped) await new Promise((resolve) => setTimeout(resolve, 5));
+});
 
 test('renderEmailTemplate interpolates seeded HTML and text', async () => {
   setupStore();
