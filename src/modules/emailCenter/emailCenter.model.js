@@ -65,6 +65,11 @@ export const EmailDelivery = defineCollection('email_deliveries', {
   to: [],
   cc: [],
   bcc: [],
+  /** Sender display name and reply address; blank uses the system ones. The From address never changes. */
+  fromName: '',
+  replyTo: '',
+  /** [{ id, filename, contentType, size }]; the files are in email_attachments until the email is sent. */
+  attachments: [],
   subject: '',
   html: '',
   text: '',
@@ -73,10 +78,18 @@ export const EmailDelivery = defineCollection('email_deliveries', {
   maxAttempts: 3,
   nextAttemptAt: null,
   scheduledFor: null,
+  /** For a dated email, such as a client MIS: never sent after this time. Blank keeps trying. */
+  expiresAt: null,
   sentAt: null,
+  /** Addresses the mail server refused although the email went to others. */
+  rejected: [],
   providerMessageId: '',
   lastError: '',
   meta: {},
   createdBy: null,
   updatedBy: null,
+});
+
+export const EmailAttachment = defineCollection('email_attachments', {
+  contentBase64: '',
 });

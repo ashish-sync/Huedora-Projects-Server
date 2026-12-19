@@ -65,7 +65,9 @@ const ALWAYS_COMPACT = new Set(['audit_logs', 'finance_commercial_documents', 'g
  */
 const NEVER_CACHE_COLLECTIONS = new Set([
   'audit_logs',
+  'client_mis_runs',
   'deletion_history',
+  'email_attachments',
   'geo_pin_codes',
   'finance_commercial_documents',
   'refresh_tokens',
@@ -619,6 +621,13 @@ export async function ensureListIndexes({ only = null } = {}) {
       ],
     },
   ];
+  specs.push({
+    name: 'client_mis_runs',
+    indexes: [
+      { key: { scheduleId: 1, startedAt: -1 }, name: 'list_schedule_started' },
+      { key: { status: 1 }, name: 'list_status' },
+    ],
+  });
   specs.push(...WHATSAPP_INDEX_SPECS);
   const results = [];
   for (const spec of specs) {
@@ -720,6 +729,26 @@ export async function upsertDocument(name, doc, { session = null, clearKeys = []
   else rows.push(plain);
   await saveCollection(name, rows);
   return plain;
+}
+
+/**
+ * Creates a document only if its _id is new, as one database step: of several callers, exactly one gets true.
+ */
+export async function insertDocumentOnce(name, doc) {
+  if (mode === 'mongo') {
+    if (!mongoDb) throw new Error('MongoDB persistence is not configured');
+    try {
+      await mongoDb.collection(collectionKey(name)).insertOne(clone(doc));
+      return true;
+    } catch (error) {
+      if (error?.code === 11000) return false;
+      throw error;
+    }
+  }
+  const rows = await loadCollection(name);
+  if (rows.some((row) => idsEqual(row._id, doc._id))) return false;
+  await upsertDocument(name, doc);
+  return true;
 }
 
 /** Batch upsert — merge each doc with the latest cached/persisted row (no silent field wipe). */

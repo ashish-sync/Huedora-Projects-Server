@@ -4,8 +4,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { configurePersistence } from '../../store/persistence.js';
-import { EmailCenterSettings, EmailDelivery } from './emailCenter.model.js';
+import { EmailAttachment, EmailCenterSettings, EmailDelivery } from './emailCenter.model.js';
 import {
+  MAX_ATTACHMENT_BYTES,
   composeDirectEmail,
   countEmailsSentToday,
   ensureEmailCenterDefaults,
@@ -349,4 +350,57 @@ test('composeDirectEmail queues contact mail through Email Centre', async () => 
   assert.match(delivery.html, /Thursday/);
 
   setEmailTransportFactoryForTests(null);
+});
+
+test('a queued email reaches its CC and BCC, with its file, sender name and reply address', async () => {
+  setupStore();
+  const saved = { ...process.env };
+  Object.assign(process.env, { EMAIL_SMTP_HOST: 'smtp.example', SMTP_PASS: 'test-only', EMAIL_SMTP_FROM: 'updates@tylo.example' });
+  const sent = [];
+  let online = false;
+  setEmailTransportFactoryForTests(() => ({
+    sendMail: async (mail) => {
+      if (!online) throw new Error('Server busy');
+      sent.push(mail);
+      return { messageId: 'm1' };
+    },
+  }));
+  try {
+    await ensureEmailCenterDefaults();
+    const settings = await EmailCenterSettings.findOne({ _id: 'default' });
+    settings.enabled = true;
+    await settings.save();
+    const content = Buffer.from('camp file');
+    const { deliveryId } = await queueEmail({
+      to: ['a@example.com'], cc: ['b@example.com'], bcc: ['c@example.com'], subject: 'MIS', html: '<p>Hi</p>',
+      fromName: 'Tylo Reports', replyTo: 'ops@example.com',
+      attachments: [{ filename: 'mis.xlsx', contentType: 'application/octet-stream', content }],
+    });
+    await processEmailQueue();
+    const retry = await EmailDelivery.findOne({ _id: deliveryId });
+    assert.equal(sent.length, 0);
+    assert.equal((await EmailAttachment.find({})).length, 1, 'the file waits for the retry');
+
+    online = true;
+    retry.nextAttemptAt = new Date(0).toISOString();
+    await retry.save();
+    await processEmailQueue();
+    assert.equal(sent.length, 1);
+    assert.deepEqual([sent[0].cc, sent[0].bcc], [['b@example.com'], ['c@example.com']]);
+    assert.deepEqual(sent[0].from, { name: 'Tylo Reports', address: 'updates@tylo.example' });
+    assert.equal(sent[0].replyTo, 'ops@example.com');
+    assert.deepEqual(sent[0].attachments[0].content, content);
+    const done = await EmailDelivery.findOne({ _id: deliveryId });
+    assert.equal(done.status, 'sent');
+    assert.equal(done.attachments[0].filename, 'mis.xlsx');
+    assert.equal((await EmailAttachment.find({})).length, 0, 'the file is removed once sent');
+
+    await assert.rejects(
+      queueEmail({ to: ['a@example.com'], attachments: [{ filename: 'big', content: Buffer.alloc(MAX_ATTACHMENT_BYTES + 1) }] }),
+      /too large/,
+    );
+  } finally {
+    setEmailTransportFactoryForTests(null);
+    process.env = saved;
+  }
 });

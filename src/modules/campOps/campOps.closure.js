@@ -193,6 +193,23 @@ export function buildClosureRemark({
   return remarks ? `${base} — ${remarks}` : base;
 }
 
+/**
+ * The closure as a client may read it: only what was picked from a list. Typed text is shown as "Others",
+ * also for older camps whose reason was saved as plain text.
+ * @param closureType 'Cancelled by Client', 'Cancelled by Tylo', 'Cancelled' or 'Refused'
+ */
+export function closureForClient(camp = {}, closureType = '') {
+  const type = normalizeClosureType(closureType);
+  const category = String(camp.closureReasonCategory || '').trim();
+  const picked = findClosureSubReason(type, category, normalizeClosureSubReason(camp.closureSubReason || camp.closureReasonCode));
+  const reason = !picked || closureSubReasonRequiresRemarks(picked.value) ? 'Others' : picked.label;
+  const source = String(camp.cancellationSource || '').trim();
+  return {
+    reason: [type, picked && category !== 'Other' ? category : '', reason].filter(Boolean).join(' · '),
+    source: !source || CANCELLATION_SOURCES.has(source) ? source : 'Others',
+  };
+}
+
 export function canCloseCampStatus(status) {
   return !['cancelled', 'rejected'].includes(String(status || '').trim());
 }

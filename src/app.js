@@ -40,6 +40,7 @@ import buzzRoutes from './modules/buzz/buzz.routes.js';
 import calendarRoutes from './modules/calendar/calendar.routes.js';
 import auditRoutes from './modules/audit/audit.routes.js';
 import emailCenterRoutes from './modules/emailCenter/emailCenter.routes.js';
+import clientMisRoutes from './modules/clientMis/clientMis.routes.js';
 import supportRoutes from './modules/support/support.routes.js';
 import supportAdminRoutes from './modules/support/support.admin.routes.js';
 import proofRoutes from './modules/proof/proof.routes.js';
@@ -257,6 +258,7 @@ export function createApp(options = {}) {
   app.use('/api/v1/calendar', calendarRoutes);
   app.use('/api/v1/audit-logs', auditRoutes);
   app.use('/api/v1/email-center', emailCenterRoutes);
+  app.use('/api/v1/client-mis', clientMisRoutes);
   app.use('/api/v1/imports', importRoutes);
   app.use('/api/v1/camps', campRoutes);
   app.use('/api/v1/camp-ops', campOpsRoutes);

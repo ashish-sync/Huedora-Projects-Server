@@ -29,6 +29,7 @@ import {
   revokeClientOneAccess,
   updateClientOneAccessFeatures,
 } from '../clientOne/clientOne.service.js';
+import { schedulesForProgramme } from '../clientMis/clientMis.service.js';
 import { assertValidEmail, assertValidPhone } from '../../utils/identityNormalize.js';
 import { idsEqual } from '../../utils/entityIds.js';
 import { sendExcel, sendCsv } from '../../utils/excelExport.js';
@@ -5179,6 +5180,19 @@ router.get(
     // One-time promote of legacy program billing/brand onto the Client company.
     client = await ensureClientFixedFieldsHydrated(client, row);
     res.json({ data: serializeClientMaster(row, client) });
+  })
+);
+
+/** When this programme's client gets its MIS email (set up in Email Centre). Timing only, no addresses. */
+router.get(
+  '/client-masters/:id/mis-schedules',
+  canReadClientMaster,
+  asyncHandler(async (req, res) => {
+    const row = await CampOpsClientMaster.findOne({ _id: req.params.id, isDeleted: false });
+    if (!row) throw new AppError('Client master not found', 404, 'NOT_FOUND');
+    await assertClientIdAccess(req.user, row.clientId);
+    await assertClientMasterAccess(req.user, row);
+    res.json({ data: await schedulesForProgramme(row) });
   })
 );
 

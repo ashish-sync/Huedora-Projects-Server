@@ -497,6 +497,9 @@ async function main() {
         console.log('[email-center] queue pump started on web process');
       })
       .catch((err) => console.warn('[email-center] failed to start:', err?.message || err));
+    import('./modules/clientMis/clientMis.sender.js')
+      .then(({ startClientMisSender }) => startClientMisSender())
+      .catch((err) => console.error('[client-mis] failed to start:', err?.message || err));
     import('./modules/imports/streaming/tempUpload.js')
       .then(({ cleanupStaleImportTemps }) => {
         cleanupStaleImportTemps();

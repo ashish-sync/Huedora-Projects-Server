@@ -1,9 +1,16 @@
 import nodemailer from 'nodemailer';
 import { getSystemEmailIdentity } from '../../config/systemEmail.js';
-import { getMongoDb, getPersistenceMode, mongoCollectionName } from '../../store/persistence.js';
+import {
+  deleteDocument,
+  getMongoDb,
+  getPersistenceMode,
+  mongoCollectionName,
+  queryCollection,
+} from '../../store/persistence.js';
 import { writeAudit } from '../../utils/audit.js';
 import { AppError } from '../../utils/helpers.js';
 import {
+  EmailAttachment,
   EmailCenterSettings,
   EmailDelivery,
   EmailTemplate,
@@ -16,9 +23,14 @@ const EMAIL_LEVELS = ['critical', 'important', 'routine'];
 const EMAIL_MODES = ['immediate', 'digest', 'disabled'];
 const DIGEST_CADENCES = ['daily', 'weekly', 'monthly'];
 const MAX_QUEUE_ATTEMPTS = 3;
+/** Most mail servers refuse emails over about 10 MB, and a file grows by a third when emailed. */
+export const MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024;
+const ATTACHMENT_KEEP_MS = 30 * 24 * 60 * 60_000;
 const CLEARABLE_STATUSES = ['queued', 'sent', 'failed'];
 /** A claim older than this was left by a crashed sender, so the email can be deleted. */
 const STALE_CLAIM_MS = 15 * 60_000;
+/** When an email that will not be tried again is next due. */
+export const NO_MORE_ATTEMPTS = '9999-12-31T00:00:00.000Z';
 const QUEUE_POLL_MS = Math.max(10_000, Number(process.env.EMAIL_QUEUE_POLL_MS) || 60_000);
 
 let pumpTimer = null;
@@ -299,12 +311,56 @@ export async function renderEmailTemplate(templateCode, payload = {}) {
   };
 }
 
+/** Saves files for a waiting email and returns what the email record keeps about them. */
+async function storeAttachments(files = []) {
+  if (!files.length) return [];
+  const total = files.reduce((sum, file) => sum + file.content.length, 0);
+  if (total > MAX_ATTACHMENT_BYTES) {
+    throw new AppError('The attached files are too large to email', 400, 'ATTACHMENT_TOO_LARGE');
+  }
+  await purgeOldAttachments();
+  const saved = [];
+  for (const { filename, contentType, content } of files) {
+    const row = await EmailAttachment.create({ contentBase64: Buffer.from(content).toString('base64') });
+    saved.push({ id: row._id, filename, contentType, size: content.length });
+  }
+  return saved;
+}
+
+async function removeAttachments(attachments = []) {
+  for (const { id } of attachments || []) await deleteDocument('email_attachments', id);
+}
+
+/** Files of emails that were cleared or never went out. */
+async function purgeOldAttachments(now = Date.now()) {
+  const { data } = await queryCollection('email_attachments', {
+    filter: { createdAt: { $lt: new Date(now - ATTACHMENT_KEEP_MS).toISOString() } },
+    projection: { _id: 1 },
+    count: false,
+  });
+  await removeAttachments((data || []).map((row) => ({ id: row._id })));
+}
+
+/** An email is never sent without its file: a missing one is an error. */
+async function loadAttachments(attachments = []) {
+  const files = [];
+  for (const { id, filename, contentType } of attachments || []) {
+    const row = await EmailAttachment.findOne({ _id: id });
+    if (!row?.contentBase64) throw new Error(`The attached file ${filename} is no longer available`);
+    files.push({ filename, contentType, content: Buffer.from(row.contentBase64, 'base64') });
+  }
+  return files;
+}
+
 export async function queueEmail({
   triggerCode = '',
   templateCode = '',
   to = [],
   cc = [],
   bcc = [],
+  fromName = '',
+  replyTo = '',
+  attachments = [],
   subject = '',
   html = '',
   text = '',
@@ -312,6 +368,7 @@ export async function queueEmail({
   dedupeKey = '',
   priority = 'important',
   scheduledFor = null,
+  expiresAt = null,
   meta = {},
   actor = null,
 } = {}) {
@@ -336,6 +393,7 @@ export async function queueEmail({
     rendered = await renderEmailTemplate(templateCode, payload);
   }
 
+  const storedAttachments = await storeAttachments(attachments);
   const row = await EmailDelivery.create({
     triggerCode: String(triggerCode || '').trim(),
     templateCode: String(templateCode || '').trim(),
@@ -345,6 +403,9 @@ export async function queueEmail({
     to: recipients,
     cc: uniqueEmails(cc),
     bcc: uniqueEmails(bcc),
+    fromName: String(fromName || '').trim(),
+    replyTo: normalizeEmail(replyTo),
+    attachments: storedAttachments,
     subject: String(rendered.subject || subject || '').trim(),
     html: String(rendered.html || html || ''),
     text: String(rendered.text || text || ''),
@@ -353,6 +414,7 @@ export async function queueEmail({
     maxAttempts: MAX_QUEUE_ATTEMPTS,
     nextAttemptAt: scheduledFor || new Date().toISOString(),
     scheduledFor: scheduledFor || null,
+    expiresAt: expiresAt || null,
     meta: meta && typeof meta === 'object' ? meta : {},
     createdBy: actor?._id || actor?.id || null,
     updatedBy: actor?._id || actor?.id || null,
@@ -370,16 +432,21 @@ export async function countEmailsSentToday(now = new Date()) {
   });
 }
 
-export async function sendNow({ to, subject, html, text, replyTo } = {}) {
+export async function sendNow({
+  to, cc = [], bcc = [], subject, html, text, replyTo, fromName = '', attachments = [],
+} = {}) {
   if (!isEmailTransportConfigured()) {
     throw new Error('SMTP is not fully configured');
   }
   const identity = getSystemEmailIdentity();
   const transport = getTransport();
   return transport.sendMail({
-    from: identity.from,
+    from: fromName ? { name: fromName, address: identity.fromEmail } : identity.from,
     replyTo: replyTo || identity.replyTo,
     to,
+    ...(cc?.length ? { cc } : {}),
+    ...(bcc?.length ? { bcc } : {}),
+    ...(attachments?.length ? { attachments } : {}),
     subject,
     html,
     text,
@@ -402,6 +469,9 @@ function createClaimToken() {
 async function claimDueDeliveries(limit = 20) {
   const mode = getPersistenceMode();
   const nowIso = new Date().toISOString();
+  // A dated email still waiting but claimed long ago: the server restarted before sending it ('sending' starts later).
+  // Undated ones left behind stay put, so old mail never goes out by surprise.
+  const staleIso = new Date(Date.now() - STALE_CLAIM_MS).toISOString();
   if (mode === 'mongo') {
     const db = getMongoDb();
     if (!db) return [];
@@ -424,6 +494,7 @@ async function claimDueDeliveries(limit = 20) {
               $or: [
                 { claimToken: null },
                 { claimToken: { $exists: false } },
+                { claimedAt: { $lt: staleIso }, expiresAt: { $ne: null } },
               ],
             },
           ],
@@ -456,7 +527,7 @@ async function claimDueDeliveries(limit = 20) {
   const due = [];
   for (const row of rows) {
     if (row.nextAttemptAt && row.nextAttemptAt > nowIso) continue;
-    if (row.claimToken) continue;
+    if (row.claimToken && !(row.expiresAt && row.claimedAt < staleIso)) continue;
     row.claimToken = createClaimToken();
     row.claimedAt = nowIso;
     await row.save();
@@ -465,9 +536,24 @@ async function claimDueDeliveries(limit = 20) {
   return due;
 }
 
+/** Puts an email back for later, or gives up on a dated one that is out of attempts or would go out too late. */
+async function putBack(row, { status, nextAttemptAt }) {
+  const giveUp = row.expiresAt && (status === 'failed' || nextAttemptAt > row.expiresAt);
+  row.status = giveUp ? 'failed' : status;
+  row.nextAttemptAt = giveUp ? NO_MORE_ATTEMPTS : nextAttemptAt;
+  row.claimToken = null;
+  row.claimedAt = null;
+  await row.save({ clearKeys: ['claimToken', 'claimedAt'] });
+}
+
 async function sendDelivery(row) {
   const info = await sendNow({
     to: row.to,
+    cc: row.cc,
+    bcc: row.bcc,
+    fromName: row.fromName,
+    replyTo: row.replyTo,
+    attachments: await loadAttachments(row.attachments),
     subject: row.subject,
     html: row.html,
     text: row.text,
@@ -475,11 +561,14 @@ async function sendDelivery(row) {
   row.status = 'sent';
   row.sentAt = new Date().toISOString();
   row.providerMessageId = String(info?.messageId || '');
+  row.rejected = uniqueEmails(info?.rejected || []);
   row.lastError = '';
   row.claimToken = null;
   row.claimedAt = null;
   row.updatedBy = 'system:email-queue';
   await row.save({ clearKeys: ['claimToken', 'claimedAt'] });
+  // The email is out: a failure to tidy up must not make it look unsent and go out twice.
+  await removeAttachments(row.attachments).catch(() => {});
   return row;
 }
 
@@ -497,37 +586,33 @@ export async function processEmailQueue({ limit = 20 } = {}) {
     let deferred = 0;
     const todayCount = await countEmailsSentToday();
     let remaining = Math.max(0, settings.dailyQuota - todayCount);
-    const nowIso = new Date().toISOString();
 
     for (const row of rows) {
+      // Another process may have taken over a claim this old.
+      if (row.expiresAt && Date.now() - Date.parse(row.claimedAt) > STALE_CLAIM_MS) continue;
+      if (row.expiresAt && row.expiresAt < new Date().toISOString()) {
+        row.lastError = row.lastError || 'Not sent in time';
+        await putBack(row, { status: 'failed', nextAttemptAt: row.expiresAt });
+        failed += 1;
+        continue;
+      }
       if (!settings.enabled) {
-        row.status = 'queued';
         row.lastError = 'Email Centre disabled';
-        row.nextAttemptAt = utcTomorrowStartIso();
-        row.claimToken = null;
-        row.claimedAt = null;
-        await row.save({ clearKeys: ['claimToken', 'claimedAt'] });
+        await putBack(row, { status: 'queued', nextAttemptAt: utcTomorrowStartIso() });
         deferred += 1;
         continue;
       }
       if (!isEmailTransportConfigured()) {
-        row.status = 'failed';
         row.lastError = 'SMTP not configured';
         row.attempts = Number(row.attempts || 0) + 1;
-        row.claimToken = null;
-        row.claimedAt = null;
-        await row.save({ clearKeys: ['claimToken', 'claimedAt'] });
+        await putBack(row, { status: 'failed', nextAttemptAt: row.nextAttemptAt });
         failed += 1;
         processed += 1;
         continue;
       }
       if (remaining <= 0) {
-        row.status = 'queued';
         row.lastError = 'Daily quota reached';
-        row.nextAttemptAt = utcTomorrowStartIso();
-        row.claimToken = null;
-        row.claimedAt = null;
-        await row.save({ clearKeys: ['claimToken', 'claimedAt'] });
+        await putBack(row, { status: 'queued', nextAttemptAt: utcTomorrowStartIso() });
         deferred += 1;
         continue;
       }
@@ -542,15 +627,10 @@ export async function processEmailQueue({ limit = 20 } = {}) {
         remaining -= 1;
       } catch (error) {
         row.lastError = String(error?.message || error).slice(0, 500);
-        row.status = row.attempts >= Math.max(1, Number(row.maxAttempts || MAX_QUEUE_ATTEMPTS))
-          ? 'failed'
-          : 'queued';
-        row.nextAttemptAt = row.status === 'failed'
-          ? utcTomorrowStartIso()
-          : new Date(Date.now() + row.attempts * 15 * 60 * 1000).toISOString();
-        row.claimToken = null;
-        row.claimedAt = null;
-        await row.save({ clearKeys: ['claimToken', 'claimedAt'] });
+        const outOfAttempts = row.attempts >= Math.max(1, Number(row.maxAttempts || MAX_QUEUE_ATTEMPTS));
+        await putBack(row, outOfAttempts
+          ? { status: 'failed', nextAttemptAt: utcTomorrowStartIso() }
+          : { status: 'queued', nextAttemptAt: new Date(Date.now() + row.attempts * 15 * 60 * 1000).toISOString() });
         failed += 1;
       }
     }
@@ -637,6 +717,12 @@ async function softDeleteDeliveries(filter, { actorId, reason }) {
     return result.modifiedCount;
   }
   return (await EmailDelivery.updateMany(guarded, update)).modifiedCount;
+}
+
+/** Takes back emails that have not started sending yet. */
+export async function cancelQueuedEmails(ids = [], { actor = null, reason = '' } = {}) {
+  if (!ids.length) return 0;
+  return softDeleteDeliveries({ _id: { $in: ids }, status: 'queued' }, { actorId: actor?._id || actor?.id || null, reason });
 }
 
 /** Clears every waiting, sent or failed email from Email Centre. */
