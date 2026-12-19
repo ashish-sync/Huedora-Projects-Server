@@ -89,6 +89,13 @@ function formatTimeFrameRange(startTime = '', endTime = '') {
   return start || end || '';
 }
 
+/** Cancel form Source; "Others" carries the typed detail, e.g. "Others - SMS". */
+function formatCancellationSource(camp = {}) {
+  const source = String(camp.cancellationSource || '').trim();
+  const other = String(camp.cancellationSourceOther || '').trim();
+  return source === 'Others' && other ? `${source} - ${other}` : source;
+}
+
 function countExecutionDocs(docs = [], targetType) {
   return docs.filter((doc) => normalizeExecutionDocType(doc?.docType) === targetType).length;
 }
@@ -147,6 +154,9 @@ export function prepareCampForFullExport(camp = {}) {
     timeFrameRange: formatTimeFrameRange(enriched.startTime, enriched.endTime),
     cancelledByLabel: CANCELLED_BY_LABELS[enriched.cancelledBy] || enriched.cancelledBy || '',
     cancelledAt: formatExportDate(enriched.cancelledAt),
+    cancelledDate: enriched.cancelledAt ? formatDate(new Date(enriched.cancelledAt)) : '',
+    cancelledTime: enriched.cancelledAt ? formatExportTime(new Date(enriched.cancelledAt)) : '',
+    cancellationSourceLabel: formatCancellationSource(enriched),
     durationHours: formatDurationHhMm(enriched.durationHours ?? derived.durationHours),
     totalHours: formatDurationHhMm(derived.totalHours ?? enriched.totalHours),
     extraHours: formatDurationHhMm(derived.extraHours ?? enriched.extraHours),

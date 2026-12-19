@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { prepareCampForFullExport } from './campFullExport.js';
+import { buildCampFullExportRow, campFullExportHeaders, prepareCampForFullExport } from './campFullExport.js';
 
 describe('campFullExport date/time standards', () => {
   it('exports dates as DD-MM-YYYY and times as hh:mm AM/PM', () => {
@@ -56,6 +56,32 @@ describe('campFullExport date/time standards', () => {
     });
     assert.equal(byClient.cancelledByLabel, 'Client');
     assert.match(String(byClient.cancelledAt), /^19-08-2026/);
+  });
+
+  it('exports When Cancelled? Date, Time and Source right after the remark', () => {
+    const headers = campFullExportHeaders();
+    const at = headers.indexOf('Cancellation / Refusal Remark');
+    assert.deepEqual(headers.slice(at + 1, at + 4), [
+      'When Cancelled? - Date',
+      'When Cancelled? - Time',
+      'When Cancelled? - Source',
+    ]);
+    const cells = (camp) => buildCampFullExportRow({ campDate: '2026-12-05', ...camp }).slice(at, at + 4);
+
+    // 20:00 UTC is already the next day in IST
+    assert.deepEqual(cells({
+      status: 'cancelled',
+      cancellationReason: 'Client Cancelled',
+      cancelledAt: '2026-12-05T20:00:00.000Z',
+      cancellationSource: 'Email',
+    }), ['Client Cancelled', '06-12-2026', '01:30 AM', 'Email']);
+    assert.equal(cells({
+      status: 'cancelled',
+      cancelledAt: '2026-12-05T09:00:00.000Z',
+      cancellationSource: 'Others',
+      cancellationSourceOther: 'SMS',
+    })[3], 'Others - SMS');
+    assert.deepEqual(cells({ status: 'approved' }), ['', '', '', '']);
   });
 
   it('maps soft-delete fields for Excel Deleted columns', () => {
