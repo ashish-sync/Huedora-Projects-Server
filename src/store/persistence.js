@@ -548,7 +548,9 @@ export async function ensureListIndexes({ only = null } = {}) {
           unique: true,
           blocking: false,
           partialFilterExpression: {
-            isDeleted: { $ne: true },
+            // Partial indexes reject $ne. null also covers old profiles saved without isDeleted,
+            // which the app treats as live. ($in here needs MongoDB 6.0+.)
+            isDeleted: { $in: [false, null] },
             documentCode: { $type: 'string', $gt: '' },
           },
         },
