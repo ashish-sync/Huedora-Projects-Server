@@ -22,6 +22,7 @@ const PUBLIC_ROUTE_FILES = new Set([
   'clientOne.routes.js', // Client One PIN session (public)
   'campOps.whatsapp.routes.js', // webhook
   'whatsappWebhook.routes.js', // Meta webhook — HMAC-signed, no session (WhatsApp Centre ADR-005)
+  'breaksHelper.routes.js', // Windows helper — signs in with the approved PC's own key
   'file.routes.js', // signed JWT file links + authenticate on path catch-all
   // Public support intake (POST /requests + ticket lookup). Admin triage lives in support.admin.routes.js.
   'support.routes.js',
