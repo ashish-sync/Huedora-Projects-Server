@@ -14,7 +14,7 @@ import {
 } from '../../store/persistence.js';
 import { hardDeleteCampsByCampaignTypeExact } from '../../utils/hardDeleteCampsByCampaignTypeOnBoot.js';
 import { createCampEnsuringNoDuplicate } from './campDuplicate.js';
-import { allocateCampId, dedupeDuplicateCampIds, inventoryCampIds } from './campIdSequence.js';
+import { allocateCampId, assignMissingCampIds, dedupeDuplicateCampIds, inventoryCampIds } from './campIdSequence.js';
 // A second copy of the module has its own in-memory locks, like a second server process
 import * as otherProcess from './campIdSequence.js?process=2';
 import { restoreCampById } from './campLifecycle.js';
@@ -172,4 +172,21 @@ test('concurrent creations that arrive with the same ID end up with different ID
   assert.equal(new Set(created.map((c) => c.campId)).size, 5);
   assert.equal(await camps.countDocuments({}), 5);
   assert.equal(Number((await counters.findOne({ _id: 'campOps.campId.202707' })).seq), 5);
+});
+
+test('camps with no Camp ID are given one, and no longer stop the database enforcing uniqueness', async () => {
+  await freshDb([
+    { _id: 'm1', campDate: '2027-08-03', isDeleted: false, doctorName: 'Dr A' },
+    { _id: 'm2', campId: '', campDate: '2027-08-04', isDeleted: true },
+    { _id: 'm3', campId: null, campDate: '2027-08-05', isDeleted: false },
+    { _id: 'has', campId: '27-08-0007', campDate: '2027-08-01', isDeleted: false },
+  ]);
+  assert.equal((await assignMissingCampIds({ apply: true })).changes.every((c) => !c.applied), true, 'needs the gate');
+  assert.equal((await inventoryCampIds()).missingCampId, 3);
+
+  await withDedupGate(() => assignMissingCampIds({ apply: true }));
+  assert.deepEqual((await camps.distinct('campId')).sort(), ['27-08-0007', '27-08-0008', '27-08-0009', '27-08-0010']);
+  assert.equal((await camps.findOne({ _id: 'm1' })).doctorName, 'Dr A');
+  await ensureListIndexes();
+  assert.equal(reportedMissing(), false);
 });

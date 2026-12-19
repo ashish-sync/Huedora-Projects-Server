@@ -545,3 +545,42 @@ export async function dedupeDuplicateCampIds({
     changes,
   };
 }
+
+/**
+ * Gives camps that have no Camp ID a new one. Two or more of them would keep uniq_campId from being
+ * built, because the index counts "no ID" as a value. Same gate as the dedupe; dry-run by default.
+ */
+export async function assignMissingCampIds({ apply = false, actorId = 'script:camp-id-dedup' } = {}) {
+  const shouldApply = Boolean(apply) && String(process.env.TYLO_CAMP_ID_DEDUP || '') === '1';
+  const { data: rows } = await queryCollection('camp_ops_camps', {
+    filter: {},
+    projection: { _id: 1, campId: 1, campDate: 1, createdAt: 1, isDeleted: 1 },
+  });
+  const missing = (rows || []).filter((row) => !String(row.campId || '').trim());
+  const changes = [];
+  for (const row of missing) {
+    const change = { _id: row._id, to: '(pending allocate)', isDeleted: row.isDeleted === true, applied: false };
+    changes.push(change);
+    if (!shouldApply) continue;
+    const campId = await allocateCampId(row.campDate || row.createdAt || new Date());
+    await upsertDocument('camp_ops_camps', { _id: row._id, campId, updatedAt: new Date().toISOString() });
+    change.to = campId;
+    change.applied = true;
+    try {
+      const { writeAudit } = await import('../../utils/audit.js');
+      await writeAudit({
+        actorId,
+        actorType: 'SYSTEM',
+        action: 'camp_ops.camp_id_assigned',
+        entityType: 'camp_ops_camp',
+        entityId: row._id,
+        before: { campId: '' },
+        after: { campId },
+        message: `Camp without a Camp ID was given ${campId}`,
+      });
+    } catch {
+      /* audit must not block remediation */
+    }
+  }
+  return { changes };
+}
