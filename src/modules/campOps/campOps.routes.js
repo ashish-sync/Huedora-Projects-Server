@@ -238,6 +238,8 @@ import { getRequestStageBlockers, assertRequestStageComplete } from './campOps.r
 import { assertHistoricalCampDatesAllowed, assertRequestDateNotFuture, localTodayIso } from './campDatePolicy.js';
 import { istTodayIso } from './istTime.js';
 import { attachClientCodesToMonitoringCamps, buildMonitoringPayload } from './campOps.monitoring.js';
+import { MONITORING_EXPORT_HEADERS, monitoringExportRow } from './campOps.monitoringExport.js';
+import { MAX_CAMP_EXPORT_ROWS } from '../../utils/spreadsheetLimits.js';
 import {
   buildCampMonitoringDigest,
   runCampMonitoringDigest,
@@ -1270,98 +1272,99 @@ router.get(
 
 const MONITORING_MAX_RANGE_DAYS = 31;
 const MONITORING_MAX_CAMPS = 2000;
+const MONITORING_EXPORT_MAX_RANGE_DAYS = 366;
 
 /**
- * Camp Monitoring (Sab Theek?) — same-day IST register with GPS/selfie/punctuality projection.
+ * Camps of the requested IST dates that this person may see, filtered as on the Sab Theek page.
+ * The page and its Excel export both use this, so they always agree.
  * Read-only; reuses existing camp fields (no duplicate records).
  */
-router.get(
-  '/monitoring/today',
-  canRead,
-  asyncHandler(async (req, res) => {
-    const today = istTodayIso();
-    // Optional IST date range (YYYY-MM-DD); defaults to today. Capped so one poll stays light.
-    const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(trimStr(v)) ? trimStr(v) : '');
-    let dateFrom = isoDay(req.query.dateFrom) || today;
-    let dateTo = isoDay(req.query.dateTo) || dateFrom;
-    if (dateTo < dateFrom) [dateFrom, dateTo] = [dateTo, dateFrom];
-    const spanDays = Math.round((Date.parse(`${dateTo}T00:00:00Z`) - Date.parse(`${dateFrom}T00:00:00Z`)) / 86400000) + 1;
-    if (spanDays > MONITORING_MAX_RANGE_DAYS) {
-      throw new AppError(
-        `Pick a date range of up to ${MONITORING_MAX_RANGE_DAYS} days`,
-        400,
-        'VALIDATION_ERROR',
-      );
-    }
-    const baseFilter = await scopeCampFilter(req, {
+async function loadMonitoring(req, { maxDays, maxCamps, maxTimeMs }) {
+  const today = istTodayIso();
+  // Optional IST date range (YYYY-MM-DD); defaults to today. Capped so one poll stays light.
+  const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(trimStr(v)) ? trimStr(v) : '');
+  let dateFrom = isoDay(req.query.dateFrom) || today;
+  let dateTo = isoDay(req.query.dateTo) || dateFrom;
+  if (dateTo < dateFrom) [dateFrom, dateTo] = [dateTo, dateFrom];
+  const spanDays = Math.round((Date.parse(`${dateTo}T00:00:00Z`) - Date.parse(`${dateFrom}T00:00:00Z`)) / 86400000) + 1;
+  if (spanDays > maxDays) {
+    throw new AppError(
+      `Pick a date range of up to ${maxDays} days`,
+      400,
+      'VALIDATION_ERROR',
+    );
+  }
+  const baseFilter = await scopeCampFilter(req, {
+    isDeleted: false,
+    campDate: dateFrom === dateTo ? dateFrom : { $gte: dateFrom, $lte: dateTo },
+  });
+  // Lean select — skip executionDocuments (large) and skip per-camp selfie heal
+  // (heal does disk/registry scans and was timing out this poll endpoint).
+  const camps = await CampOpsCamp.find(baseFilter)
+    .select([
+      '_id',
+      'campId',
+      'campDate',
+      'startTime',
+      'clientId',
+      'clientName',
+      'programName',
+      'division',
+      'campaignType',
+      'campaignName',
+      'campName',
+      'city',
+      'state',
+      'hcwContactId',
+      'hcwName',
+      'hcwCategory',
+      'doctorName',
+      'assignmentStatus',
+      'assignmentDecision',
+      'status',
+      'executionStatus',
+      'latitude',
+      'longitude',
+      'inTime',
+      'inTimeSelfieUrl',
+      'executorGps',
+      'isDeleted',
+    ].join(' '))
+    .limit(maxCamps + 1)
+    .maxTime(maxTimeMs);
+
+  if (req.destroyed) return null;
+  const truncated = (camps || []).length > maxCamps;
+
+  const raw = (camps || []).slice(0, maxCamps).map((row) => (row?.toObject ? row.toObject() : row));
+  const clientIds = [
+    ...new Set(raw.map((camp) => normalizeClientId(camp.clientId)).filter(Boolean)),
+  ];
+  let clients = [];
+  if (clientIds.length) {
+    clients = await CampOpsClient.find({
       isDeleted: false,
-      campDate: dateFrom === dateTo ? dateFrom : { $gte: dateFrom, $lte: dateTo },
-    });
-    // Lean select — skip executionDocuments (large) and skip per-camp selfie heal
-    // (heal does disk/registry scans and was timing out this poll endpoint).
-    const camps = await CampOpsCamp.find(baseFilter)
-      .select([
-        '_id',
-        'campId',
-        'campDate',
-        'startTime',
-        'clientId',
-        'clientName',
-        'programName',
-        'division',
-        'campaignType',
-        'campaignName',
-        'campName',
-        'city',
-        'state',
-        'hcwContactId',
-        'hcwName',
-        'hcwCategory',
-        'doctorName',
-        'assignmentStatus',
-        'assignmentDecision',
-        'status',
-        'executionStatus',
-        'latitude',
-        'longitude',
-        'inTime',
-        'inTimeSelfieUrl',
-        'executorGps',
-        'isDeleted',
-      ].join(' '))
-      .limit(MONITORING_MAX_CAMPS)
-      .maxTime(8000);
-
-    if (req.destroyed || res.writableEnded) return;
-    const truncated = (camps || []).length >= MONITORING_MAX_CAMPS;
-
-    const raw = (camps || []).map((row) => (row?.toObject ? row.toObject() : row));
-    const clientIds = [
-      ...new Set(raw.map((camp) => normalizeClientId(camp.clientId)).filter(Boolean)),
-    ];
-    let clients = [];
-    if (clientIds.length) {
-      clients = await CampOpsClient.find({
-        isDeleted: false,
-        _id: { $in: clientIds },
-      }).select('_id name code clientCode');
-    }
-    attachClientCodesToMonitoringCamps(raw, clients);
-    const missingNames = [
-      ...new Set(
-        raw
-          .filter((camp) => !trimStr(camp.clientCode) && trimStr(camp.clientName))
-          .map((camp) => trimStr(camp.clientName)),
-      ),
-    ];
-    if (missingNames.length) {
-      const byName = await CampOpsClient.find({
-        isDeleted: false,
-        name: { $in: missingNames },
-      }).select('_id name code clientCode');
-      if (byName?.length) attachClientCodesToMonitoringCamps(raw, byName);
-    }
-    const payload = buildMonitoringPayload(raw, {
+      _id: { $in: clientIds },
+    }).select('_id name code clientCode');
+  }
+  attachClientCodesToMonitoringCamps(raw, clients);
+  const missingNames = [
+    ...new Set(
+      raw
+        .filter((camp) => !trimStr(camp.clientCode) && trimStr(camp.clientName))
+        .map((camp) => trimStr(camp.clientName)),
+    ),
+  ];
+  if (missingNames.length) {
+    const byName = await CampOpsClient.find({
+      isDeleted: false,
+      name: { $in: missingNames },
+    }).select('_id name code clientCode');
+    if (byName?.length) attachClientCodesToMonitoringCamps(raw, byName);
+  }
+  return {
+    truncated,
+    ...buildMonitoringPayload(raw, {
       now: new Date(),
       dateFrom,
       dateTo,
@@ -1374,7 +1377,21 @@ router.get(
         selfie: trimStr(req.query.selfie || req.query.selfieStatus),
         location: trimStr(req.query.location || req.query.locationStatus),
       },
+    }),
+  };
+}
+
+/** Camp Monitoring (Sab Theek?) — register with GPS/selfie/punctuality projection; today by default. */
+router.get(
+  '/monitoring/today',
+  canRead,
+  asyncHandler(async (req, res) => {
+    const payload = await loadMonitoring(req, {
+      maxDays: MONITORING_MAX_RANGE_DAYS,
+      maxCamps: MONITORING_MAX_CAMPS,
+      maxTimeMs: 8000,
     });
+    if (!payload || res.writableEnded) return;
 
     const rows = payload.rows.map((row) => ({
       ...row,
@@ -1387,11 +1404,43 @@ router.get(
         date: payload.date,
         dateFrom: payload.dateFrom,
         dateTo: payload.dateTo,
-        truncated,
+        truncated: payload.truncated,
         summary: payload.summary,
         rows,
       },
     });
+  }),
+);
+
+/** The same register as an Excel file, for up to a year of camps. */
+router.get(
+  '/monitoring/export',
+  canRead,
+  asyncHandler(async (req, res) => {
+    const payload = await loadMonitoring(req, {
+      maxDays: MONITORING_EXPORT_MAX_RANGE_DAYS,
+      maxCamps: MAX_CAMP_EXPORT_ROWS,
+      maxTimeMs: 20000,
+    });
+    if (!payload || res.writableEnded) return;
+    // Never hand over a file that silently misses camps.
+    if (payload.truncated) {
+      throw new AppError(
+        `These dates have more than ${MAX_CAMP_EXPORT_ROWS.toLocaleString('en-IN')} camps. Pick a shorter date range.`,
+        400,
+        'VALIDATION_ERROR',
+      );
+    }
+    if (!payload.rows.length) {
+      throw new AppError('No camps found for these dates and filters', 404, 'NOT_FOUND');
+    }
+    sendExcel(
+      res,
+      `Sab_Theek_${payload.dateFrom}_to_${payload.dateTo}.xlsx`,
+      MONITORING_EXPORT_HEADERS,
+      payload.rows.map(monitoringExportRow),
+      { sheetName: 'Sab Theek' },
+    );
   }),
 );
 
