@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import { getSystemEmailIdentity } from '../../config/systemEmail.js';
 import { getMongoDb, getPersistenceMode, mongoCollectionName } from '../../store/persistence.js';
 import { writeAudit } from '../../utils/audit.js';
+import { AppError } from '../../utils/helpers.js';
 import {
   EmailCenterSettings,
   EmailDelivery,
@@ -15,6 +16,9 @@ const EMAIL_LEVELS = ['critical', 'important', 'routine'];
 const EMAIL_MODES = ['immediate', 'digest', 'disabled'];
 const DIGEST_CADENCES = ['daily', 'weekly', 'monthly'];
 const MAX_QUEUE_ATTEMPTS = 3;
+const CLEARABLE_STATUSES = ['queued', 'sent', 'failed'];
+/** A claim older than this was left by a crashed sender, so the email can be deleted. */
+const STALE_CLAIM_MS = 15 * 60_000;
 const QUEUE_POLL_MS = Math.max(10_000, Number(process.env.EMAIL_QUEUE_POLL_MS) || 60_000);
 
 let pumpTimer = null;
@@ -317,10 +321,10 @@ export async function queueEmail({
     return { queued: false, skipped: true, reason: 'missing_recipients' };
   }
   if (dedupeKey) {
+    // Cleared emails still count: deleting a sent or waiting email must not make it go out again.
     const duplicate = await EmailDelivery.findOne({
       dedupeKey,
       status: { $in: ['queued', 'sending', 'sent'] },
-      isDeleted: false,
     });
     if (duplicate) {
       return { queued: false, duplicate: true, deliveryId: duplicate._id };
@@ -359,10 +363,10 @@ export async function queueEmail({
 
 export async function countEmailsSentToday(now = new Date()) {
   const start = utcDayStartIso(now);
+  // Includes cleared emails: they were sent, so they still use up the daily limit.
   return EmailDelivery.countDocuments({
     status: 'sent',
     sentAt: { $gte: start },
-    isDeleted: false,
   });
 }
 
@@ -567,12 +571,13 @@ export function ensureEmailQueuePump() {
 }
 
 export async function getEmailCenterOverview() {
-  const [settings, templates, triggers, queued, failed, sentToday, recentFailures, recentQueue] = await Promise.all([
+  const [settings, templates, triggers, queued, failed, sent, sentToday, recentFailures, recentQueue] = await Promise.all([
     getEmailCenterSettings(),
     listEmailTemplates(),
     listEmailTriggers(),
     EmailDelivery.countDocuments({ status: 'queued', isDeleted: false }),
     EmailDelivery.countDocuments({ status: 'failed', isDeleted: false }),
+    EmailDelivery.countDocuments({ status: 'sent', isDeleted: false }),
     countEmailsSentToday(),
     EmailDelivery.find({ status: 'failed', isDeleted: false }).sort({ updatedAt: -1 }).limit(10),
     EmailDelivery.find({ isDeleted: false }).sort({ createdAt: -1 }).limit(20),
@@ -582,6 +587,7 @@ export async function getEmailCenterOverview() {
     stats: {
       queued,
       failed,
+      sent,
       sentToday,
       transportConfigured: isEmailTransportConfigured(),
       pumpActive: Boolean(pumpTimer),
@@ -600,6 +606,83 @@ export async function listEmailDeliveries(query = {}) {
   if (status) filter.status = status;
   if (query.failed === '1' || query.failed === 'true') filter.status = 'failed';
   return EmailDelivery.find(filter).sort({ createdAt: -1 }).limit(Math.min(100, Math.max(1, Number(query.limit) || 50)));
+}
+
+/**
+ * Hides matching emails from Email Centre. An email that is being sent right now is never touched:
+ * the check and the update are one database operation, so a sender cannot claim it in between.
+ */
+async function softDeleteDeliveries(filter, { actorId, reason }) {
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const guarded = {
+    ...filter,
+    isDeleted: false,
+    $or: [{ claimToken: null }, { claimedAt: { $lt: new Date(now - STALE_CLAIM_MS).toISOString() } }],
+  };
+  const update = {
+    $set: {
+      isDeleted: true,
+      deletedAt: nowIso,
+      deletedBy: actorId,
+      deletionReason: reason,
+      updatedAt: nowIso,
+      updatedBy: actorId,
+    },
+  };
+  if (getPersistenceMode() === 'mongo') {
+    const result = await getMongoDb()
+      .collection(mongoCollectionName('email_deliveries'))
+      .updateMany(guarded, update);
+    return result.modifiedCount;
+  }
+  return (await EmailDelivery.updateMany(guarded, update)).modifiedCount;
+}
+
+/** Clears every waiting, sent or failed email from Email Centre. */
+export async function clearEmailDeliveries({ status, reason = '', actor = null, requestMeta = {} } = {}) {
+  const group = String(status || '').trim().toLowerCase();
+  if (!CLEARABLE_STATUSES.includes(group)) {
+    throw new AppError('Choose waiting, sent or failed emails to clear', 400, 'INVALID_STATUS');
+  }
+  const actorId = actor?._id || actor?.id || null;
+  const deleted = await softDeleteDeliveries({ status: group }, { actorId, reason });
+  const remaining = await EmailDelivery.countDocuments({ status: group, isDeleted: false });
+  await writeAudit({
+    actorId,
+    actorEmail: actor?.email || null,
+    action: 'EMAIL_CENTER.DELIVERIES_CLEAR',
+    entityType: 'email_delivery',
+    after: { status: group, deleted },
+    reason,
+    ip: requestMeta?.ip || null,
+    userAgent: requestMeta?.userAgent || null,
+    source: 'UI',
+  });
+  return { status: group, deleted, remaining };
+}
+
+export async function deleteEmailDelivery(id, { reason = '', actor = null, requestMeta = {} } = {}) {
+  const row = await EmailDelivery.findOne({ _id: String(id || ''), isDeleted: false });
+  if (!row) throw new AppError('Email not found. It may already be deleted.', 404, 'NOT_FOUND');
+  const actorId = actor?._id || actor?.id || null;
+  const deleted = await softDeleteDeliveries({ _id: row._id }, { actorId, reason });
+  if (!deleted) {
+    throw new AppError('This email is being sent right now. Try again in a moment.', 409, 'EMAIL_SENDING');
+  }
+  await writeAudit({
+    actorId,
+    actorEmail: actor?.email || null,
+    action: 'EMAIL_CENTER.DELIVERY_DELETE',
+    entityType: 'email_delivery',
+    entityId: String(row._id),
+    before: { status: row.status, to: row.to, subject: row.subject },
+    reason,
+    ip: requestMeta?.ip || null,
+    userAgent: requestMeta?.userAgent || null,
+    source: 'UI',
+  });
+  return { deleted };
 }
 
 export async function sendSmtpTest({ to, actor, requestMeta } = {}) {

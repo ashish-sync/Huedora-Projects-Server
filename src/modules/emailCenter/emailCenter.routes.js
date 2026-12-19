@@ -2,8 +2,11 @@ import { Router } from 'express';
 import { PERMISSIONS } from '../../config/constants.js';
 import { authenticate, requireAdmin, requirePermission } from '../../middleware/auth.js';
 import { asyncHandler } from '../../utils/helpers.js';
+import { requireDeletionReason } from '../deletion/deletionRemark.js';
 import {
+  clearEmailDeliveries,
   composeDirectEmail,
+  deleteEmailDelivery,
   getEmailCenterOverview,
   getEmailCenterSettings,
   listEmailDeliveries,
@@ -137,6 +140,33 @@ router.get(
   '/deliveries',
   asyncHandler(async (req, res) => {
     const data = await listEmailDeliveries(req.query || {});
+    res.json({ data });
+  })
+);
+
+router.post(
+  '/deliveries/clear',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await clearEmailDeliveries({
+      status: req.body?.status,
+      reason: requireDeletionReason(req),
+      actor: req.user,
+      requestMeta: requestMeta(req),
+    });
+    res.json({ data });
+  })
+);
+
+router.delete(
+  '/deliveries/:id',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await deleteEmailDelivery(req.params.id, {
+      reason: requireDeletionReason(req),
+      actor: req.user,
+      requestMeta: requestMeta(req),
+    });
     res.json({ data });
   })
 );
