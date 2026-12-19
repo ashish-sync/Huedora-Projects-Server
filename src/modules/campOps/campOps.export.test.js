@@ -43,6 +43,12 @@ test('serializeExportTemplate exposes Mongo _id as id for the UI', () => {
   assert.equal(row.id, 'tmpl-1');
   assert.equal(row._id, 'tmpl-1');
   assert.equal(row.name, 'Ops sheet');
+  assert.deepEqual(row.columns, ['campId']);
+});
+
+test('serializeExportTemplate swaps the old When Cancelled? columns for the combined one', () => {
+  const { columns } = serializeExportTemplate({ _id: 't', columns: ['campId', 'cancelledDate', 'cancelledTime', 'status'] });
+  assert.deepEqual(columns, ['campId', 'cancellationReason', 'status']);
 });
 
 test('applyExportProgramScope keeps only camps for assigned programs', () => {

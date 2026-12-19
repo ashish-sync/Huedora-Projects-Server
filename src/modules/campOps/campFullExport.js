@@ -4,6 +4,7 @@ import { formatConsumablesUsedSummary } from './campConsumables.js';
 import {
   CAMP_EXPORT_SAMPLE_ROW,
   CAMP_SOURCE_LABELS,
+  currentExportColumnKeys,
   getCampExportColumns,
 } from './campExportFieldSchema.js';
 import {
@@ -49,14 +50,7 @@ export function resolveExportColumns(columnKeys) {
   const all = getCampExportColumns();
   if (!Array.isArray(columnKeys) || !columnKeys.length) return all;
   const byKey = new Map(all.map((column) => [column.key, column]));
-  const seen = new Set();
-  const selected = [];
-  for (const raw of columnKeys) {
-    const key = String(raw || '').trim();
-    if (!key || seen.has(key) || !byKey.has(key)) continue;
-    seen.add(key);
-    selected.push(byKey.get(key));
-  }
+  const selected = currentExportColumnKeys(columnKeys).filter((key) => byKey.has(key)).map((key) => byKey.get(key));
   return selected.length ? selected : all;
 }
 
@@ -94,6 +88,17 @@ function formatCancellationSource(camp = {}) {
   const source = String(camp.cancellationSource || '').trim();
   const other = String(camp.cancellationSourceOther || '').trim();
   return source === 'Others' && other ? `${source} - ${other}` : source;
+}
+
+/** Remark, then when and how it was cancelled: "Cancelled by Tylo · Resource Issue · HCW Backout · 19-12-2026 · 02:57 PM · Whatsapp". */
+function formatCancellationRemark(camp = {}) {
+  const at = camp.cancelledAt ? new Date(camp.cancelledAt) : null;
+  return [
+    String(camp.cancellationReason || '').trim(),
+    at ? formatDate(at) : '',
+    at ? formatExportTime(at) : '',
+    formatCancellationSource(camp),
+  ].filter(Boolean).join(' · ');
 }
 
 function countExecutionDocs(docs = [], targetType) {
@@ -154,9 +159,7 @@ export function prepareCampForFullExport(camp = {}) {
     timeFrameRange: formatTimeFrameRange(enriched.startTime, enriched.endTime),
     cancelledByLabel: CANCELLED_BY_LABELS[enriched.cancelledBy] || enriched.cancelledBy || '',
     cancelledAt: formatExportDate(enriched.cancelledAt),
-    cancelledDate: enriched.cancelledAt ? formatDate(new Date(enriched.cancelledAt)) : '',
-    cancelledTime: enriched.cancelledAt ? formatExportTime(new Date(enriched.cancelledAt)) : '',
-    cancellationSourceLabel: formatCancellationSource(enriched),
+    cancellationReason: formatCancellationRemark(enriched),
     durationHours: formatDurationHhMm(enriched.durationHours ?? derived.durationHours),
     totalHours: formatDurationHhMm(derived.totalHours ?? enriched.totalHours),
     extraHours: formatDurationHhMm(derived.extraHours ?? enriched.extraHours),

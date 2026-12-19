@@ -1,5 +1,6 @@
 import { CampOpsCamp } from './campOps.model.js';
 import { buildCampFilter, isCampOverdue, trimStr } from './campOps.helpers.js';
+import { currentExportColumnKeys } from './campExportFieldSchema.js';
 import { matchesExecutionFilter } from './campStageFilters.js';
 import {
   cheapEffectiveCamp,
@@ -17,7 +18,11 @@ export function serializeExportTemplate(row) {
   if (!row) return row;
   const obj = toPlainCamp(row) || {};
   const id = String(obj._id || obj.id || '').trim();
-  return { ...obj, id };
+  return {
+    ...obj,
+    ...(Array.isArray(obj.columns) ? { columns: currentExportColumnKeys(obj.columns) } : {}),
+    id,
+  };
 }
 
 /** Keep assigned-program rows only (same post-fetch filter as Manage). */

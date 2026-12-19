@@ -73,9 +73,6 @@ export const CAMP_EXPORT_SECTIONS = [
       { key: 'closureReasonCategory', label: 'Closure Reason' },
       { key: 'closureSubReasonLabel', label: 'Closure Sub-Reason' },
       { key: 'cancellationReason', label: 'Cancellation / Refusal Remark' },
-      { key: 'cancelledDate', label: 'When Cancelled? - Date' },
-      { key: 'cancelledTime', label: 'When Cancelled? - Time' },
-      { key: 'cancellationSourceLabel', label: 'When Cancelled? - Source' },
     ],
   },
   {
@@ -140,6 +137,20 @@ export const CAMP_EXPORT_SECTIONS = [
   },
 ];
 
+/** Columns now part of "Cancellation / Refusal Remark". */
+const MERGED_COLUMN_KEYS = {
+  cancelledDate: 'cancellationReason',
+  cancelledTime: 'cancellationReason',
+  cancellationSourceLabel: 'cancellationReason',
+};
+
+/** Column keys of a saved template or request, with merged columns swapped for the one that holds them now; no repeats. */
+export function currentExportColumnKeys(keys = []) {
+  return [...new Set(
+    keys.map((raw) => String(raw || '').trim()).filter(Boolean).map((key) => MERGED_COLUMN_KEYS[key] || key),
+  )];
+}
+
 export function getCampExportColumns() {
   const used = new Set();
   const columns = [];
@@ -190,9 +201,6 @@ export const CAMP_EXPORT_SAMPLE_ROW = {
   remarks: 'Sample camp row',
   cancelledByLabel: '',
   cancelledAt: '',
-  cancelledDate: '',
-  cancelledTime: '',
-  cancellationSourceLabel: '',
   assignmentStatus: 'Assigned',
   hcwCategory: 'Technician',
   hcwName: 'HCW Name',
