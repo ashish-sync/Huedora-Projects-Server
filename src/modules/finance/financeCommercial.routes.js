@@ -18,6 +18,7 @@ import { nextSequence } from '../../utils/counters.js';
 import { FinanceCommercialDocument } from './finance.model.js';
 import { COMMERCIAL_DOC_STATUSES } from './finance.constants.js';
 import { applyArchiveListFilter } from '../retention/archivePolicy.js';
+import { istTodayIso } from '../campOps/campAdvanceBooking.js';
 import { DOCUMENT_NUMBER_LABELS, DOCUMENT_NUMBER_STANDARDS, documentNumberPeriod, releaseCommercialDocumentNumber, validateManualDocumentNumber } from './documentNumbering.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { MAX_EXPORT_ROWS } from '../../utils/spreadsheetLimits.js';
@@ -28,9 +29,9 @@ import {
   assertCancellable,
   assertOrgMasterEditor,
   assertEditableStatus,
-  assertIssuable,
   assertRejectable,
   assertSubmittable,
+  applyApprovalDates,
   assignCommercialDocumentNumber,
   applyDraftDocumentNumber,
   correctIssuedDocumentNumber,
@@ -70,7 +71,6 @@ import {
   isManualLifecycleStatusType,
   toAmount,
   todayIso,
-  addDaysIso,
   trimStr,
   validateClientInvoicePayload,
   validateCreditNotePayload,
@@ -447,28 +447,11 @@ router.post(
       { excludeDocId: row._id }
     );
 
-    // Bill of Supply: document date = approval date; due date = approval + 30 days
-    if (row.documentType === 'bill_of_supply') {
-      const approvalDate = todayIso();
-      const dueDate = addDaysIso(approvalDate, 30);
-      row.documentDate = approvalDate;
-      row.dueDate = dueDate;
-      if (row.builderForm && typeof row.builderForm === 'object') {
-        const bf = { ...row.builderForm };
-        if (bf.invoice && typeof bf.invoice === 'object') {
-          bf.invoice = {
-            ...bf.invoice,
-            issueDate: approvalDate,
-            dueDate,
-          };
-        }
-        row.builderForm = bf;
-        if (typeof row.markModified === 'function') row.markModified('builderForm');
-      }
-    }
+    const approvalDate = istTodayIso();
+    applyApprovalDates(row, approvalDate);
 
     const { orgProfile } = await loadOrgContext(req, row);
-    await assignCommercialDocumentNumber(row, { orgProfile });
+    await assignCommercialDocumentNumber(row, { orgProfile, approvedOn: approvalDate });
     await freezeOrgSnapshotOnIssue(row);
     row.status = 'Issued';
     row.approvedAt = new Date().toISOString();
@@ -855,45 +838,6 @@ router.patch(
 );
 
 router.post(
-  '/proformas/:id/issue',
-  canWrite,
-  asyncHandler(async (req, res) => {
-    const row = await FinanceCommercialDocument.findOne({
-      _id: req.params.id,
-      isDeleted: false,
-      documentType: 'proforma',
-    });
-    if (!row) throw new AppError('Proforma not found', 404);
-    assertIssuable(row.status);
-
-    const { orgProfile, renderOrg, orgProfileId } = await loadOrgContext(req, row);
-    await freezeOrgSnapshotOnIssue(row);
-    const payload = normalizeProformaPayload(row.toObject(), orgProfile);
-    validateProformaPayload(payload);
-    assignPreservingExisting(row, payload);
-
-    await assignCommercialDocumentNumber(row, { orgProfile });
-    row.status = 'Issued';
-    row.issuedAt = new Date().toISOString();
-    row.source = row.source || 'generated';
-    seedLifecycleStatusIfBlank(row);
-    await row.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'FINANCE.PROFORMA.ISSUE',
-      entityType: 'FinanceCommercialDocument',
-      entityId: row._id,
-      after: row.toObject ? row.toObject() : row,
-      requestId: req.requestId,
-    });
-
-    res.json({ data: row });
-  })
-);
-
-router.post(
   '/proformas/preview',
   canRead,
   asyncHandler(async (req, res) => {
@@ -1147,44 +1091,6 @@ router.patch(
     stampUpdater(row, req.user);
     await row.save();
     await auditCommercial(req, 'FINANCE.PO.UPDATE', row, before);
-    res.json({ data: row });
-  })
-);
-
-router.post(
-  '/purchase-orders/:id/issue',
-  canWrite,
-  asyncHandler(async (req, res) => {
-    const row = await FinanceCommercialDocument.findOne({
-      _id: req.params.id,
-      isDeleted: false,
-      documentType: 'purchase_order',
-    });
-    if (!row) throw new AppError('Purchase order not found', 404);
-    assertIssuable(row.status);
-
-    const { orgProfile, renderOrg, orgProfileId } = await loadOrgContext(req, row);
-    await freezeOrgSnapshotOnIssue(row);
-    const payload = normalizePurchaseOrderPayload(row.toObject(), orgProfile);
-    validatePurchaseOrderPayload(payload);
-    assignPreservingExisting(row, payload);
-
-    await assignCommercialDocumentNumber(row, { orgProfile });
-    row.status = 'Issued';
-    row.issuedAt = new Date().toISOString();
-    seedLifecycleStatusIfBlank(row);
-    await row.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'FINANCE.PO.ISSUE',
-      entityType: 'FinanceCommercialDocument',
-      entityId: row._id,
-      after: row.toObject ? row.toObject() : row,
-      requestId: req.requestId,
-    });
-
     res.json({ data: row });
   })
 );
@@ -1463,47 +1369,6 @@ router.patch(
   })
 );
 
-router.post(
-  '/client-invoices/:id/issue',
-  canWrite,
-  asyncHandler(async (req, res) => {
-    const row = await FinanceCommercialDocument.findOne({
-      _id: req.params.id,
-      isDeleted: false,
-      documentType: 'client_invoice',
-    });
-    if (!row) throw new AppError('Invoice not found', 404);
-    assertIssuable(row.status);
-
-    const { orgProfile, renderOrg, orgProfileId } = await loadOrgContext(req, row);
-    await freezeOrgSnapshotOnIssue(row);
-    const payload = normalizeClientInvoicePayload(row.toObject(), orgProfile);
-    validateClientInvoicePayload(payload);
-    assignPreservingExisting(row, payload);
-
-    await assignCommercialDocumentNumber(row, { orgProfile });
-    row.status = 'Issued';
-    row.issuedAt = new Date().toISOString();
-    row.source = row.source || 'generated';
-    seedLifecycleStatusIfBlank(row);
-    await row.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'FINANCE.CLIENT_INVOICE.ISSUE',
-      entityType: 'FinanceCommercialDocument',
-      entityId: row._id,
-      after: row.toObject ? row.toObject() : row,
-      requestId: req.requestId,
-      source: 'UI',
-      reason: String(req.body?.reason || '').trim() || 'Issued client invoice',
-    });
-
-    res.json({ data: row });
-  })
-);
-
 router.get(
   '/client-invoices/:id/pdf',
   canRead,
@@ -1669,45 +1534,6 @@ router.patch(
     stampUpdater(row, req.user);
     await row.save();
     await auditCommercial(req, 'FINANCE.CREDIT_NOTE.UPDATE', row, before);
-    res.json({ data: row });
-  })
-);
-
-router.post(
-  '/credit-notes/:id/issue',
-  canWrite,
-  asyncHandler(async (req, res) => {
-    const row = await FinanceCommercialDocument.findOne({
-      _id: req.params.id,
-      isDeleted: false,
-      documentType: 'credit_note',
-    });
-    if (!row) throw new AppError('Credit note not found', 404);
-    assertIssuable(row.status);
-
-    const { orgProfile, renderOrg, orgProfileId } = await loadOrgContext(req, row);
-    await freezeOrgSnapshotOnIssue(row);
-    const payload = normalizeCreditNotePayload(row.toObject(), orgProfile);
-    validateCreditNotePayload(payload);
-    assignPreservingExisting(row, payload);
-
-    await assignCommercialDocumentNumber(row, { orgProfile });
-    row.status = 'Issued';
-    row.issuedAt = new Date().toISOString();
-    row.source = row.source || 'generated';
-    seedLifecycleStatusIfBlank(row);
-    await row.save();
-
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'FINANCE.CREDIT_NOTE.ISSUE',
-      entityType: 'FinanceCommercialDocument',
-      entityId: row._id,
-      after: row.toObject ? row.toObject() : row,
-      requestId: req.requestId,
-    });
-
     res.json({ data: row });
   })
 );
@@ -1892,45 +1718,6 @@ function registerInvoiceLikeDocRoutes({
       stampUpdater(row, req.user);
       await row.save();
       await auditCommercial(req, `FINANCE.${auditVerb}.UPDATE`, row, before);
-      res.json({ data: row });
-    })
-  );
-
-  router.post(
-    `/${basePath}/:id/issue`,
-    canWrite,
-    asyncHandler(async (req, res) => {
-      const row = await FinanceCommercialDocument.findOne({
-        _id: req.params.id,
-        isDeleted: false,
-        documentType,
-      });
-      if (!row) throw new AppError(`${notFoundLabel} not found`, 404);
-      assertIssuable(row.status);
-
-      const { orgProfile, renderOrg, orgProfileId } = await loadOrgContext(req, row);
-      await freezeOrgSnapshotOnIssue(row);
-      const payload = normalize(row.toObject(), orgProfile);
-      validate(payload);
-      assignPreservingExisting(row, payload);
-
-      await assignCommercialDocumentNumber(row, { orgProfile });
-      row.status = 'Issued';
-      row.issuedAt = new Date().toISOString();
-      row.source = row.source || 'generated';
-      seedLifecycleStatusIfBlank(row);
-      await row.save();
-
-      await writeAudit({
-        actorId: req.user._id,
-        actorEmail: req.user.email,
-        action: `FINANCE.${auditVerb}.ISSUE`,
-        entityType: 'FinanceCommercialDocument',
-        entityId: row._id,
-        after: row.toObject ? row.toObject() : row,
-        requestId: req.requestId,
-      });
-
       res.json({ data: row });
     })
   );

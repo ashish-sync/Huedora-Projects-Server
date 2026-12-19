@@ -1,6 +1,7 @@
 import { AppError } from '../../utils/helpers.js';
 import { stripBuilderFormMedia } from '../../utils/stripEmbeddedMedia.js';
 import { PERMISSIONS } from '../../config/constants.js';
+import { istTodayIso } from '../campOps/campAdvanceBooking.js';
 import {
   COMMERCIAL_DOC_STATUSES,
   DEFAULT_ORG_PROFILE,
@@ -665,8 +666,48 @@ export async function applyDraftDocumentNumber(row, requestedNumber, { orgProfil
   return canonical;
 }
 
-/** Assign official document number on approval (PREFIXFY/MM/SEQ). Keeps a reserved manual number. */
-export async function assignCommercialDocumentNumber(row, { force = false, orgProfile } = {}) {
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** On these the due date is the expected delivery, which approval does not move. */
+const DELIVERY_DATE_TYPES = new Set(['purchase_order', 'delivery_challan']);
+
+/**
+ * A document is dated the day it is approved. Its due / valid-until date moves by the same
+ * number of days, so the terms stay as entered; Bill of Supply is always 30 days.
+ * Uploaded files keep the date printed on them.
+ */
+export function applyApprovalDates(row, approvalDate) {
+  if (row.source === 'uploaded') return;
+  const previousDate = trimStr(row.documentDate).slice(0, 10);
+  const previousDue = trimStr(row.dueDate).slice(0, 10);
+  const dates = { issueDate: approvalDate };
+  if (row.documentType === 'bill_of_supply') {
+    dates.dueDate = addDaysIso(approvalDate, 30);
+  } else if (
+    !DELIVERY_DATE_TYPES.has(row.documentType) && ISO_DAY.test(previousDate) && ISO_DAY.test(previousDue)
+  ) {
+    const days = Math.round((Date.parse(previousDue) - Date.parse(previousDate)) / 86400000);
+    dates.dueDate = addDaysIso(approvalDate, days);
+  }
+
+  row.documentDate = approvalDate;
+  if (dates.dueDate) row.dueDate = dates.dueDate;
+  stampDocumentPeriod(row);
+
+  if (row.builderForm && typeof row.builderForm === 'object') {
+    const form = { ...row.builderForm };
+    if (form.invoice && typeof form.invoice === 'object') form.invoice = { ...form.invoice, ...dates };
+    if (form.document && typeof form.document === 'object') form.document = { ...form.document, ...dates };
+    if (form.po && typeof form.po === 'object') form.po = { ...form.po, documentDate: approvalDate };
+    row.builderForm = form;
+    if (typeof row.markModified === 'function') row.markModified('builderForm');
+  }
+}
+
+/**
+ * Assign official document number on approval (PREFIXFY/MM/SEQ). Keeps a reserved manual number.
+ * FY and month are those of the approval day in India, not of the document date.
+ */
+export async function assignCommercialDocumentNumber(row, { force = false, orgProfile, approvedOn = istTodayIso() } = {}) {
   const opts = numberingOptionsForRow(row, orgProfile);
   const reserved = trimStr(row.documentNumber);
   if (reserved && !force) {
@@ -689,7 +730,7 @@ export async function assignCommercialDocumentNumber(row, { force = false, orgPr
       // Invalid reserved number — fall through to auto-assign.
     }
   }
-  const number = await nextCommercialDocumentNumber(row.documentType, row.documentDate, opts);
+  const number = await nextCommercialDocumentNumber(row.documentType, approvedOn, opts);
   await assertDocumentNumberAvailable(number, { excludeId: row._id });
   row.documentNumber = number;
   row.documentNumberSource = 'auto';
@@ -1304,12 +1345,6 @@ export function assertEditableStatus(status, permissions) {
       403,
       'DOCUMENT_LOCKED'
     );
-  }
-}
-
-export function assertIssuable(status) {
-  if (!['Draft', 'Uploaded', 'Submitted', 'Approved'].includes(status)) {
-    throw new AppError('Document cannot be issued in its current status', 400, 'VALIDATION_ERROR');
   }
 }
 
