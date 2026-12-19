@@ -207,14 +207,14 @@ test('inventory reports holes and duplicates; dedupe dry-run does not write', as
   assert.ok(sep);
   assert.deepEqual(sep.holes, [2]);
 
-  const dry = await dedupeDuplicateCampIds({ dryRun: true, apply: false });
+  const dry = await dedupeDuplicateCampIds({ dryRun: true, apply: false, allowLive: true });
   assert.equal(dry.applied, false);
   assert.equal(dry.changes.length, 1);
   const after = await loadCollection('camp_ops_camps');
   assert.equal(after.filter((r) => r.campId === '27-09-0001').length, 2);
 });
 
-test('gated dedupe apply renumbers newer colliding row only', async () => {
+test('gated dedupe renumbers the newer of two live camps only when allowed', async () => {
   await resetStores([
     {
       _id: 'keep2',
@@ -234,7 +234,11 @@ test('gated dedupe apply renumbers newer colliding row only', async () => {
   const prev = process.env.TYLO_CAMP_ID_DEDUP;
   process.env.TYLO_CAMP_ID_DEDUP = '1';
   try {
-    const result = await dedupeDuplicateCampIds({ dryRun: false, apply: true });
+    const refused = await dedupeDuplicateCampIds({ dryRun: false, apply: true });
+    assert.equal(refused.changes.length, 0);
+    assert.deepEqual(refused.needsDecision, [{ campId: '27-10-0004', liveIds: ['keep2', 'newer'] }]);
+
+    const result = await dedupeDuplicateCampIds({ dryRun: false, apply: true, allowLive: true });
     assert.equal(result.applied, true);
     assert.equal(result.changes.length, 1);
     assert.equal(result.changes[0].from, '27-10-0004');

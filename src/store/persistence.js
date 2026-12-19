@@ -388,7 +388,11 @@ let listIndexStatus = {
 };
 
 export function getListIndexStatus() {
-  return { ...listIndexStatus, failed: [...listIndexStatus.failed] };
+  return {
+    ...listIndexStatus,
+    failed: [...listIndexStatus.failed],
+    notEnforced: [...(listIndexStatus.notEnforced || [])],
+  };
 }
 
 /** Options passed to Mongo `createIndex`. Uniqueness indexes must not skip `unique`. */
@@ -411,7 +415,8 @@ export function markListIndexesFailed(errorMessage = 'ensureListIndexes failed')
   return getListIndexStatus();
 }
 
-export async function ensureListIndexes() {
+/** @param {{ only?: string | null }} [options] `only` limits the work to one collection (scripts). */
+export async function ensureListIndexes({ only = null } = {}) {
   if (mode !== 'mongo' || !mongoDb) {
     listIndexStatus = {
       ok: true,
@@ -615,6 +620,7 @@ export async function ensureListIndexes() {
   specs.push(...WHATSAPP_INDEX_SPECS);
   const results = [];
   for (const spec of specs) {
+    if (only && spec.name !== only) continue;
     const col = mongoDb.collection(collectionKey(spec.name));
     for (const idx of spec.indexes) {
       try {
@@ -636,13 +642,18 @@ export async function ensureListIndexes() {
     index: r.index,
     error: r.error,
   }));
+  // Non-blocking indexes let the app start, but a missing unique index must never go unnoticed.
+  const notEnforced = results
+    .filter((r) => !r.ok && r.blocking === false)
+    .map((r) => ({ collection: r.collection, index: r.index }));
   listIndexStatus = {
     ok: failed.length === 0,
     skipped: false,
     failed,
+    notEnforced,
     ensuredAt: new Date().toISOString(),
   };
-  return { ok: failed.length === 0, results, failed };
+  return { ok: failed.length === 0, results, failed, notEnforced };
 }
 
 /**

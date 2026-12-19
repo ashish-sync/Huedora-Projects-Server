@@ -413,6 +413,16 @@ async function main() {
     } else if (idx?.results?.length) {
       console.log('[db] list indexes ensured');
     }
+    for (const r of idx?.results || []) {
+      if (!r.ok && r.blocking === false) {
+        console.error(`[db] Index NOT enforced: ${r.collection}.${r.index} — ${r.error}`);
+      }
+    }
+    if (idx?.notEnforced?.some((r) => r.index === 'uniq_campId')) {
+      console.error(
+        '[camp-id] Camp ID uniqueness is NOT enforced by the database. Run: node scripts/camp-id-integrity-migrate.mjs --dedupe',
+      );
+    }
   } catch (err) {
     console.error('[db] ensureListIndexes failed:', err.message);
     try {

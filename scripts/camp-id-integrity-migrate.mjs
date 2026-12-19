@@ -8,7 +8,9 @@
  *   TYLO_CAMP_ID_DEDUP=1 node scripts/camp-id-integrity-migrate.mjs --dedupe --apply
  *
  * Default is inventory-only (read-only). Never renumbers unique historical IDs.
- * Dedupe only assigns NEW IDs to newer colliding rows (oldest kept).
+ * Dedupe keeps the ID on the live camp and gives NEW IDs to its deleted copies. Two live camps
+ * sharing an ID are only reported; add --include-live to renumber the newer one.
+ * After a clean --apply the unique index uniq_campId is built and checked straight away.
  */
 import { connectDb, disconnectDb } from '../src/config/db.js';
 import {
@@ -22,6 +24,7 @@ const args = new Set(process.argv.slice(2));
 const initCounters = args.has('--init-counters');
 const dedupe = args.has('--dedupe');
 const apply = args.has('--apply');
+const allowLive = args.has('--include-live');
 
 async function main() {
   await connectDb();
@@ -33,6 +36,7 @@ async function main() {
     JSON.stringify(
       {
         totalCamps: inventory.totalCamps,
+        missingCampId: inventory.missingCampId,
         indexReady: inventory.indexReady,
         duplicateGroups: inventory.duplicates.length,
         months: inventory.months,
@@ -66,6 +70,7 @@ async function main() {
     const result = await dedupeDuplicateCampIds({
       dryRun: !apply,
       apply,
+      allowLive,
       actorId: 'script:camp-id-integrity-migrate',
     });
     console.log(JSON.stringify(result, null, 2));
@@ -83,9 +88,15 @@ async function main() {
         )
       );
       if (remaining.length === 0) {
-        console.log(
-          '[camp-id-integrity] Zero duplicates — Mongo uniq_campId index is safe to ensure on next boot.'
-        );
+        const { ensureListIndexes } = await import('../src/store/persistence.js');
+        const ensured = await ensureListIndexes({ only: 'camp_ops_camps' });
+        const index = (ensured.results || []).find((r) => r.index === 'uniq_campId');
+        if (index?.ok) {
+          console.log('[camp-id-integrity] Done: the database now enforces one record per Camp ID.');
+        } else if (!ensured.skipped) {
+          console.error('[camp-id-integrity] uniq_campId could not be built:', index?.error);
+          process.exitCode = 1;
+        }
       }
     }
   } else if (!inventory.indexReady) {

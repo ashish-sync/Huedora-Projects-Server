@@ -567,6 +567,8 @@ export function buildCampFilter(query = {}) {
     const regex = new RegExp(escapeRegex(search), 'i');
     filter.$or = [
       { campId: regex },
+      // Deleted copies that were renumbered are still found by the Camp ID they used to share
+      { campIdDedupedFrom: regex },
       { clientName: regex },
       { campaignType: regex },
       { campaignName: regex },

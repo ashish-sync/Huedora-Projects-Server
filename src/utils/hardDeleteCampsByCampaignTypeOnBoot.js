@@ -120,6 +120,10 @@ async function failBootLock(campaignType, error) {
 async function hardDeleteCampIds(ids) {
   if (!ids.length) return { deletedCount: 0 };
 
+  // Permanently removed camps must still reserve their Camp IDs: record them in the counters first.
+  const { initializeAllCampIdCounters } = await import('../modules/campOps/campIdSequence.js');
+  await initializeAllCampIdCounters();
+
   const rows = await loadCollection(CAMP_OPS_COLLECTION);
   const idSet = new Set(ids.map((id) => String(id)));
   const remaining = rows.filter((row) => !idSet.has(String(row._id)));

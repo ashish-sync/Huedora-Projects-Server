@@ -106,7 +106,15 @@ export async function maxCampIdSeqForPrefix(prefix) {
 export async function findDuplicateCampIdGroups() {
   const { data: rows } = await queryCollection('camp_ops_camps', {
     filter: {},
-    projection: { _id: 1, campId: 1, createdAt: 1, isDeleted: 1, campDate: 1, doctorCode: 1 },
+    projection: {
+      _id: 1,
+      campId: 1,
+      createdAt: 1,
+      isDeleted: 1,
+      campDate: 1,
+      financePaymentStatus: 1,
+      submittedToFinanceAt: 1,
+    },
   });
   const byId = new Map();
   for (const row of rows || []) {
@@ -130,6 +138,31 @@ export async function findDuplicateCampIdGroups() {
 }
 
 /**
+ * Raise a Mongo counter to at least `floor`, in one atomic step.
+ * `$max` can only move it forward. Reading the counter and then writing it back would let another
+ * server process rewind it, and the same Camp ID would be handed out twice.
+ */
+async function raiseMongoCounter(col, period, counterId, floor, initializedFrom) {
+  const before = await col.findOneAndUpdate(
+    { _id: counterId },
+    {
+      $max: { seq: Number(floor) || 0 },
+      $set: {
+        recycled: [],
+        neverReuse: true,
+        format: 'YY-MM-####',
+        yy: period.yy,
+        mm: period.mm,
+        updatedAt: new Date().toISOString(),
+      },
+      $setOnInsert: { initializedFrom },
+    },
+    { upsert: true, returnDocument: 'before', includeResultMetadata: false }
+  );
+  return before ? Number(before.seq) || 0 : null;
+}
+
+/**
  * Ensure counter high-water mark is at least floorSeq (from existing camps / evidence).
  * Never lowers an existing counter.
  */
@@ -143,30 +176,12 @@ export async function ensureCampIdCounterInitialized(period, floorSeq = 0) {
       const db = getMongoDb();
       if (!db) throw new Error('MongoDB persistence is not configured');
       const col = db.collection('tylo_counters');
-      const existing = await col.findOne({ _id: counterId });
-      const current = Number(existing?.seq) || 0;
-      if (current >= target && existing) {
-        return { counterId, seq: current, initialized: false };
-      }
-      const nextSeq = Math.max(current, target);
-      await col.updateOne(
-        { _id: counterId },
-        {
-          $set: {
-            seq: nextSeq,
-            recycled: [],
-            neverReuse: true,
-            format: 'YY-MM-####',
-            yy: period.yy,
-            mm: period.mm,
-            initializedFrom: existing ? existing.initializedFrom || 'migration' : 'migration',
-            updatedAt: new Date().toISOString(),
-          },
-          $setOnInsert: { _id: counterId },
-        },
-        { upsert: true }
-      );
-      return { counterId, seq: nextSeq, initialized: current < target || !existing };
+      const previous = await raiseMongoCounter(col, period, counterId, target, 'migration');
+      return {
+        counterId,
+        seq: Math.max(previous || 0, target),
+        initialized: previous === null || previous < target,
+      };
     }
 
     const { loadCollection } = await import('../../store/persistence.js');
@@ -287,27 +302,7 @@ export async function allocateCampId(campDate = new Date()) {
     if (getPersistenceMode() === 'mongo') {
       const db = getMongoDb();
       const col = db.collection('tylo_counters');
-      const existing = await col.findOne({ _id: period.counterId });
-      const current = Number(existing?.seq) || 0;
-      if (!existing || current < floor) {
-        await col.updateOne(
-          { _id: period.counterId },
-          {
-            $set: {
-              seq: Math.max(current, floor),
-              recycled: [],
-              neverReuse: true,
-              format: 'YY-MM-####',
-              yy: period.yy,
-              mm: period.mm,
-              initializedFrom: existing?.initializedFrom || 'lazy',
-              updatedAt: new Date().toISOString(),
-            },
-            $setOnInsert: { _id: period.counterId },
-          },
-          { upsert: true }
-        );
-      }
+      await raiseMongoCounter(col, period, period.counterId, floor, 'lazy');
     } else {
       const { loadCollection } = await import('../../store/persistence.js');
       const rows = await loadCollection('counters');
@@ -422,14 +417,16 @@ export async function inventoryCampIds() {
     });
 
   const duplicates = await findDuplicateCampIdGroups();
+  const missingCampId = (rows || []).filter((r) => !String(r.campId || '').trim()).length;
   return {
     totalCamps: (rows || []).length,
+    missingCampId,
     months,
     duplicates: duplicates.map((g) => ({
       campId: g.campId,
       count: g.rows.length,
-      keepId: g.rows[0]._id,
-      reassignIds: g.rows.slice(1).map((r) => r._id),
+      keepId: splitDuplicateGroup(g).keep._id,
+      reassignIds: splitDuplicateGroup(g).reassign.map((r) => r._id),
       rows: g.rows.map((r) => ({
         _id: r._id,
         createdAt: r.createdAt,
@@ -437,63 +434,105 @@ export async function inventoryCampIds() {
         campDate: r.campDate,
       })),
     })),
-    indexReady: duplicates.length === 0,
+    // The unique index treats "no Camp ID" as a value too, so at most one such row may exist.
+    indexReady: duplicates.length === 0 && missingCampId <= 1,
   };
 }
 
+const hasFinanceRecord = (row) =>
+  Boolean(row?.submittedToFinanceAt) || String(row?.financePaymentStatus || '') === 'paid';
+
 /**
- * Gated dedupe: keep oldest row per colliding campId; assign new IDs to newer rows.
+ * Who keeps a shared Camp ID: the live camp, because clients, HCWs and payouts already know it by
+ * that ID. With no live camp, the one sent to Finance, else the oldest.
+ */
+export function splitDuplicateGroup(group) {
+  const live = group.rows.filter((r) => r.isDeleted !== true);
+  const keep = live[0] || group.rows.find(hasFinanceRecord) || group.rows[0];
+  return { keep, reassign: group.rows.filter((r) => r !== keep), liveCount: live.length };
+}
+
+/**
+ * Gated dedupe: the live camp keeps its ID; its deleted copies get new, never-used IDs and remember
+ * the old one in `campIdDedupedFrom`. Nothing is deleted, and records linked by _id are unaffected.
+ * Two live camps sharing an ID are only reported, unless allowLive is set (the oldest keeps it).
  * Dry-run by default unless apply=true and TYLO_CAMP_ID_DEDUP=1.
  */
 export async function dedupeDuplicateCampIds({
   dryRun = true,
   apply = false,
+  allowLive = false,
   actorId = 'script:camp-id-dedup',
 } = {}) {
   const envOk = String(process.env.TYLO_CAMP_ID_DEDUP || '') === '1';
   const shouldApply = Boolean(apply) && envOk && !dryRun;
   const groups = await findDuplicateCampIdGroups();
   const changes = [];
+  const needsDecision = [];
 
   for (const group of groups) {
-    const [keep, ...rest] = group.rows;
-    for (const row of rest) {
-      const campDate = row.campDate || row.createdAt || new Date();
-      let newCampId = null;
-      if (shouldApply) {
-        newCampId = await allocateCampId(campDate);
-        const { upsertDocument: upsert } = await import('../../store/persistence.js');
-        await upsert('camp_ops_camps', {
-          ...row,
-          campId: newCampId,
-          updatedAt: new Date().toISOString(),
-          campIdDedupedAt: new Date().toISOString(),
-          campIdDedupedFrom: group.campId,
-        });
-        try {
-          const { writeAudit } = await import('../../utils/audit.js');
-          await writeAudit({
-            actorId,
-            actorType: 'SYSTEM',
-            action: 'camp_ops.camp_id_dedup',
-            entityType: 'camp_ops_camp',
-            entityId: row._id,
-            before: { campId: group.campId },
-            after: { campId: newCampId },
-            message: `Dedupe campId ${group.campId} → ${newCampId} (kept ${keep._id})`,
-          });
-        } catch {
-          /* audit must not block remediation */
-        }
-      }
-      changes.push({
+    const { keep, reassign, liveCount } = splitDuplicateGroup(group);
+    if (liveCount > 1 && !allowLive) {
+      needsDecision.push({
+        campId: group.campId,
+        liveIds: group.rows.filter((r) => r.isDeleted !== true).map((r) => r._id),
+      });
+    }
+    for (const row of reassign) {
+      const isLive = row.isDeleted !== true;
+      if (isLive && !allowLive) continue;
+      const change = {
         _id: row._id,
         from: group.campId,
-        to: shouldApply ? newCampId : '(pending allocate)',
+        to: '(pending allocate)',
         keepId: keep._id,
         campDate: row.campDate,
-        applied: shouldApply,
+        isDeleted: !isLive,
+        hasFinanceRecord: hasFinanceRecord(row),
+        applied: false,
+      };
+      changes.push(change);
+      if (!shouldApply) continue;
+
+      const { data } = await queryCollection('camp_ops_camps', {
+        filter: { _id: row._id },
+        projection: { campId: 1, isDeleted: 1 },
+        limit: 1,
       });
+      const current = data?.[0];
+      if (
+        String(current?.campId || '').trim() !== group.campId
+        || (current.isDeleted !== true && !allowLive)
+      ) {
+        change.to = '(skipped: changed since the plan was made)';
+        continue;
+      }
+      const newCampId = await allocateCampId(row.campDate || row.createdAt || new Date());
+      const now = new Date().toISOString();
+      await upsertDocument('camp_ops_camps', {
+        _id: row._id,
+        campId: newCampId,
+        updatedAt: now,
+        campIdDedupedAt: now,
+        campIdDedupedFrom: group.campId,
+      });
+      change.to = newCampId;
+      change.applied = true;
+      try {
+        const { writeAudit } = await import('../../utils/audit.js');
+        await writeAudit({
+          actorId,
+          actorType: 'SYSTEM',
+          action: 'camp_ops.camp_id_dedup',
+          entityType: 'camp_ops_camp',
+          entityId: row._id,
+          before: { campId: group.campId },
+          after: { campId: newCampId },
+          message: `Dedupe campId ${group.campId} → ${newCampId} (kept ${keep._id})`,
+        });
+      } catch {
+        /* audit must not block remediation */
+      }
     }
   }
 
@@ -502,6 +541,7 @@ export async function dedupeDuplicateCampIds({
     envGate: envOk,
     applied: shouldApply,
     duplicateGroups: groups.length,
+    needsDecision,
     changes,
   };
 }
