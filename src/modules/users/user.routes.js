@@ -17,7 +17,8 @@ import { User } from './user.model.js';
 import { Role } from './role.model.js';
 import { PERMISSION_CATALOG, MODULE_ACCESS_CATALOG, ALL_PERMISSION_KEYS, ACCESS_ACTIONS } from './permission.catalog.js';
 import { writeAudit } from '../../utils/audit.js';
-import { notifyPasswordChanged } from '../emailCenter/accountEmails.js';
+import { notifyEmailChanged, notifyPasswordChanged } from '../emailCenter/accountEmails.js';
+import { assertEmailMayChange, saveWithNewEmail } from './userEmailChange.js';
 import { publicUser } from '../auth/auth.service.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { normalizeEmail, normalizePhone, throwIfIdentityClash, assertValidEmail, assertValidPhone } from '../../utils/identityNormalize.js';
@@ -838,6 +839,7 @@ router.patch(
       }
     }
 
+    const oldEmail = normalizeEmail(user.email);
     if (req.body.fullName !== undefined) user.fullName = req.body.fullName;
     if (req.body.phone !== undefined || (!teamScoped && req.body.email !== undefined)) {
       const nextEmail = !teamScoped && req.body.email !== undefined ? req.body.email : user.email;
@@ -847,7 +849,11 @@ router.patch(
         phone: nextPhone,
         excludeId: user._id,
       });
-      if (!teamScoped && req.body.email !== undefined) user.email = emailKey;
+      if (!teamScoped && req.body.email !== undefined) {
+        if (!emailKey) throw new AppError('Email is required', 400, 'VALIDATION_ERROR');
+        if (emailKey !== oldEmail) assertEmailMayChange(oldEmail);
+        user.email = emailKey;
+      }
       if (req.body.phone !== undefined) user.phone = phoneKey || String(nextPhone || '').trim();
     }
     let deactivated = false;
@@ -916,7 +922,13 @@ router.patch(
     if (deactivated) {
       user.tokenVersion = (user.tokenVersion || 0) + 1;
     }
-    await user.save();
+    const emailChanged = normalizeEmail(user.email) !== oldEmail;
+    if (emailChanged) {
+      await saveWithNewEmail(user, oldEmail);
+      void notifyEmailChanged(user, oldEmail);
+    } else {
+      await user.save();
+    }
     if (!teamScoped && req.body.password) {
       void notifyPasswordChanged(user, { byAdmin: String(req.user._id) !== String(user._id) });
     }

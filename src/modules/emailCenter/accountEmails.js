@@ -59,6 +59,22 @@ export function notifyPasswordChanged(user, { byAdmin = false } = {}) {
   });
 }
 
+/** Tells both addresses. The old one may belong to a stranger, so it is not told the new address. */
+export function notifyEmailChanged(user, oldEmail) {
+  const when = formatDateTime(new Date());
+  const person = { _id: user._id, fullName: user.fullName };
+  return Promise.all([
+    sendSecurityNotice({ ...person, email: oldEmail }, {
+      title: 'Your sign-in email was changed',
+      message: `An administrator changed the email for your TYLO ONE account on ${when}. This address no longer signs in. If you did not expect this, contact your administrator.`,
+    }),
+    sendSecurityNotice({ ...person, email: user.email }, {
+      title: 'Your sign-in email was changed',
+      message: `From ${when}, sign in to TYLO ONE with ${user.email}. Your password has not changed. If you did not expect this, contact your administrator.`,
+    }),
+  ]);
+}
+
 const recentLocks = new Map();
 
 export async function notifyAccountLocked(user, { minutes, now = Date.now() }) {
