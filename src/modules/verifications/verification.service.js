@@ -13,6 +13,7 @@ import { computeDeviceCondition } from './verification.condition.js';
 import { createUniqueInviteCodes } from './verificationAccess.js';
 import { PHYSICAL_CHECK, FUNCTIONALITY_CHECK } from '../../config/constants.js';
 import { notifyUser } from '../notifications/notifyEvent.js';
+import { Notification } from '../notifications/notification.model.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 
 const INVITE_TTL_DAYS = 7;

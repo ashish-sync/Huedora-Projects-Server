@@ -3,7 +3,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { authenticate, requirePermission } from '../../middleware/auth.js';
+import { authenticate, requireDeleteAccess, requirePermission } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { VerificationCampaign, VerificationRecord, VerificationInvite, VerificationActivity } from './verification.model.js';
@@ -34,6 +34,7 @@ import {
   medicalDeviceProductTypeQuery,
   verificationOneAgreementStatus,
 } from '../devices/device.constants.js';
+import { deleteVerification, editVerification } from './verificationCorrections.js';
 import { uploadDir } from '../../config/paths.js';
 import { rejectUnsafeUploadedFiles } from '../../utils/rejectUnsafeUpload.js';
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
@@ -253,6 +254,10 @@ router.get(
           round1: record.round1 || {},
           round2: record.round2 || {},
           periodKey: record.periodKey,
+          custodianName: record.custodianName || '',
+          custodianContact: record.custodianContact || '',
+          currentLocation: record.currentLocation || '',
+          zone: record.zone || '',
           callRemark: record.callRemark || '',
           callbackAt: record.callbackAt || null,
         },
@@ -269,6 +274,7 @@ router.get(
     const methodRows = await VerificationActivity.find({ periodKey });
     const methodCounts = methodRows.reduce(
       (acc, row) => {
+        if (row.voided) return acc;
         if (row.action === 'MANUAL_VERIFY') acc.manual += 1;
         if (row.action === 'SELF_VERIFY') acc.selfVerify += 1;
         return acc;
@@ -518,28 +524,20 @@ router.patch(
   asyncHandler(async (req, res) => {
     const record = await VerificationRecord.findOne({ _id: req.params.id, isDeleted: false });
     if (!record) throw new AppError('Record not found', 404);
-    const fields = [
-      'round1',
-      'round2',
-      'finalStatus',
-      'status',
-      'callRemark',
-      'deviceValue',
-      'zone',
-      'currentLocation',
-      'custodianName',
-      'custodianContact',
-    ];
-    for (const f of fields) {
-      if (req.body[f] !== undefined) record[f] = req.body[f];
-    }
-    record.updatedBy = req.user._id;
-    if (record.round1?.verifiedOn && record.round2?.verifiedOn) {
-      record.status = record.status === 'EXCEPTION' ? 'EXCEPTION' : 'COMPLETED';
-      if (!record.finalStatus) record.finalStatus = 'OK';
-    }
-    await record.save();
+    await editVerification({ record, body: req.body, actor: req.user, requestId: req.requestId });
     res.json({ data: withSignedVerificationPhotos(record) });
+  })
+);
+
+// POST, not DELETE: some hosts do not forward DELETE reliably.
+router.post(
+  '/records/:id/delete',
+  requireDeleteAccess,
+  asyncHandler(async (req, res) => {
+    const record = await VerificationRecord.findOne({ _id: req.params.id, isDeleted: false });
+    if (!record) throw new AppError('Record not found', 404);
+    const { removed } = await deleteVerification({ req, record, scope: req.body.scope });
+    res.json({ data: { ok: true, id: record._id, removed } });
   })
 );
 

@@ -154,6 +154,56 @@ async function docxBufferForNativePdf(buffer) {
   return repackDocxDocumentXml(buffer, nextXml);
 }
 
+/** Checks an uploaded template is a safe Word file. */
+async function requireWordUpload(file) {
+  if (!file) throw new AppError('Word file required (.docx)', 400, 'VALIDATION_ERROR');
+  await rejectUnsafeUploadedFiles(file, { allowedExt: ['.docx'], maxBytes: env.uploadMaxBytes });
+  const isDocx =
+    path.extname(file.originalname).toLowerCase() === '.docx' ||
+    file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (!isDocx) throw new AppError('Please upload a Word (.docx) file only', 400, 'INVALID_FILE');
+}
+
+/** Reads the Word file's text and fields, stores it, and returns the matching template values. */
+async function storeWordTemplate(file) {
+  const analysis = await analyzeDocx(file.buffer);
+  const storageKey = buildStoredUploadFileName(file.originalname);
+  const storedPath = path.join(templateRoot, storageKey);
+  await writeBufferPersisted(storedPath, file.buffer, { contentType: file.mimetype });
+  invalidatePrintPreviewCache(storedPath);
+  return {
+    bodyHtml: analysis.plain,
+    sourceType: 'DOCX',
+    originalFileName: file.originalname,
+    storageKey,
+    contentType: file.mimetype,
+    placeholders: analysis.placeholders,
+    repeatableTables: analysis.repeatableTables || [],
+  };
+}
+
+async function defaultSignatureValues(rawId) {
+  const id = String(rawId || '').trim();
+  if (!id) return { defaultSenderSignatureId: null, defaultSenderSignature: null };
+  const master = await SignatureMaster.findOne({ _id: id, isDeleted: false, isActive: true });
+  if (!master) throw new AppError('Default signature not found', 404);
+  return {
+    defaultSenderSignatureId: master._id,
+    defaultSenderSignature: {
+      name: master.name,
+      roleLabel: master.roleLabel,
+      signatureType: master.signatureType,
+      signatureData: master.signatureData,
+    },
+  };
+}
+
+const signingTypeOf = (value) =>
+  (String(value || '').toUpperCase() === 'NON_SIGNING' ? 'NON_SIGNING' : 'SIGNING');
+
+const autoDescription = (signingType, documentType) =>
+  `${signingType === 'SIGNING' ? 'Signing' : 'Non-signing'} · ${documentType}`;
+
 const router = Router();
 
 // Token-gated preview files — public so iframe/PDF viewers get Content-Disposition filenames
@@ -493,20 +543,7 @@ router.post(
   requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
   upload.single('file'),
   asyncHandler(async (req, res) => {
-    if (!req.file) throw new AppError('Word file required (.docx)', 400, 'VALIDATION_ERROR');
-    await rejectUnsafeUploadedFiles(req.file, {
-      allowedExt: ['.docx'],
-      maxBytes: env.uploadMaxBytes,
-    });
-    const ext = path.extname(req.file.originalname).toLowerCase();
-    const isDocx =
-      ext === '.docx' ||
-      req.file.mimetype ===
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-
-    if (!isDocx) {
-      throw new AppError('Please upload a Word (.docx) file only', 400, 'INVALID_FILE');
-    }
+    await requireWordUpload(req.file);
     if (!req.body.name || !String(req.body.name).trim()) {
       throw new AppError('Template name is required', 400, 'VALIDATION_ERROR');
     }
@@ -514,38 +551,11 @@ router.post(
     const documentType = requireDocumentType(
       req.body.documentType || req.body.agreementType || DEFAULT_DOCUMENT_TYPE
     );
-    const signingType =
-      req.body.signingType === 'NON_SIGNING' || req.body.signingType === 'non_signing'
-        ? 'NON_SIGNING'
-        : 'SIGNING';
+    const signingType = signingTypeOf(req.body.signingType);
     const name = String(req.body.name).trim();
 
-    let defaultSenderSignatureId = null;
-    let defaultSenderSignature = null;
-    const rawSigId = String(req.body.defaultSenderSignatureId || req.body.defaultSignatureId || '').trim();
-    if (rawSigId) {
-      const master = await SignatureMaster.findOne({
-        _id: rawSigId,
-        isDeleted: false,
-        isActive: true,
-      });
-      if (!master) throw new AppError('Default signature not found', 404);
-      defaultSenderSignatureId = master._id;
-      defaultSenderSignature = {
-        name: master.name,
-        roleLabel: master.roleLabel,
-        signatureType: master.signatureType,
-        signatureData: master.signatureData,
-      };
-    }
-
-    const analysis = await analyzeDocx(req.file.buffer);
-    const storageKey = buildStoredUploadFileName(req.file.originalname);
-    const storedPath = path.join(templateRoot, storageKey);
-    await writeBufferPersisted(storedPath, req.file.buffer, {
-      contentType: req.file.mimetype,
-    });
-    invalidatePrintPreviewCache(storedPath);
+    const signature = await defaultSignatureValues(req.body.defaultSenderSignatureId || req.body.defaultSignatureId);
+    const word = await storeWordTemplate(req.file);
 
     const tpl = await DocumentTemplate.create({
       name,
@@ -554,18 +564,9 @@ router.post(
       agreementType: documentType,
       documentType,
       signingType,
-      defaultSenderSignatureId,
-      defaultSenderSignature,
-      description:
-        req.body.description ||
-        `${signingType === 'SIGNING' ? 'Signing' : 'Non-signing'} · ${documentType}`,
-      bodyHtml: analysis.plain,
-      sourceType: 'DOCX',
-      originalFileName: req.file.originalname,
-      storageKey,
-      contentType: req.file.mimetype,
-      placeholders: analysis.placeholders,
-      repeatableTables: analysis.repeatableTables || [],
+      ...signature,
+      description: req.body.description || autoDescription(signingType, documentType),
+      ...word,
       isActive: true,
       createdBy: req.user._id,
     });
@@ -779,9 +780,16 @@ router.post(
 router.patch(
   '/:id',
   requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  upload.single('file'), // optional: replaces the Word file
   asyncHandler(async (req, res) => {
     const tpl = await DocumentTemplate.findOne({ _id: req.params.id, isDeleted: false });
     if (!tpl) throw new AppError('Template not found', 404);
+    const before = tpl.toObject ? tpl.toObject() : { ...tpl };
+    if (req.body.name !== undefined) {
+      req.body.name = String(req.body.name).trim();
+      if (!req.body.name) throw new AppError('Template name is required', 400, 'VALIDATION_ERROR');
+    }
+    if (req.file) await requireWordUpload(req.file);
     for (const key of ['name', 'description', 'bodyHtml', 'category', 'isActive']) {
       if (req.body[key] !== undefined) tpl[key] = req.body[key];
     }
@@ -799,7 +807,34 @@ router.patch(
       tpl.placeholders = extractPlaceholdersFromText(req.body.bodyHtml);
       if (tpl.sourceType !== 'DOCX') tpl.sourceType = 'TEXT';
     }
-    await tpl.save();
+    if (req.body.signingType !== undefined) tpl.signingType = signingTypeOf(req.body.signingType);
+    const signatureId = req.body.defaultSenderSignatureId;
+    // An unchanged signature is left alone, so a since-retired one does not block the edit.
+    if (signatureId !== undefined && String(signatureId || '') !== String(tpl.defaultSenderSignatureId || '')) {
+      Object.assign(tpl, await defaultSignatureValues(signatureId));
+    }
+    // Keep the automatic description in step; leave one somebody wrote.
+    if (req.body.description === undefined && before.description === autoDescription(before.signingType, before.documentType)) {
+      tpl.description = autoDescription(tpl.signingType, tpl.documentType);
+    }
+    if (req.file) Object.assign(tpl, await storeWordTemplate(req.file));
+    await tpl.save({
+      clearKeys: ['description', 'defaultSenderSignatureId', 'defaultSenderSignature', 'placeholders', 'repeatableTables'],
+    });
+    // The signature image and full text stay out of the log.
+    const logged = ({ name, documentType, signingType, defaultSenderSignatureId, originalFileName, isActive }) => ({
+      name, documentType, signingType, defaultSenderSignatureId, originalFileName, isActive,
+    });
+    await writeAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'DOCUMENT_TEMPLATE.UPDATE',
+      module: 'templates',
+      entityType: 'DocumentTemplate',
+      entityId: tpl._id,
+      before: logged(before),
+      after: logged(tpl),
+    });
     res.json({ data: tpl });
   })
 );
