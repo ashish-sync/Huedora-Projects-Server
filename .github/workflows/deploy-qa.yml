@@ -76,7 +76,34 @@ jobs:
           install -m 700 -d "${HOME}/.ssh"
           printf '%s\n' "${QA_SSH_PRIVATE_KEY}" | tr -d '\r' > "${HOME}/.ssh/qa_deploy_key"
           chmod 600 "${HOME}/.ssh/qa_deploy_key"
-          ssh-keyscan -H "${QA_SSH_HOST}" >> "${HOME}/.ssh/known_hosts"
+          # The VPS is sometimes slow to answer GitHub, so try for about 90 seconds.
+          scanned=0
+          for attempt in 1 2 3 4 5; do
+            if ssh-keyscan -T 10 -t rsa,ecdsa,ed25519 -H "${QA_SSH_HOST}" > "${HOME}/.ssh/known_hosts" 2>/tmp/ssh-keyscan.err \
+              && [[ -s "${HOME}/.ssh/known_hosts" ]]; then
+              scanned=1
+              echo "Reached the VPS on attempt ${attempt}."
+              break
+            fi
+            echo "Attempt ${attempt}: no SSH answer from the VPS."
+            sleep 8
+          done
+          if [[ "${scanned}" != "1" ]]; then
+            # Say which part is failing. Results only: never the host name or address.
+            port_state() {
+              if timeout 10 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "${QA_SSH_HOST}" "$1" 2>/tmp/port.err; then
+                echo open
+              elif grep -qi refused /tmp/port.err; then
+                echo refused
+              else
+                echo "no answer"
+              fi
+            }
+            dns=failed
+            if getent ahosts "${QA_SSH_HOST}" >/dev/null; then dns=ok; fi
+            echo "::error title=Cannot reach the QA VPS over SSH::DNS lookup ${dns}; port 22 $(port_state 22); port 443 $(port_state 443); port 80 $(port_state 80)."
+            exit 1
+          fi
           chmod 600 "${HOME}/.ssh/known_hosts"
 
       - name: Check QA env file on VPS
