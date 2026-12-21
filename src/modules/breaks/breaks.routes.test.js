@@ -25,7 +25,7 @@ test('switched on: people need a login and PCs need a key', async (t) => {
   process.env.BREAK_MONITORING_ENABLED = 'true';
   t.after(() => { delete process.env.BREAK_MONITORING_ENABLED; });
   const call = await withApp(t);
-  for (const [path, method] of [['/breaks/me'], ['/breaks/board'], ['/breaks/devices', 'POST'], ['/breaks/office', 'PUT'], ['/break-helper/report', 'POST']]) {
+  for (const [path, method] of [['/breaks/me'], ['/breaks/board'], ['/breaks/summary'], ['/breaks/export'], ['/breaks/marks', 'PUT'], ['/breaks/devices', 'POST'], ['/breaks/office', 'PUT'], ['/break-helper/report', 'POST']]) {
     assert.equal((await call(path, method)).status, 401, path);
   }
   assert.equal((await call('/break-helper/join', 'POST')).status, 400);

@@ -12,6 +12,8 @@ export const User = defineCollection('users', {
   designation: '',
   systemRole: '',
   reportingManagerId: null,
+  /** Usual shift, an id from breaks.rules.js; empty when not set. */
+  shift: '',
   /** Relative upload path, e.g. `/uploads/avatars/….jpg` — signed in publicUser. */
   avatarUrl: '',
 });

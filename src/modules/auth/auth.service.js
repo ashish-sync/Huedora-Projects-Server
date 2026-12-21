@@ -76,6 +76,7 @@ export function publicUser(user) {
     phone: user.phone,
     designation: String(user.designation || '').trim(),
     systemRole: String(user.systemRole || '').trim(),
+    shift: user.shift || '',
     reportingManagerId: managerObj?.id || manager?._id || manager || null,
     reportingManager: managerObj,
     isActive: user.isActive !== false,

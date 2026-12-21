@@ -21,5 +21,9 @@ Nginx must pass the visitor's real address to the server (`X-Forwarded-For`), an
 open to the internet. Otherwise the office network check can be fooled.
 
 ## Day to day
-- A wrongly picked shift: on the Break Monitoring page, press the calendar button beside the person. This works until their shift ends.
+- A Super Admin sets each person's shift in Access Control, when creating the user or later. Their day then starts by itself
+  when they unlock their PC or open TYLO ONE. A changed shift counts from that day.
+- Someone who is not in: press the person button to mark them absent, on leave or on holiday, for one day or several.
+- An office holiday: press Office holiday. No shift starts by itself that day.
+- A report: choose From and To, then Submit to see totals or Export for the Excel.
 - A replaced or reinstalled PC: in Manage PCs, press the key button to get a new code, then run `install.cmd` again.

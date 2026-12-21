@@ -12,9 +12,13 @@ import { clearPersistenceCache, configurePersistence } from '../../store/persist
 import { resolveCampClientScope } from '../campOps/campOps.clientAccess.js';
 import { CampOpsClientMaster } from '../campOps/campOps.model.js';
 import { EmailDelivery } from '../emailCenter/emailCenter.model.js';
+import { setEmailTransportFactoryForTests } from '../emailCenter/emailCenter.service.js';
 import userRoutes from './user.routes.js';
 import { User } from './user.model.js';
 import { saveWithNewEmail } from './userEmailChange.js';
+
+// Never the real mail account in .env.
+setEmailTransportFactoryForTests(() => ({ sendMail: async () => ({ messageId: 'test' }) }));
 
 test.beforeEach(() => {
   configurePersistence({ backend: 'file', dataDirectory: fs.mkdtempSync(path.join(os.tmpdir(), 'tylo-email-change-')) });
@@ -62,7 +66,8 @@ test('a Super Admin changes an email; the person keeps their camps and both addr
   let notices = [];
   for (let i = 0; i < 40 && notices.length < 2; i += 1) {
     await new Promise((done) => { setTimeout(done, 50); });
-    notices = await EmailDelivery.find({ triggerCode: 'account-security' });
+    // Wait until sending has finished, or its last save lands in the next test's empty store.
+    notices = (await EmailDelivery.find({ triggerCode: 'account-security' })).filter((row) => !['queued', 'sending'].includes(row.status));
   }
   const byAddress = Object.fromEntries(notices.map((row) => [row.to[0], row.text]));
   assert.deepEqual(Object.keys(byAddress).sort(), ['new@example.com', 'old@example.com']);

@@ -4,11 +4,16 @@ import { authenticate, hasPermission, requireAdmin, requireSuperAdmin, userIsSup
 import { PERMISSIONS } from '../../config/constants.js';
 import { AppError, asyncHandler } from '../../utils/helpers.js';
 import { writeAudit } from '../../utils/audit.js';
+import { sendMultiSheetExcel } from '../../utils/excelExport.js';
+import { MAX_EXPORT_ROWS } from '../../utils/spreadsheetLimits.js';
 import { User } from '../users/user.model.js';
 import { hash, isAtOffice, isEnabled, newCode, officeIps, requireEnabled, requireOffice, setOfficeIp } from './breaks.access.js';
-import { DAILY_LIMIT_MS, MAX_ON_BREAK, describe, istDate, shiftsOpenNow, suggestShift } from './breaks.rules.js';
 import {
-  acknowledge, approveDevice, changeShift, findDay, findDevice, freeStaleSlots, listDays, listDevices, purgeOldDays, removeDevice, startDay,
+  DAILY_LIMIT_MS, EVERYONE, MARK_TYPES, MAX_ON_BREAK, datesBetween, dayId, describe, istDate, shiftLabel, shiftsOpenNow,
+} from './breaks.rules.js';
+import { attendance, exportSheets, summaryOf } from './breaks.report.js';
+import {
+  acknowledge, approveDevice, findDay, findDevice, freeStaleSlots, listDays, listDevices, purgeOldDays, removeDevice, setMark, startUsualDay, takeGreeting,
 } from './breaks.store.js';
 
 const CODE_LIFE_MS = 24 * 60 * 60_000;
@@ -32,35 +37,21 @@ const audit = (req, action, userId, message) =>
     ip: req.ip, userAgent: req.headers['user-agent'], requestId: req.requestId,
   });
 
-/** Shifts to offer this person now: they have an approved PC, are at the office and have not started today. */
-async function shiftsToOffer(req, now) {
-  const open = shiftsOpenNow(now);
-  if (!open.length) return [];
+/** Starts the day if it is due, and says once whether Zen should say good morning. Only with an approved PC, at the office. */
+async function greetingFor(req, now) {
+  if (!shiftsOpenNow(now).length) return null;
   const device = await findDevice(req.user._id);
-  if (!device?.keyHash || !(await isAtOffice(req))) return [];
-  return (await findDay(String(req.user._id), now)) ? [] : open;
+  if (!device?.keyHash || !(await isAtOffice(req))) return null;
+  await startUsualDay(device._id, now);
+  const day = await findDay(device._id, now);
+  return day && now < day.to && (await takeGreeting(device._id, now)) ? { shift: shiftLabel(day.shift) } : null;
 }
 
-router.get('/me', send(async (req) => {
-  const now = Date.now();
-  const shifts = await shiftsToOffer(req, now);
-  return {
-    enabled: true,
-    canManage: hasPermission(req, PERMISSIONS.ALL),
-    shifts: shifts.map(({ id, label }) => ({ id, label })),
-    suggested: shifts.length ? suggestShift(now) : null,
-  };
-}));
-
-router.post('/start', requireOffice, send(async (req) => {
-  const now = Date.now();
-  const shift = String(req.body?.shift || '');
-  const userId = String(req.user._id);
-  if (await findDay(userId, now)) return { started: true };
-  if (!(await shiftsToOffer(req, now)).some((s) => s.id === shift)) throw new AppError('This shift cannot be started now', 400, 'SHIFT_CLOSED');
-  await startDay({ userId, shift, now });
-  return { started: true };
-}));
+router.get('/me', send(async (req) => ({
+  enabled: true,
+  canManage: hasPermission(req, PERMISSIONS.ALL),
+  greeting: await greetingFor(req, Date.now()),
+})));
 
 // Everything below is for admins.
 router.use(requireAdmin);
@@ -81,52 +72,86 @@ router.put('/office', requireSuperAdmin, send(async (req) => {
 
 router.use(requireOffice);
 
-async function namesOf(ids) {
-  const users = ids.length ? await User.find({ _id: { $in: ids } }) : [];
-  return new Map(users.map((u) => [String(u._id), u.fullName || u.email]));
+const MAX_MARK_DAYS = 92;
+const MAX_RANGE_DAYS = 366;
+/** A real date: 31 February would otherwise quietly become 3 March. */
+const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value || '') && datesBetween(value, value)[0] === value;
+
+function rangeOf({ from, to }) {
+  if (!isDate(from) || !isDate(to)) throw new AppError('Choose a From and To date', 400, 'VALIDATION_ERROR');
+  if (to < from) throw new AppError('The To date must be on or after the From date', 400, 'VALIDATION_ERROR');
+  if (datesBetween(from, to).length > MAX_RANGE_DAYS) throw new AppError('Choose one year or less', 400, 'VALIDATION_ERROR');
+  return [from, to];
 }
 
-const LEVEL = { not_registered: 0, on_break: 1, no_contact: 2, not_started: 3, working: 4, signed_off: 5, shift_over: 6, away: 7 };
+const LEVEL = { not_registered: 0, on_break: 1, no_contact: 2, not_started: 3, working: 4, signed_off: 5, shift_over: 6, away: 7, absent: 8, leave: 9, holiday: 10 };
 
 router.get('/board', send(async (req) => {
   const now = Date.now();
   const today = istDate(now);
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : today;
+  const date = isDate(req.query.date) ? req.query.date : today;
   const isToday = date === today;
   if (isToday) {
     await freeStaleSlots(now);
     purgeOldDays(now).catch((err) => console.error('[breaks] purge failed:', err.message));
   }
-  const [devices, days] = await Promise.all([isToday ? listDevices() : [], listDays(date)]);
-  const dayOf = new Map(days.map((d) => [d.userId, d]));
-  const ids = [...new Set([...devices.map((d) => d._id), ...dayOf.keys()])];
-  const names = await namesOf(ids);
-  const deviceOf = new Map(devices.map((d) => [d._id, d]));
-  const rows = ids
-    .map((id) => describe({ device: deviceOf.get(id), day: dayOf.get(id), name: names.get(id) || 'Former employee', now }))
+  const { people, holidays } = await attendance(date, date, now);
+  const rows = people
+    .filter((p) => p.dates.length)
+    .map((p) => describe({ device: p.device, usualShift: p.usualShift, ...p.dates[0], name: p.name, now }))
     .sort((a, b) => b.alerts.length - a.alerts.length || LEVEL[a.status] - LEVEL[b.status] || a.name.localeCompare(b.name));
   return {
     now, date, isToday, maxOnBreak: MAX_ON_BREAK, limitMs: DAILY_LIMIT_MS,
-    shifts: isToday ? shiftsOpenNow(now).map(({ id, label }) => ({ id, label })) : [],
+    isHoliday: holidays.length > 0,
     onBreak: rows.filter((r) => r.status === 'on_break').length,
     rows,
   };
+}));
+
+router.get('/summary', send(async (req) => {
+  const now = Date.now();
+  const { people, holidays } = await attendance(...rangeOf(req.query), now);
+  return { holidays, limitMs: DAILY_LIMIT_MS, rows: people.map((p) => summaryOf(p, now)) };
+}));
+
+router.get('/export', asyncHandler(async (req, res) => {
+  const now = Date.now();
+  const [from, to] = rangeOf(req.query);
+  const { people, holidays } = await attendance(from, to, now);
+  const sheets = exportSheets(people, holidays, now);
+  if (sheets.some((sheet) => sheet.rows.length > MAX_EXPORT_ROWS)) throw new AppError('This is too much for one file. Choose fewer days.', 400, 'EXPORT_TOO_LARGE');
+  await audit(req, 'BREAKS.EXPORT', null, `Exported ${from} to ${to}`);
+  sendMultiSheetExcel(res, `Break_Monitoring_${from}_to_${to}.xlsx`, sheets);
+}));
+
+const markInput = z.object({
+  userId: z.string().min(1),
+  mark: z.enum([...MARK_TYPES, 'none']),
+  from: z.string().refine(isDate, 'Choose a valid date'),
+  to: z.string().refine(isDate, 'Choose a valid date'),
+});
+
+/** Marks someone absent, on leave or on holiday, or everyone on holiday. Days with recorded work are left alone. */
+router.put('/marks', send(async (req) => {
+  const { userId, mark, from, to } = parse(markInput, req.body);
+  const forAll = userId === EVERYONE;
+  if (forAll && !['holiday', 'none'].includes(mark)) throw new AppError('Only a holiday can be set for everyone', 400, 'VALIDATION_ERROR');
+  if (!forAll && !(await User.findOne({ _id: userId, isDeleted: false }))) throw new AppError('Choose an active employee', 400, 'VALIDATION_ERROR');
+  if (to < from) throw new AppError('The To date must be on or after the From date', 400, 'VALIDATION_ERROR');
+  const dates = datesBetween(from, to);
+  if (dates.length > MAX_MARK_DAYS) throw new AppError(`Choose ${MAX_MARK_DAYS} days or fewer`, 400, 'VALIDATION_ERROR');
+  const worked = new Set(forAll || mark === 'none' ? [] : (await listDays(from, to)).filter((d) => d.userId === userId).map((d) => d._id));
+  const free = dates.filter((date) => !worked.has(dayId(date, userId)));
+  if (!free.length) throw new AppError('This person worked then, so there is nothing to mark', 400, 'ALREADY_WORKED');
+  for (const date of free) await setMark({ date, userId, mark: mark === 'none' ? '' : mark });
+  await audit(req, 'BREAKS.MARK', forAll ? null : userId, `${mark === 'none' ? 'Mark cleared' : `Marked ${mark}`}${forAll ? ' for everyone' : ''}: ${from} to ${to}`);
+  return { marked: free.length, skipped: dates.length - free.length };
 }));
 
 router.post('/acknowledge', send(async (req) => {
   const { userId, alert } = parse(z.object({ userId: z.string().min(1), alert: z.enum(['over_limit', 'not_registered']) }), req.body);
   if (!(await acknowledge(userId, alert, Date.now()))) throw new AppError('This alert is no longer active', 404, 'NOT_FOUND');
   await audit(req, 'BREAKS.ALERT_ACKNOWLEDGE', userId, alert === 'over_limit' ? 'Over 1 hour' : 'Locked, not registered');
-  return { ok: true };
-}));
-
-router.put('/shift', send(async (req) => {
-  const now = Date.now();
-  const { userId, shift } = parse(z.object({ userId: z.string().min(1), shift: z.string() }), req.body);
-  const chosen = shiftsOpenNow(now).find((s) => s.id === shift);
-  if (!chosen) throw new AppError('This shift is already over', 400, 'SHIFT_CLOSED');
-  if (!(await changeShift({ userId, shift, now }))) throw new AppError('This person has not started a shift today', 404, 'NOT_FOUND');
-  await audit(req, 'BREAKS.SHIFT_CHANGE', userId, `Shift changed to ${chosen.label}`);
   return { ok: true };
 }));
 

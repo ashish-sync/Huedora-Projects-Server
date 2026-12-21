@@ -1,24 +1,34 @@
 /**
- * Break Monitoring data. Three small collections, never mixed with existing records:
+ * Break Monitoring data. Small collections, never mixed with existing records:
  * - break_devices: one approved PC per employee (_id = user id)
  * - break_days: one document per employee per day, holding all their breaks (_id = date:user id)
+ * - break_marks: absent, leave or holiday, for one person or everyone (_id = date:user id, or date:all)
  * - break_slots: exactly three documents, each free or held by one break
  * Every change is one atomic database step, so several server processes cannot disagree.
  */
 import { getMongoDb, getPersistenceMode, mongoCollectionName } from '../../store/persistence.js';
 import { findById, findMany, findOneWhere, insertIfAbsent, transition, updateById } from '../whatsapp/whatsapp.atomic.js';
-import { MAX_ON_BREAK, SILENT_MS, dayId, isOpen, istDate, shiftTimes } from './breaks.rules.js';
+import { User } from '../users/user.model.js';
+import { CONTACT_MS, EVERYONE, MAX_ON_BREAK, SILENT_MS, datesBetween, dayId, isOpen, istDate, shiftTimes, shiftsOpenNow } from './breaks.rules.js';
 
 export const DEVICES = 'break_devices';
 export const DAYS = 'break_days';
 export const SLOTS = 'break_slots';
+export const MARKS = 'break_marks';
 export const SETTINGS = 'break_settings';
 const KEEP_DAYS = 365;
 
 const all = async (name, filter = {}) => (await findMany(name, filter, { limit: null, withTotal: false })).data;
 
 export const listDevices = () => all(DEVICES, { active: true });
-export const listDays = (date) => all(DAYS, { _id: new RegExp(`^${date}:`) });
+/** Ids start with the date: read the months the range touches, then keep the exact dates. */
+async function between(name, from, to) {
+  const months = [...new Set(datesBetween(from, to).map((date) => date.slice(0, 7)))];
+  const docs = await all(name, { _id: new RegExp(`^(${months.join('|')})-`) });
+  return docs.filter((d) => d._id.slice(0, 10) >= from && d._id.slice(0, 10) <= to);
+}
+export const listDays = (from, to = from) => between(DAYS, from, to);
+export const listMarks = async (from, to = from) => (await between(MARKS, from, to)).filter((m) => m.mark);
 const listSlots = () => all(SLOTS);
 
 async function claimSlot(breakId, now) {
@@ -113,7 +123,10 @@ async function applyState(userId, state, at, now) {
 export async function recordReport(device, { run, seq, state, changes, asleep }, now) {
   const isNew = (n) => device.run !== run || n > device.seq;
   const fresh = changes.filter((c) => isNew(c.seq) && c.seq <= seq).sort((a, b) => a.seq - b.seq);
-  for (const change of fresh) await applyState(device._id, change.state, now - change.ago, now);
+  for (const change of fresh) {
+    if (change.state === 'unlocked') await startUsualDay(device._id, now - change.ago);
+    await applyState(device._id, change.state, now - change.ago, now);
+  }
   const last = fresh.at(-1);
   const stateAt = last ? now - last.ago : device.run === run ? device.stateAt : now;
   const saved = await updateById(
@@ -139,6 +152,7 @@ export async function startDay({ userId, shift, now }) {
     shift,
     ...shiftTimes(date, shift),
     startedAt: now,
+    greeted: false,
     breaks: [],
     openId: 'none',
     openAt: 0,
@@ -150,7 +164,39 @@ export async function startDay({ userId, shift, now }) {
   return inserted;
 }
 
-/** Corrects a wrongly picked shift for today. Breaks already recorded stay. */
+/** Starts the day by itself with the shift set in Access Control, when someone unlocks their PC or opens TYLO ONE. */
+export async function startUsualDay(userId, now) {
+  const open = shiftsOpenNow(now);
+  if (!open.length || (await findDay(userId, now)) || (await isOfficeHoliday(now))) return;
+  const { shift } = (await User.findOne({ _id: userId, isDeleted: false })) || {};
+  if (open.some((s) => s.id === shift)) await startDay({ userId, shift, now });
+}
+
+/** An admin set someone's shift: correct today if it is still running, or start it if they are already at their PC. */
+export async function applyUsualShift(userId, shift, now) {
+  if (!shiftsOpenNow(now).some((s) => s.id === shift)) return;
+  const day = await findDay(userId, now);
+  if (day) {
+    if (now < day.to) await changeShift({ userId, shift, now });
+    return;
+  }
+  const device = await findDevice(userId);
+  if (device?.state === 'unlocked' && now - device.lastSeenAt < CONTACT_MS) await startUsualDay(userId, now);
+}
+
+/** True once a day, for the first visit after the day started by itself. */
+export const takeGreeting = async (userId, now) =>
+  Boolean(await updateById(DAYS, dayId(istDate(now), userId), { set: { greeted: true } }, { greeted: false }));
+
+export const isOfficeHoliday = async (now) => Boolean((await findById(MARKS, dayId(istDate(now), EVERYONE)))?.mark);
+
+/** An empty `mark` clears it. */
+export async function setMark({ date, userId, mark }) {
+  const { inserted, doc } = await insertIfAbsent(MARKS, { _id: dayId(date, userId), userId, mark });
+  if (!inserted) await updateById(MARKS, doc._id, { set: { mark } });
+}
+
+/** Moves today to another shift. Breaks already recorded stay. */
 export const changeShift = ({ userId, shift, now }) =>
   updateById(DAYS, dayId(istDate(now), userId), { set: { shift, ...shiftTimes(istDate(now), shift) } });
 
@@ -199,5 +245,7 @@ export async function purgeOldDays(now) {
   if (purgedOn === today || getPersistenceMode() !== 'mongo') return;
   purgedOn = today;
   const cutoff = istDate(now - KEEP_DAYS * 86_400_000);
-  await getMongoDb().collection(mongoCollectionName(DAYS)).deleteMany({ _id: { $lt: cutoff } });
+  for (const name of [DAYS, MARKS]) {
+    await getMongoDb().collection(mongoCollectionName(name)).deleteMany({ _id: { $lt: cutoff } });
+  }
 }

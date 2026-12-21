@@ -23,19 +23,35 @@ export function shiftTimes(date, shiftId) {
   return shift ? { from: istMs(date, shift.from), to: istMs(date, shift.to) } : null;
 }
 
+export const SHIFT_IDS = SHIFTS.map((s) => s.id);
+export const shiftLabel = (id) => SHIFTS.find((s) => s.id === id)?.label || '';
+const isSunday = (date) => new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
+
+/** Every date from `from` to `to`, both included. */
+export function datesBetween(from, to) {
+  const dates = [];
+  const last = Date.parse(`${to}T00:00:00Z`);
+  for (let at = Date.parse(`${from}T00:00:00Z`); at <= last; at += 86_400_000) dates.push(new Date(at).toISOString().slice(0, 10));
+  return dates;
+}
+
+/** What an admin can record for someone who is not in. A mark for EVERYONE is an office holiday. */
+export const MARK_TYPES = ['absent', 'leave', 'holiday'];
+export const EVERYONE = 'all';
+
+/** One person's attendance on one date. Recorded work always wins over a mark. */
+export function attendanceOf({ day, mark, date, now }) {
+  if (day) return 'present';
+  if (mark) return mark;
+  if (isSunday(date)) return 'day_off';
+  return now < Math.max(...SHIFTS.map((s) => istMs(date, s.to))) ? 'waiting' : 'not_marked';
+}
+
 /** Shifts can be started Monday to Saturday, from 5 am until that shift ends. */
 export function shiftsOpenNow(now) {
   const date = istDate(now);
-  const isSunday = new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
-  if (isSunday || now < istMs(date, '05:00')) return [];
+  if (isSunday(date) || now < istMs(date, '05:00')) return [];
   return SHIFTS.filter((s) => now < istMs(date, s.to));
-}
-
-/** The shift whose start is closest to now. */
-export function suggestShift(now) {
-  const date = istDate(now);
-  const gap = (s) => Math.abs(now - istMs(date, s.from));
-  return shiftsOpenNow(now).sort((a, b) => gap(a) - gap(b))[0]?.id || null;
 }
 
 /** When a running break stops counting: now, the end of the shift, or the last time the PC was heard from. */
@@ -45,19 +61,23 @@ function runningUntil(day, now) {
 
 export const isOpen = (day) => day.openId !== 'none';
 
-export function usedMs(day, now) {
-  // Only time inside the shift counts, also after an admin corrects the shift.
-  const inShift = (from, to) => Math.max(0, Math.min(to, day.to) - Math.max(from, day.from));
-  const closed = day.breaks.reduce((sum, b) => sum + inShift(b.startAt, b.endAt), 0);
-  return closed + (isOpen(day) ? inShift(day.openAt, runningUntil(day, now)) : 0);
+/** Every break of the day. `ms` is what counts: only time inside the shift, also after an admin corrects it. */
+export function breaksOf(day, now) {
+  const running = isOpen(day)
+    ? [{ startAt: day.openAt, endAt: runningUntil(day, now), registered: day.registered, open: now < day.to && !day.lostAt }]
+    : [];
+  return [...day.breaks, ...running].map((b) => ({ ...b, ms: Math.max(0, Math.min(b.endAt, day.to) - Math.max(b.startAt, day.from)) }));
 }
 
-function statusOf({ device, day, now }) {
+export const usedMs = (day, now) => breaksOf(day, now).reduce((sum, b) => sum + b.ms, 0);
+
+function statusOf({ device, day, mark, now }) {
   if (day && now >= day.to) return 'shift_over';
   if (day && isOpen(day)) {
     if (day.lostAt) return 'no_contact';
     return day.registered ? 'on_break' : 'not_registered';
   }
+  if (!day && mark) return mark;
   const seenToday = device?.lastSeenAt && istDate(device.lastSeenAt) === istDate(now);
   if (!day) return seenToday && device.state === 'unlocked' ? 'not_started' : 'away';
   if (device?.state === 'off') return 'signed_off';
@@ -66,8 +86,8 @@ function statusOf({ device, day, now }) {
 }
 
 /** One line of the admin page. */
-export function describe({ device, day, name, now }) {
-  const status = statusOf({ device, day, now });
+export function describe({ device, day, mark, usualShift, name, now, date = istDate(now) }) {
+  const status = statusOf({ device, day, mark, now });
   const used = day ? usedMs(day, now) : 0;
   const over = used > DAILY_LIMIT_MS;
   const alerts = [];
@@ -82,8 +102,9 @@ export function describe({ device, day, name, now }) {
     status,
     over,
     alerts,
-    shift: SHIFTS.find((s) => s.id === day?.shift)?.label || '',
-    shiftId: day?.shift || '',
+    attendance: attendanceOf({ day, mark, date, now }),
+    mark: day ? '' : mark || '',
+    shift: shiftLabel(day?.shift || usualShift),
     startedAt: day?.startedAt || null,
     since: day && isOpen(day) ? day.openAt : null,
     usedMs: used,

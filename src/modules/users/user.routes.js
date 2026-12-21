@@ -20,6 +20,9 @@ import { writeAudit } from '../../utils/audit.js';
 import { notifyEmailChanged, notifyPasswordChanged } from '../emailCenter/accountEmails.js';
 import { assertEmailMayChange, saveWithNewEmail } from './userEmailChange.js';
 import { publicUser } from '../auth/auth.service.js';
+import { isEnabled as isBreakMonitoringOn } from '../breaks/breaks.access.js';
+import { SHIFT_IDS, shiftLabel } from '../breaks/breaks.rules.js';
+import { applyUsualShift } from '../breaks/breaks.store.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { normalizeEmail, normalizePhone, throwIfIdentityClash, assertValidEmail, assertValidPhone } from '../../utils/identityNormalize.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
@@ -75,6 +78,13 @@ const avatarUpload = multer({
 });
 
 const router = Router();
+
+/** A shift id, or empty for "not set". */
+function assertShift(value) {
+  const shift = String(value || '');
+  if (shift && !SHIFT_IDS.includes(shift)) throw new AppError('Choose a shift from the list', 400, 'VALIDATION_ERROR');
+  return shift;
+}
 
 async function assertUserIdentityAvailable({ email, phone, excludeId } = {}) {
   if (email) assertValidEmail(email, 'Email');
@@ -460,7 +470,7 @@ router.get(
     sendExcel(
       res,
       'Users_Master.xlsx',
-      ['Full Name', 'Email', 'System Role', 'Phone', 'Designation', 'Reporting Manager', 'Active', 'Roles'],
+      ['Full Name', 'Email', 'System Role', 'Phone', 'Designation', 'Reporting Manager', 'Active', 'Roles', 'Shift'],
       users.map((u) => [
         u.fullName,
         u.email,
@@ -470,6 +480,7 @@ router.get(
         u.reportingManagerId?.fullName || u.reportingManagerId?.email || '',
         u.isActive === false ? 'No' : 'Yes',
         (u.roleIds || []).map((r) => r.name || r).filter(Boolean).join(', '),
+        shiftLabel(u.shift),
       ]),
       { sheetName: 'Users' }
     );
@@ -661,6 +672,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email, username, fullName, password, phone, roleIds, grantedPermissions, designation, systemRole, reportingManagerId } =
       req.body;
+    const shift = assertShift(req.body.shift);
     const access = assertAccessPayload({ roleIds, grantedPermissions });
     if (!access.ok) {
       throw new AppError(access.message, 400, 'VALIDATION_ERROR');
@@ -700,6 +712,7 @@ router.post(
       designation: designationValue,
       systemRole: systemRoleValue,
       reportingManagerId: managerId,
+      shift,
       roleIds: access.roleIds,
       grantedPermissions: access.grantedPermissions,
       passwordHash,
@@ -827,6 +840,7 @@ router.patch(
         'systemRole',
         'designation',
         'reportingManagerId',
+        'shift',
         'password',
         'email',
       ];
@@ -911,6 +925,12 @@ router.patch(
         reportingManagerId: req.body.reportingManagerId,
       });
     }
+    const oldShift = user.shift || '';
+    if (!teamScoped && req.body.shift !== undefined) {
+      user.shift = assertShift(req.body.shift);
+      if (!user.shift) user.__clearKeys = [...(Array.isArray(user.__clearKeys) ? user.__clearKeys : []), 'shift'];
+    }
+    const shiftChanged = (user.shift || '') !== oldShift;
     if (!teamScoped && req.body.password) {
       if (String(req.body.password).length < 12) {
         throw new AppError('Password must be at least 12 characters', 400, 'VALIDATION_ERROR');
@@ -934,6 +954,7 @@ router.patch(
     }
     const { invalidateAuthCache } = await import('../../middleware/auth.js');
     invalidateAuthCache(user._id);
+    if (shiftChanged && isBreakMonitoringOn()) await applyUsualShift(String(user._id), user.shift, Date.now());
     if (deactivated) {
       const { RefreshToken } = await import('../auth/refreshToken.model.js');
       await RefreshToken.updateMany(
