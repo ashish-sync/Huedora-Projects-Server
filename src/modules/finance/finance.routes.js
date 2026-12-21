@@ -16,7 +16,14 @@ import financeCommercialRoutes from './financeCommercial.routes.js';
 import vendorBillRoutes from './vendorBill.routes.js';
 import paymentLedgerRoutes from './paymentLedger.routes.js';
 import { recordSourcePayment } from './paymentLedger.service.js';
-import { reimbursementPayouts, vendorBillPayouts } from './payoutQueue.service.js';
+import {
+  findReimbursements,
+  findVendorBills,
+  payoutDateRange,
+  payoutQueuePage,
+  reimbursementPayouts,
+  vendorBillPayouts,
+} from './payoutQueue.service.js';
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import {
   campSnapshotPricing,
@@ -593,43 +600,54 @@ async function campPayoutsForExport(camps = []) {
 }
 
 const PAYOUT_TYPES = ['camp', 'vendor_bill', 'reimbursement'];
-/** Newest records per type on screen; the download has no such limit. */
-const PAYOUT_QUEUE_LIMIT = 100;
+/** What campPayoutSummary and the payment rules read. Camp photos and forms stay in the database. */
+const CAMP_PAYOUT_FIELDS = 'campId clientId clientName campaignType campaignName campDate hcwCategory hcwName hcwContact '
+  + 'hcwContactId campAmount travelling overtimeExpense otherExpenses paidAmount paymentSubmitStatus financePaymentStatus '
+  + 'transactionId paymentRemark expenseCategory expenseSubCategory expenseSubCategoryId submittedToFinanceAt '
+  + 'submittedToFinanceByEmail financeProcessedAt financeProcessedByEmail lifecycleStage status';
 
-async function loadPayoutQueue(req, limit) {
+/** Payout Queue rows for the filters picked. Without `limit` it returns all of them (the download). */
+async function loadPayoutQueue(req, { page, limit, groupBy } = {}) {
   const type = trimStr(req.query.type);
   if (type && !PAYOUT_TYPES.includes(type)) throw new AppError('Select a valid payout type', 400, 'VALIDATION_ERROR');
   const status = req.query.status ? normalizeFinancePaymentStatus(req.query.status) : '';
-  const options = { q: req.query.q, status, limit, actor: { user: req.user, permissions: req.permissions } };
+  const range = payoutDateRange(req.query);
+  const query = { q: req.query.q, status, range };
+  const actor = { user: req.user, permissions: req.permissions };
   const canPayCamps = hasPermission(req, PERMISSIONS.FINANCE_WRITE);
 
-  const loadCamps = async () => {
-    const query = CampOpsCamp.find(buildCampPayoutFilter(req.query)).sort('-submittedToFinanceAt');
-    const payouts = await campPayoutsForExport(await (limit ? query.limit(limit) : query));
-    return payouts.map((row) => ({
-      ...row,
-      payoutType: 'camp',
-      payoutTypeLabel: 'Camp',
-      canPay: canPayCamps,
-      payBlockedReason: canPayCamps ? '' : 'You have read-only access to camp payouts.',
-    }));
-  };
   const loaders = {
-    camp: loadCamps,
-    vendor_bill: () => vendorBillPayouts(options),
-    reimbursement: () => reimbursementPayouts(options),
+    camp: async () => ({
+      docs: await CampOpsCamp.find({
+        ...buildCampPayoutFilter(req.query),
+        ...(range ? { campDate: range } : {}),
+      }).select(CAMP_PAYOUT_FIELDS),
+      toRows: async (docs, { details }) =>
+        (details ? await campPayoutsForExport(docs) : docs.map(campPayoutSummary)).map((row) => ({
+          ...row,
+          payoutType: 'camp',
+          payoutTypeLabel: 'Camp',
+          canPay: canPayCamps,
+          payBlockedReason: canPayCamps ? '' : 'You have read-only access to camp payouts.',
+        })),
+    }),
+    vendor_bill: async () => ({
+      docs: await findVendorBills(query),
+      toRows: (docs, options) => vendorBillPayouts(docs, { actor, ...options }),
+    }),
+    reimbursement: async () => ({
+      docs: await findReimbursements(query),
+      toRows: (docs, options) => reimbursementPayouts(docs, { actor, ...options }),
+    }),
   };
-  const lists = await Promise.all((type ? [type] : PAYOUT_TYPES).map((key) => loaders[key]()));
-  return {
-    truncated: Boolean(limit) && lists.some((list) => list.length >= limit),
-    rows: lists.flat().sort((a, b) =>
-      String(b.submittedToFinanceAt || '').localeCompare(String(a.submittedToFinanceAt || ''))),
-  };
+  const sources = await Promise.all((type ? [type] : PAYOUT_TYPES).map((key) => loaders[key]()));
+  return payoutQueuePage(sources, { page, limit, groupBy });
 }
 
 router.get('/payout-queue', canRead, asyncHandler(async (req, res) => {
-  const { rows, truncated } = await loadPayoutQueue(req, PAYOUT_QUEUE_LIMIT);
-  res.json({ data: rows, meta: { truncated, limit: PAYOUT_QUEUE_LIMIT } });
+  const { page, limit } = parsePagination(req.query);
+  const { rows, meta } = await loadPayoutQueue(req, { page, limit, groupBy: trimStr(req.query.groupBy) });
+  res.json({ data: rows, meta });
 }));
 
 router.get('/payout-queue/export', canRead, asyncHandler(async (req, res) => {

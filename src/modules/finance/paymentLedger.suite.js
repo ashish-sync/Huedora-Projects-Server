@@ -300,6 +300,61 @@ export function runPaymentLedgerSuite({ connect }) {
     assert.deepEqual(rows.map((r) => r.Type).sort(), ['Camp', 'Reimbursement', 'Vendor Bill', 'Vendor Bill']);
   });
 
+  test('the queue is paged with whole-queue totals, and the Excel has every row for the dates picked', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, bankName: 'Camp Bank', isDeleted: false });
+    const accounts = await User.findOne({ email: 'accounts@tylo.local' });
+    // 105 camps: more than the 100 the queue used to stop at, all submitted at the same moment
+    await CampOpsCamp.insertMany(Array.from({ length: 105 }, (_, i) => ({
+      campId: `C-${i}`, clientName: i % 2 ? 'Beta' : 'Alpha', campaignName: 'ECG', campDate: i < 60 ? '2026-11-30' : '2026-12-01',
+      hcwContactId: String(worker._id), campAmount: 100, paidAmount: i === 0 ? 40 : 0, financePaymentStatus: i === 0 ? 'under_review' : 'not_paid',
+      submittedToFinanceAt: '2026-12-02T05:00:00.000Z', isDeleted: false,
+    })));
+    const bill = { vendorName: 'A Traders', totalAmount: 1000, status: 'approved', approvedAt: '2026-12-03T05:00:00.000Z', isDeleted: false };
+    await FinanceInvoice.create({ ...bill, billNumber: 'B-1', billDate: '2026-12-15' });
+    await FinanceInvoice.create({ ...bill, billNumber: 'B-OLD', billDate: '', invoiceDate: '2026-12-15' });
+    await AssetRequest.create({
+      requestType: 'REIMBURSEMENT', requestNumber: 'F-1', status: 'APPROVED', amount: 50, raisedFor: 'SELF', payeeName: 'Self',
+      requestorId: String(accounts._id), expenseDate: '2026-12-16', approvedAt: '2026-12-03T06:00:00.000Z', isDeleted: false,
+    });
+    const queue = (query) => call('GET', `/finance/payout-queue?${query}`);
+
+    const seen = [];
+    for (const page of [1, 2, 3]) {
+      const { data, meta } = await queue(`limit=50&page=${page}`);
+      assert.deepEqual([meta.total, meta.pages, meta.page, data.length], [108, 3, page, page === 3 ? 8 : 50]);
+      assert.deepEqual(meta.totals, { campCount: 108, unpaidCount: 108, totalPayout: 12550, unpaidPayout: 12510 });
+      assert.ok(data.filter((row) => row.payoutType === 'camp').every((row) => row.bankName === 'Camp Bank' && row.payeeName === 'Worker A'));
+      seen.push(...data.map((row) => row.campId));
+    }
+    assert.equal(new Set(seen).size, 108, 'no row repeats or goes missing');
+    assert.equal(seen[0], 'F-1');
+    assert.equal((await queue('limit=50&page=9')).meta.page, 3);
+
+    const grouped = await queue('type=camp&groupBy=client&limit=50&page=2');
+    assert.deepEqual([...new Set(grouped.data.map((row) => row.clientName))], ['Alpha', 'Beta']);
+    assert.equal(grouped.meta.groups.Alpha.campCount, 53);
+    assert.equal(grouped.meta.groups.Beta.totalPayout, 5200);
+    assert.equal((await queue('groupBy=hcw')).meta.groups['A Traders'].campCount, 2);
+    assert.equal((await queue('groupBy=constructor')).status, 400);
+
+    const inRange = async (query) => (await queue(query)).meta.total;
+    assert.equal(await inRange('dateFrom=2026-12-01'), 48);
+    assert.equal(await inRange('dateTo=2026-11-30'), 60);
+    assert.equal(await inRange('dateFrom=2026-12-15&dateTo=2026-12-15'), 2);
+    assert.equal(await inRange('dateFrom=2026-12-01&dateTo=2026-12-15&q=traders'), 2);
+    assert.equal((await queue('dateFrom=15-12-2026')).status, 400);
+
+    const excelRows = async (query) => {
+      const res = await fetch(`${base}/finance/payout-queue/export?${query}`, { headers: { authorization: `Bearer ${tokens.accounts}` } });
+      return XLSX.utils.sheet_to_json(XLSX.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' }).Sheets['Payout Queue'], { defval: '' });
+    };
+    assert.equal((await excelRows('')).length, 108);
+    assert.equal((await excelRows('page=1&limit=10')).length, 108, 'a page never shortens the file');
+    const december = await excelRows('dateFrom=2026-12-01&dateTo=2026-12-15');
+    assert.equal(december.length, 47);
+    assert.ok(december.every((row) => /-12-2026$/.test(row.Date)));
+  });
+
   test('the older invoice payment address also needs the Pay permission', async () => {
     await token('editor', ['finance:read', 'finance:write']);
     const bill = await FinanceInvoice.create({ billNumber: 'B-1', vendorName: 'A', totalAmount: 100, status: 'approved', isDeleted: false });
