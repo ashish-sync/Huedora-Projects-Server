@@ -1,18 +1,13 @@
-/** Vendor Master PDF attachment helpers. */
+/** Vendor Master document helpers: a GST certificate, PAN or agreement, as a PDF or a photo. */
 
-export function isPdfUpload(file) {
-  if (!file) return false;
-  const name = String(file.originalname || file.name || '').toLowerCase();
-  const mime = String(file.mimetype || file.type || '').toLowerCase();
-  return name.endsWith('.pdf') || mime === 'application/pdf';
-}
+export const VENDOR_FILE_TYPES = ['.pdf', '.png', '.jpg', '.jpeg', '.webp'];
 
-export function vendorPdfFileRef(file) {
+export function vendorFileRef(file) {
   if (!file) return null;
   return {
     filename: file.filename,
     name: file.originalname,
     url: `/uploads/logistics/vendors/${file.filename}`,
-    mimeType: file.mimetype || 'application/pdf',
+    mimeType: file.mimetype || 'application/octet-stream',
   };
 }

@@ -123,7 +123,7 @@ import { uploadDir } from '../../config/paths.js';
 import { requireSafeUploads, UPLOAD_RULES } from '../../utils/rejectUnsafeUpload.js';
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
 import { ensureUploadCommit } from '../../storage/uploadLifecycle.js';
-import { isPdfUpload, vendorPdfFileRef } from './vendorDocument.js';
+import { VENDOR_FILE_TYPES, vendorFileRef } from './vendorDocument.js';
 import { normalizeSupplyCategory } from '../contacts/contact.constants.js';
 
 const inwardUploadRoot = uploadDir('logistics');
@@ -152,7 +152,7 @@ const productFiles = productUpload.fields([
 const vendorUploadRoot = uploadDir('logistics', 'vendors');
 fs.mkdirSync(vendorUploadRoot, { recursive: true });
 
-const vendorPdfUpload = multer({
+const vendorFileUpload = multer({
   storage: createUploadStorage({
     destination: (_req, _file, cb) => cb(null, vendorUploadRoot),
   }),
@@ -818,9 +818,9 @@ registerMasterCrud({
 router.post(
   '/vendors/:id/document',
   canMaster,
-  vendorPdfUpload.single('file'),
+  vendorFileUpload.single('file'),
   ensureUploadCommit(),
-  requireSafeUploads({ allowedExt: ['.pdf'] }),
+  requireSafeUploads({ allowedExt: VENDOR_FILE_TYPES }),
   asyncHandler(async (req, res) => {
     const row = await LogisticsSupplier.findOne({
       _id: req.params.id,
@@ -829,11 +829,8 @@ router.post(
     });
     if (!row) throw new AppError('Vendor not found', 404);
     const file = req.file;
-    if (!file) throw new AppError('PDF file is required', 400, 'VALIDATION_ERROR');
-    if (!isPdfUpload(file)) {
-      throw new AppError('Upload a PDF file', 400, 'VALIDATION_ERROR');
-    }
-    row.document = vendorPdfFileRef(file);
+    if (!file) throw new AppError('Choose a PDF or image to upload', 400, 'VALIDATION_ERROR');
+    row.document = vendorFileRef(file);
     row.updatedBy = req.user._id;
     await row.save();
     await writeAudit({

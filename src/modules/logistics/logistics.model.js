@@ -43,7 +43,7 @@ export const LogisticsSupplier = defineCollection('logistics_suppliers', {
   bankName: '',
   accountNumber: '',
   remarks: '',
-  /** Optional vendor PDF: { filename, name, url, mimeType } */
+  /** Optional vendor document, a PDF or image: { filename, name, url, mimeType } */
   document: null,
   isActive: true,
 });
