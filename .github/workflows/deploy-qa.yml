@@ -30,8 +30,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: qa
+    outputs:
+      reached: ${{ steps.ssh.outputs.reached }}
+    env:
+      ATTEMPT: '1'
 
-    steps:
+    steps: &deploy_steps
       - name: Checkout
         uses: actions/checkout@v5
 
@@ -45,6 +49,7 @@ jobs:
         run: npm ci
 
       - name: Run unit tests
+        if: env.ATTEMPT == '1' # a retry deploys the same, already tested, commit
         run: |
           set -euo pipefail
           # Some unit tests write through the default file store under ./data.
@@ -58,12 +63,24 @@ jobs:
           node --test --test-timeout=120000 "${tests[@]}"
 
       - name: Configure SSH
+        id: ssh
         env:
           QA_SSH_HOST: ${{ secrets.QA_SSH_HOST }}
           QA_SSH_USER: ${{ secrets.QA_SSH_USER }}
           QA_SSH_PRIVATE_KEY: ${{ secrets.QA_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          # The network sometimes ignores one GitHub machine but answers the next. Ending this
+          # job quietly lets the next attempt start on a new machine; the last attempt fails.
+          not_reached() {
+            echo "reached=false" >> "${GITHUB_OUTPUT}"
+            if [[ "${ATTEMPT}" == "3" ]]; then
+              echo "::error title=Cannot reach the VPS over SSH::All 3 GitHub machines failed. $1"
+              exit 1
+            fi
+            echo "::warning title=Cannot reach the VPS over SSH::Attempt ${ATTEMPT} of 3; trying a new GitHub machine. $1"
+            exit 0
+          }
           missing=()
           [[ -n "${QA_SSH_HOST}" ]] || missing+=("QA_SSH_HOST")
           [[ -n "${QA_SSH_USER}" ]] || missing+=("QA_SSH_USER")
@@ -101,12 +118,13 @@ jobs:
             }
             dns=failed
             if getent ahosts "${QA_SSH_HOST}" >/dev/null; then dns=ok; fi
-            echo "::error title=Cannot reach the QA VPS over SSH::DNS lookup ${dns}; port 22 $(port_state 22); port 443 $(port_state 443); port 80 $(port_state 80)."
-            exit 1
+            not_reached "DNS lookup ${dns}; port 22 $(port_state 22); port 443 $(port_state 443); port 80 $(port_state 80)."
           fi
           chmod 600 "${HOME}/.ssh/known_hosts"
+          echo "reached=true" >> "${GITHUB_OUTPUT}"
 
       - name: Check QA env file on VPS
+        if: steps.ssh.outputs.reached == 'true'
         env:
           QA_SSH_HOST: ${{ secrets.QA_SSH_HOST }}
           QA_SSH_USER: ${{ secrets.QA_SSH_USER }}
@@ -230,6 +248,7 @@ jobs:
           REMOTE
 
       - name: Rsync release to VPS
+        if: steps.ssh.outputs.reached == 'true'
         env:
           QA_SSH_HOST: ${{ secrets.QA_SSH_HOST }}
           QA_SSH_USER: ${{ secrets.QA_SSH_USER }}
@@ -248,6 +267,7 @@ jobs:
             ./ "${QA_SSH_USER}@${QA_SSH_HOST}:/var/www/tylo-one/qa/server/"
 
       - name: Install, restart PM2, and verify
+        if: steps.ssh.outputs.reached == 'true'
         env:
           QA_SSH_HOST: ${{ secrets.QA_SSH_HOST }}
           QA_SSH_USER: ${{ secrets.QA_SSH_USER }}
@@ -350,3 +370,29 @@ jobs:
           pm2 save
           echo "QA API deploy finished."
           REMOTE
+
+  # Runs only when the attempt before it could not connect. A new job gets a new GitHub machine.
+  retry_2:
+    name: Test and deploy QA API (attempt 2)
+    needs: deploy
+    if: needs.deploy.outputs.reached == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: qa
+    outputs:
+      reached: ${{ steps.ssh.outputs.reached }}
+    env:
+      ATTEMPT: '2'
+    steps: *deploy_steps
+
+  # Runs only when the attempt before it could not connect. A new job gets a new GitHub machine.
+  retry_3:
+    name: Test and deploy QA API (attempt 3)
+    needs: retry_2
+    if: needs.retry_2.outputs.reached == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: qa
+    env:
+      ATTEMPT: '3'
+    steps: *deploy_steps

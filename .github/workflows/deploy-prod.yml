@@ -38,8 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: prod
+    outputs:
+      reached: ${{ steps.ssh.outputs.reached }}
+    env:
+      ATTEMPT: '1'
 
-    steps:
+    steps: &deploy_steps
       - name: Checkout
         uses: actions/checkout@v5
 
@@ -53,6 +57,7 @@ jobs:
         run: npm ci
 
       - name: Run unit tests
+        if: env.ATTEMPT == '1' # a retry deploys the same, already tested, commit
         run: |
           set -euo pipefail
           # Some unit tests write through the default file store under ./data.
@@ -66,6 +71,7 @@ jobs:
           node --test --test-timeout=120000 "${tests[@]}"
 
       - name: Configure SSH
+        id: ssh
         env:
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SERVER_USER: ${{ secrets.PROD_SERVER_USER }}
@@ -74,6 +80,17 @@ jobs:
           PROD_SSH_KNOWN_HOSTS: ${{ secrets.PROD_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
+          # The network sometimes ignores one GitHub machine but answers the next. Ending this
+          # job quietly lets the next attempt start on a new machine; the last attempt fails.
+          not_reached() {
+            echo "reached=false" >> "${GITHUB_OUTPUT}"
+            if [[ "${ATTEMPT}" == "3" ]]; then
+              echo "::error title=Cannot reach the VPS over SSH::All 3 GitHub machines failed. $1"
+              exit 1
+            fi
+            echo "::warning title=Cannot reach the VPS over SSH::Attempt ${ATTEMPT} of 3; trying a new GitHub machine. $1"
+            exit 0
+          }
           missing=()
           [[ -n "${PROD_SSH_HOST//[[:space:]]/}" ]] || missing+=("PROD_SSH_HOST")
           [[ -n "${PROD_SERVER_USER//[[:space:]]/}" ]] || missing+=("PROD_SERVER_USER")
@@ -142,6 +159,9 @@ jobs:
           if [[ -n "${PROD_SSH_KNOWN_HOSTS//[[:space:]]/}" ]]; then
             echo "Using PROD_SSH_KNOWN_HOSTS secret (skipping live ssh-keyscan)."
             printf '%s\n' "${PROD_SSH_KNOWN_HOSTS}" | tr -d '\r' >> "${HOME}/.ssh/known_hosts"
+            if ! timeout 20 bash -c "echo >/dev/tcp/${PROD_SSH_HOST}/${PROD_SSH_PORT}" 2>/dev/null; then
+              not_reached "No SSH answer."
+            fi
           else
             echo "Scanning host keys for ${PROD_SSH_HOST} (TCP/${PROD_SSH_PORT})…"
             if ! ssh-keyscan -p "${PROD_SSH_PORT}" -T 15 -H "${PROD_SSH_HOST}" >> "${HOME}/.ssh/known_hosts" 2>ssh-keyscan.err; then
@@ -151,19 +171,21 @@ jobs:
               echo "sshd listening, and optional PROD_SSH_KNOWN_HOSTS / PROD_SSH_PORT secrets."
               sed -n '1,40p' ssh-keyscan.err || true
               diagnose_ssh_reachability
-              exit 1
+              not_reached "No SSH answer."
             fi
           fi
           if [[ ! -s "${HOME}/.ssh/known_hosts" ]]; then
             echo "known_hosts is empty for '${PROD_SSH_HOST}'."
             sed -n '1,40p' ssh-keyscan.err 2>/dev/null || true
             diagnose_ssh_reachability
-            exit 1
+            not_reached "No SSH answer."
           fi
           chmod 600 "${HOME}/.ssh/known_hosts"
           echo "SSH configured."
+          echo "reached=true" >> "${GITHUB_OUTPUT}"
 
       - name: Check Prod env file on VPS
+        if: steps.ssh.outputs.reached == 'true'
         env:
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SERVER_USER: ${{ secrets.PROD_SERVER_USER }}
@@ -288,6 +310,7 @@ jobs:
           REMOTE
 
       - name: Rsync release to VPS
+        if: steps.ssh.outputs.reached == 'true'
         env:
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SERVER_USER: ${{ secrets.PROD_SERVER_USER }}
@@ -306,6 +329,7 @@ jobs:
             ./ "${PROD_SERVER_USER}@${PROD_SSH_HOST}:/var/www/tylo-one/prod/server/"
 
       - name: Install, restart PM2, and verify
+        if: steps.ssh.outputs.reached == 'true'
         env:
           PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
           PROD_SERVER_USER: ${{ secrets.PROD_SERVER_USER }}
@@ -408,3 +432,29 @@ jobs:
           pm2 save
           echo "Prod API deploy finished."
           REMOTE
+
+  # Runs only when the attempt before it could not connect. A new job gets a new GitHub machine.
+  retry_2:
+    name: Test and deploy Prod API (attempt 2)
+    needs: deploy
+    if: needs.deploy.outputs.reached == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: prod
+    outputs:
+      reached: ${{ steps.ssh.outputs.reached }}
+    env:
+      ATTEMPT: '2'
+    steps: *deploy_steps
+
+  # Runs only when the attempt before it could not connect. A new job gets a new GitHub machine.
+  retry_3:
+    name: Test and deploy Prod API (attempt 3)
+    needs: retry_2
+    if: needs.retry_2.outputs.reached == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: prod
+    env:
+      ATTEMPT: '3'
+    steps: *deploy_steps
