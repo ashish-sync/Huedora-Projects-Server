@@ -17,7 +17,10 @@ import userRoutes from './user.routes.js';
 import { User } from './user.model.js';
 import { saveWithNewEmail } from './userEmailChange.js';
 
-// Never the real mail account in .env.
+// A pretend mail account and sender: never the real one in .env, and the same result where there is no .env.
+Object.assign(process.env, {
+  SMTP_ENABLED: 'true', EMAIL_SMTP_HOST: 'smtp.example.com', EMAIL_SMTP_USER: 'updates@example.com', EMAIL_SMTP_FROM: 'updates@example.com', SMTP_PASS: 'test',
+});
 setEmailTransportFactoryForTests(() => ({ sendMail: async () => ({ messageId: 'test' }) }));
 
 test.beforeEach(() => {
