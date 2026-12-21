@@ -514,7 +514,7 @@ export async function replaceProgrammeDeviceRequirements({
       },
     ],
     result: true,
-  }));
+  }), { allowFallback: true }); // A list of names, not a booking: it must also save on a single MongoDB server.
 
   await writeAudit({
     actorId: actor?._id,
