@@ -68,7 +68,12 @@ jobs:
             echo "No unit tests found."
             exit 1
           fi
-          node --test --test-timeout=120000 "${tests[@]}"
+          # Name the failed tests on the run page, so nobody has to open the full log.
+          if ! node --test --test-reporter=tap --test-timeout=120000 "${tests[@]}" | tee /tmp/unit-tests.log; then
+            grep -E -A14 '^ *not ok' /tmp/unit-tests.log | grep -E '^ *(not ok|error:|expected:|actual:)' \
+              | head -9 | sed -E 's/^ */::error title=Failed test::/' || true
+            exit 1
+          fi
 
       - name: Configure SSH
         id: ssh
