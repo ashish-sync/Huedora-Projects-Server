@@ -1,7 +1,8 @@
 import { Readable } from 'stream';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { authenticate } from '../../middleware/auth.js';
+import { authenticate, requirePermission } from '../../middleware/auth.js';
+import { PERMISSIONS } from '../../config/constants.js';
 import { env } from '../../config/env.js';
 
 /**
@@ -42,7 +43,10 @@ const unavailable = (res) =>
   });
 
 /** Voices, limits and whether the engine is up. */
-router.get('/status', authenticate, async (req, res) => {
+// Same gate as the Zen assistant: any Tylo One staff user (any module permission).
+const requireAnyModulePermission = requirePermission(...Object.values(PERMISSIONS));
+
+router.get('/status', authenticate, requireAnyModulePermission, async (req, res) => {
   try {
     const r = await engineFetch(req, '/api/voices', { signal: AbortSignal.timeout(4000) });
     if (!r.ok) return unavailable(res);
@@ -64,7 +68,7 @@ router.get('/status', authenticate, async (req, res) => {
  * Streams speech: frames of [1-byte type][4-byte length][payload] (see zen-tts/README.md).
  * Body: { text, voice, speed }.
  */
-router.post('/stream', authenticate, voiceLimiter, async (req, res) => {
+router.post('/stream', authenticate, requireAnyModulePermission, voiceLimiter, async (req, res) => {
   const { text, voice, speed } = req.body || {};
   if (typeof text !== 'string' || !text.trim()) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Type some text first.' } });

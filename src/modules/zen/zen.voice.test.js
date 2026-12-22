@@ -7,6 +7,7 @@ import path from 'path';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
+import { PERMISSIONS } from '../../config/constants.js';
 import { errorHandler } from '../../middleware/error.js';
 import { clearPersistenceCache, configurePersistence, hydratePersistence } from '../../store/persistence.js';
 import { User } from '../users/user.model.js';
@@ -36,7 +37,7 @@ test.before(async () => {
     isActive: true,
     tokenVersion: 0,
     roleIds: [],
-    grantedPermissions: [],
+    grantedPermissions: [PERMISSIONS.NOTIFICATIONS_READ],
   });
   userId = user._id.toString();
   token = jwt.sign({ sub: userId, email: user.email, tv: 0 }, env.jwtAccessSecret, { expiresIn: '5m' });
@@ -88,6 +89,27 @@ test('Zen Voice needs a Tylo One login', async () => {
   const r = await fetch(`${api}/stream`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"text":"hi"}' });
   assert.equal(r.status, 401);
   assert.equal(seen.length, 0, 'nothing reaches the engine without a login');
+});
+
+test('an account with no Tylo One role is refused', async () => {
+  const bare = await User.create({
+    email: `voice-bare-${Date.now()}@tylo.local`,
+    username: `voice-bare-${Date.now()}@tylo.local`,
+    fullName: 'No Role',
+    passwordHash: 'x',
+    isActive: true,
+    tokenVersion: 0,
+    roleIds: [],
+    grantedPermissions: [],
+  });
+  const bareToken = jwt.sign({ sub: bare._id.toString(), email: bare.email, tv: 0 }, env.jwtAccessSecret, { expiresIn: '5m' });
+  const r = await fetch(`${api}/stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bareToken}` },
+    body: '{"text":"hi"}',
+  });
+  assert.equal(r.status, 403);
+  assert.equal(seen.length, 0);
 });
 
 test('status lists the voices for a signed-in user', async () => {
