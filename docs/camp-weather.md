@@ -1,14 +1,16 @@
-# Weather Watch (camp forecasts and weather-risk alerts)
+# Camp weather (forecasts and weather-risk alerts)
 
-Forecasts from [WeatherAPI.com](https://www.weatherapi.com) for every upcoming camp, graded by risk.
+Forecasts from [WeatherAPI.com](https://www.weatherapi.com) for camps, graded by risk.
 
 ## Where staff see it
 
-**Sab Theek? → Weather Watch** (`/sab-theek?view=weather`). Upcoming camps that are not cancelled, refused or finished, worst risk first, with:
+**Sab Theek?**, the **Forecast** column in the camp list:
 
-- the forecast during the camp slot (sky, temperature, chance of rain)
-- a risk level (High, Moderate, Low, Clear) and the reasons
-- **View forecast**: what to plan for, with advice, and the hours that cover the slot (the hour before is included for travel)
+- the forecast during the camp slot (sky, temperature, chance of rain), with a badge when the risk is High or Moderate
+- chance of rain above 45% and rainfall above 5 mm/hour are shown in red, here and in the full forecast
+- clicking it opens the full forecast: what to plan for, with advice, and the hours that cover the slot (the hour before is included for travel)
+
+Today shows by default; pick later dates to see the next days. Past days have no forecast.
 
 Each person sees only the camps of the clients assigned to them, exactly as in Camp One.
 
@@ -16,7 +18,7 @@ Each person sees only the camps of the clients assigned to them, exactly as in C
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `WEATHER_API_KEY` | (none) | Required. Without it Weather Watch says forecasts are not set up. |
+| `WEATHER_API_KEY` | (none) | Required. Without it the column says "Not set up". |
 | `WEATHER_FORECAST_DAYS` | `3` | Days ahead, 1–14. The free plan gives 3; paid plans up to 14. |
 | `WEATHER_ALERTS_ENABLED` | `false` | In-app alerts when a camp in the next 3 days turns high-risk. |
 | `WEATHER_DAILY_CALL_LIMIT` | `2000` | Safety cap on WeatherAPI calls per IST day. |
@@ -44,7 +46,7 @@ Restart the API after changing them (PM2 on the VPS). QA and Prod each need the 
 
 ## API (`/api/v1/weather`, signed in, Camp One read access)
 
-- `GET /camps?dateFrom=&dateTo=&risk=&q=`: the register. `risk` is `high`, `moderate`, `low`, `clear`, `attention` (high or moderate) or `none` (no forecast).
+- `GET /camps?dateFrom=&dateTo=`: forecasts for the camps in a date range, today onwards.
 - `GET /camps/:id`: one camp with hourly detail.
 - `GET /status`: whether it is set up, alert switch, last sweep, calls today.
 - `POST /sweep`: run the sweep now (Admin and Super Admin).

@@ -27,6 +27,7 @@ export const ZEN_MODULE_GUIDANCE = {
   'Roles & Permissions': 'Access Control (Roles & Permissions) controls which users can see and change each module, in its Role & Permission Master.',
   'Client One': 'Client One gives a client-centred view of camps, HQs, and commercial details.',
   'Tracking Dashboard': 'The Operations Dashboard (Dashboard in the menu) gives a business overview for a date range: camp activity with a trend against the previous period, and a review of each module.',
+  Performance: 'Performance (admins, not Team Leaders) shows monthly healthcare worker scores from their camps, on trial and for coaching only.',
   'Break Monitoring': 'Break Monitoring (admins, office network only) counts breaks from approved office PCs: locking starts a break, unlocking ends it. Three people may be on break at once, each with 1 hour a day; attendance marks and break totals by date range.',
 };
 

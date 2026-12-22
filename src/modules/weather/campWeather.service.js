@@ -1,8 +1,9 @@
 /**
- * Weather Watch: upcoming camps with their forecast and weather risk.
+ * Camp forecasts and weather risk, shown beside each camp in Sab Theek?.
  *
  * Camps are scoped exactly like Camp One (Client Master assignments), so a coordinator
- * sees only their own clients' camps. Cancelled, refused and finished camps are left out.
+ * sees only their own clients' camps. Cancelled and refused camps are left out; the alert
+ * sweep leaves out finished camps too.
  */
 
 import { env } from '../../config/env.js';
@@ -10,13 +11,13 @@ import { AppError } from '../../utils/helpers.js';
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import { istTodayIso } from '../campOps/istTime.js';
 import { isCancelledForMonitoring } from '../campOps/campOps.monitoring.js';
-import { isExecutionClosedOut } from '../campOps/campOps.lifecycle.js';
+import { isCampExecutedForPayout, isExecutionClosedOut } from '../campOps/campOps.lifecycle.js';
 import { assertCampClientAccess, resolveCampClientScope } from '../campOps/campOps.clientAccess.js';
 import { applyAssignedUserAssignmentsToFilter } from '../campOps/clientMaster.programScope.js';
 import { isWeatherConfigured, WeatherApiError } from './weatherApi.client.js';
 import { getCachedForecast } from './weatherCache.js';
 import { resolveCampWeatherLocation } from './weatherLocation.js';
-import { assessCampWeather, RISK_LEVEL, riskRank } from './weatherRisk.js';
+import { assessCampWeather } from './weatherRisk.js';
 
 export const MAX_WATCH_CAMPS = 1000;
 const FETCH_CONCURRENCY = 4;
@@ -74,10 +75,11 @@ function isoDay(value) {
 }
 
 /** Camps that can still be affected by weather. */
-export function isWeatherWatchCamp(camp = {}) {
+export function isWeatherWatchCamp(camp = {}, { includeFinished = false } = {}) {
   if (!camp || camp.isDeleted) return false;
   if (isCancelledForMonitoring(camp)) return false;
   if (isExecutionClosedOut(camp.executionStatus)) return false;
+  if (!includeFinished && isCampExecutedForPayout(camp)) return false;
   return Boolean(isoDay(String(camp.campDate || '').slice(0, 10)));
 }
 
@@ -87,7 +89,7 @@ async function scopedFilter(user, filter) {
 }
 
 /** Load upcoming camps for one user (or for everyone when `user` is null, for the sweep). */
-export async function loadWatchCamps({ user = null, dateFrom, dateTo, limit = MAX_WATCH_CAMPS } = {}) {
+export async function loadWatchCamps({ user = null, dateFrom, dateTo, limit = MAX_WATCH_CAMPS, includeFinished = false } = {}) {
   let filter = {
     isDeleted: false,
     campDate: dateFrom === dateTo ? dateFrom : { $gte: dateFrom, $lte: dateTo },
@@ -96,7 +98,7 @@ export async function loadWatchCamps({ user = null, dateFrom, dateTo, limit = MA
   const rows = await CampOpsCamp.find(filter).select(CAMP_SELECT).limit(limit + 1).maxTime(8000);
   const camps = (rows || []).map((row) => (row?.toObject ? row.toObject() : row));
   const truncated = camps.length > limit;
-  return { camps: camps.slice(0, limit).filter(isWeatherWatchCamp), truncated };
+  return { camps: camps.slice(0, limit).filter((camp) => isWeatherWatchCamp(camp, { includeFinished })), truncated };
 }
 
 async function runLimited(items, limit, worker) {
@@ -195,31 +197,12 @@ function campRow(camp, location, cacheRow, { withHours = false } = {}) {
   return { ...base, weather };
 }
 
-export function summarizeWatchRows(rows = []) {
-  const summary = { total: rows.length, high: 0, moderate: 0, low: 0, clear: 0, noForecast: 0 };
-  for (const row of rows) {
-    const level = row.weather?.level;
-    if (level && summary[level] !== undefined) summary[level] += 1;
-    else summary.noForecast += 1;
-  }
-  return summary;
-}
-
-function sortWatchRows(rows) {
-  return rows.sort((a, b) => {
-    const byRisk = riskRank(b.weather?.level) - riskRank(a.weather?.level);
-    if (byRisk) return byRisk;
-    const byDate = a.campDate.localeCompare(b.campDate);
-    return byDate || a.startTime.localeCompare(b.startTime);
-  });
-}
-
 /**
- * Weather Watch register for one user.
+ * Forecasts for one user's camps in a date range (from today; past days have none).
  * @param {object} user
- * @param {{ dateFrom?: string, dateTo?: string, risk?: string, q?: string, now?: Date, fetchImpl?: typeof fetch, budgetMs?: number }} [opts]
+ * @param {{ dateFrom?: string, dateTo?: string, now?: Date, fetchImpl?: typeof fetch, budgetMs?: number }} [opts]
  */
-export async function buildWeatherWatch(user, opts = {}) {
+export async function buildCampForecasts(user, opts = {}) {
   const now = opts.now || new Date();
   const window = forecastWindow(now);
   let dateFrom = isoDay(opts.dateFrom) || window.from;
@@ -238,10 +221,10 @@ export async function buildWeatherWatch(user, opts = {}) {
     dateTo,
   };
   if (!base.configured) {
-    return { ...base, setupError: 'Weather forecasts are not set up: add WEATHER_API_KEY on the server', truncated: false, summary: summarizeWatchRows([]), rows: [] };
+    return { ...base, setupError: 'Weather forecasts are not set up: add WEATHER_API_KEY on the server', truncated: false, rows: [] };
   }
 
-  const { camps, truncated } = await loadWatchCamps({ user, dateFrom, dateTo });
+  const { camps, truncated } = await loadWatchCamps({ user, dateFrom, dateTo, includeFinished: true });
   const located = camps.map((camp) => ({ camp, location: resolveCampWeatherLocation(camp) }));
   const inWindow = located.filter(({ camp, location }) => location && String(camp.campDate).slice(0, 10) <= window.to);
 
@@ -250,7 +233,7 @@ export async function buildWeatherWatch(user, opts = {}) {
     { budgetMs: opts.budgetMs ?? REQUEST_FETCH_BUDGET_MS, fetchImpl: opts.fetchImpl },
   );
 
-  let rows = located.map(({ camp, location }) => {
+  const rows = located.map(({ camp, location }) => {
     if (location && String(camp.campDate).slice(0, 10) > window.to) {
       return campRow(camp, location, { forecast: { days: [] } });
     }
@@ -261,27 +244,11 @@ export async function buildWeatherWatch(user, opts = {}) {
     return campRow(camp, location, cached);
   });
 
-  const summary = summarizeWatchRows(rows);
-
-  const risk = trim(opts.risk).toLowerCase();
-  if (risk === 'attention') rows = rows.filter((r) => [RISK_LEVEL.HIGH, RISK_LEVEL.MODERATE].includes(r.weather?.level));
-  else if (risk === 'none') rows = rows.filter((r) => !r.weather?.level);
-  else if (Object.values(RISK_LEVEL).includes(risk)) rows = rows.filter((r) => r.weather?.level === risk);
-
-  const q = trim(opts.q).toLowerCase();
-  if (q) {
-    rows = rows.filter((r) =>
-      [r.campId, r.clientName, r.city, r.state, r.hcwName, r.venue, r.programName]
-        .some((v) => String(v || '').toLowerCase().includes(q)),
-    );
-  }
-
   return {
     ...base,
     setupError: setupError ? setupError.message : '',
     truncated,
-    summary,
-    rows: sortWatchRows(rows),
+    rows,
   };
 }
 

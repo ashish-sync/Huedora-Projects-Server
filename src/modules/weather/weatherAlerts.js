@@ -1,7 +1,7 @@
 /**
  * Weather-risk sweep, every 3 hours.
  *
- * Refreshes forecasts for all upcoming camps (so Weather Watch opens instantly) and, when
+ * Refreshes forecasts for all upcoming camps (so Sab Theek? shows them instantly) and, when
  * WEATHER_ALERTS_ENABLED=true, sends one in-app alert per camp the first time it turns
  * high-risk within the next 3 days. Alerts go to the client's camp coordinators and their
  * managers (Client Master assigned users); if none are set, to whoever raised the camp.
@@ -155,7 +155,7 @@ export async function runWeatherSweep({ now = new Date(), fetchImpl, alertsEnabl
 /** Start the 3-hourly sweep on the web process. Does nothing without a key. */
 export function startWeatherSweep() {
   if (!isWeatherConfigured()) {
-    console.log('[weather] WEATHER_API_KEY not set: Weather Watch and weather alerts are off');
+    console.log('[weather] WEATHER_API_KEY not set: camp forecasts and weather alerts are off');
     return false;
   }
   const run = () =>

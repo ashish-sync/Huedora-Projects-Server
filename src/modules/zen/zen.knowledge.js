@@ -274,6 +274,13 @@ export const ZEN_GUIDES = Object.freeze([
     text: 'Break Monitoring (admins, office network only) tracks breaks on approved office PCs: locking the PC starts a break and unlocking ends it. Three people can be on break at once and each has 1 hour a day; an alarm sounds for anyone over 1 hour or locked without a slot until an admin acknowledges it. Shifts are set per person in Access Control. Admins can mark Absent, On leave or Holiday, see break totals for a date range and export them. Manage PCs gives a one-time code to connect each PC.',
   },
   {
+    id: 'performance',
+    module: 'Performance',
+    title: 'Healthcare worker scores',
+    words: 'performance score scorecard kpi rating punctuality backout grooming escalation coaching needs support',
+    text: 'Performance (admins, not Team Leaders) shows a monthly score out of 100 for each healthcare worker, worked out from their camps: camps kept, punctuality, In Selfie, attire and lab coat, and escalations. Open a worker to see each measure and the camps behind it. A worker needs 5 camps in the month for a score, and missing details are not counted as a fault. Scores are on trial and are for coaching only.',
+  },
+  {
     id: 'client-one',
     module: 'Client One',
     title: 'Client One portal',

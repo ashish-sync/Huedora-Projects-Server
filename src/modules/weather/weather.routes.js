@@ -5,14 +5,14 @@ import { env } from '../../config/env.js';
 import { requireCampAdmin, requireCampRead } from '../campOps/campOps.auth.js';
 import { isWeatherConfigured } from './weatherApi.client.js';
 import { weatherCallStats } from './weatherCache.js';
-import { buildCampWeather, buildWeatherWatch } from './campWeather.service.js';
+import { buildCampForecasts, buildCampWeather } from './campWeather.service.js';
 import { runWeatherSweep, weatherSweepState } from './weatherAlerts.js';
 import { buildLocalWeather } from './localWeather.service.js';
 
 const router = Router();
 router.use(authenticate);
 
-/** Is Weather Watch set up, and how is it doing. */
+/** Are forecasts set up, and how is it doing. */
 router.get(
   '/status',
   requireCampRead,
@@ -39,16 +39,14 @@ router.get(
   }),
 );
 
-/** Upcoming camps with forecast and weather risk (scoped like Camp One). */
+/** Forecast and weather risk for the camps in a date range (scoped like Camp One). */
 router.get(
   '/camps',
   requireCampRead,
   asyncHandler(async (req, res) => {
-    const data = await buildWeatherWatch(req.user, {
+    const data = await buildCampForecasts(req.user, {
       dateFrom: req.query.dateFrom,
       dateTo: req.query.dateTo,
-      risk: req.query.risk,
-      q: req.query.q,
     });
     res.set('Cache-Control', 'private, max-age=60');
     res.json({ data });

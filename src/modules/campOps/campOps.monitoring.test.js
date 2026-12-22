@@ -232,3 +232,8 @@ test('a selfie without GPS says so instead of a blank', () => {
   assert.equal(row.locationStatus, 'no_selfie_gps');
   assert.equal(row.locationLabel, 'No GPS on selfie');
 });
+
+test('the map gets the camp pin to about 100 m, or nothing without one', () => {
+  assert.deepEqual(projectCampMonitoring(baseCamp({ latitude: '19.07654', longitude: '72.87712' }), NOW_1010_IST).mapPoint, { lat: 19.077, lng: 72.877 });
+  assert.equal(projectCampMonitoring(baseCamp({ latitude: '', longitude: '' }), NOW_1010_IST).mapPoint, null);
+});

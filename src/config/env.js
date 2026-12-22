@@ -131,7 +131,7 @@ export const env = {
   zenVoiceUrl: String(process.env.ZEN_VOICE_URL || 'http://127.0.0.1:5055').replace(/\/$/, ''),
   /** Optional: the engine's ZEN_TOKEN, if one is set there. */
   zenVoiceKey: String(process.env.ZEN_VOICE_KEY || '').trim(),
-  /** WeatherAPI.com key (server-only). Without it, Weather Watch says forecasts are not set up. */
+  /** WeatherAPI.com key (server-only). Without it, Sab Theek? says forecasts are not set up. */
   weatherApiKey: String(process.env.WEATHER_API_KEY || '').trim(),
   /** Days ahead to forecast (1–14). The free WeatherAPI plan gives 3; paid plans up to 14. */
   weatherForecastDays: Math.min(14, Math.max(1, Number(process.env.WEATHER_FORECAST_DAYS || 3) || 3)),

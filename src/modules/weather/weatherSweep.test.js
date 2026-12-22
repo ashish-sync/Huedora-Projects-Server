@@ -12,7 +12,7 @@ const { CampOpsCamp } = await import('../campOps/campOps.model.js');
 const { User } = await import('../users/user.model.js');
 const { Notification } = await import('../notifications/notification.model.js');
 const { WeatherForecast, getCachedForecast, resetWeatherCacheForTests, weatherCallStats } = await import('./weatherCache.js');
-const { buildWeatherWatch, buildCampWeather } = await import('./campWeather.service.js');
+const { buildCampForecasts, buildCampWeather } = await import('./campWeather.service.js');
 const { runWeatherSweep } = await import('./weatherAlerts.js');
 const { rawForecast, fakeFetch } = await import('./weatherTestFixtures.js');
 
@@ -53,6 +53,7 @@ before(async () => {
   await makeCamp({ campId: 'CMP-W3', campDate: '2026-12-25', status: 'cancelled' });
   await makeCamp({ campId: 'CMP-W4', campDate: '2026-12-26', latitude: null, longitude: null, city: '', state: '' });
   await makeCamp({ campId: 'CMP-W5', campDate: '2026-12-29' });
+  await makeCamp({ campId: 'CMP-W6', campDate: '2026-12-25', executionStatus: 'Marked Executed' });
 });
 
 beforeEach(async () => {
@@ -98,32 +99,23 @@ describe('forecast cache', () => {
   });
 });
 
-describe('Weather Watch register', () => {
-  it('lists upcoming active camps, worst risk first, with one call for nearby camps', async () => {
+describe('camp forecasts for Sab Theek?', () => {
+  it('covers every camp that is not cancelled, finished ones too, with one call for nearby camps', async () => {
     const fetchImpl = fakeFetch(STORMY);
-    const data = await buildWeatherWatch({}, { now: NOW, fetchImpl, dateTo: '2026-12-30' });
-    const ids = data.rows.map((r) => r.campId);
-    assert.deepEqual(ids.slice(0, 2), ['CMP-W1', 'CMP-W2']);
-    assert.ok(!ids.includes('CMP-W3'), 'cancelled camps are left out');
-    assert.equal(data.rows[0].weather.level, 'high');
-    assert.equal(data.rows[1].weather.level, 'clear');
-    assert.equal(data.rows.find((r) => r.campId === 'CMP-W4').weather.status, 'no_location');
-    assert.equal(data.rows.find((r) => r.campId === 'CMP-W5').weather.status, 'beyond_horizon');
-    assert.deepEqual(data.summary, { total: 4, high: 1, moderate: 0, low: 0, clear: 1, noForecast: 2 });
+    const data = await buildCampForecasts({}, { now: NOW, fetchImpl, dateTo: '2026-12-30' });
+    const of = (id) => data.rows.find((r) => r.campId === id)?.weather;
+    assert.deepEqual(data.rows.map((r) => r.campId).sort(), ['CMP-W1', 'CMP-W2', 'CMP-W4', 'CMP-W5', 'CMP-W6']);
+    assert.equal(of('CMP-W1').level, 'high');
+    assert.equal(of('CMP-W2').level, 'clear');
+    assert.equal(of('CMP-W6').level, 'high', 'a finished camp still shows its forecast');
+    assert.equal(of('CMP-W4').status, 'no_location');
+    assert.equal(of('CMP-W5').status, 'beyond_horizon');
     assert.equal(fetchImpl.calls.length, 1);
-  });
-
-  it('filters by risk and search text', async () => {
-    const fetchImpl = fakeFetch(STORMY);
-    const attention = await buildWeatherWatch({}, { now: NOW, fetchImpl, risk: 'attention' });
-    assert.deepEqual(attention.rows.map((r) => r.campId), ['CMP-W1']);
-    const search = await buildWeatherWatch({}, { now: NOW, fetchImpl, q: 'cmp-w2' });
-    assert.deepEqual(search.rows.map((r) => r.campId), ['CMP-W2']);
   });
 
   it('says forecasts are not set up when the key is wrong', async () => {
     const fetchImpl = fakeFetch({ error: { code: 2006 } }, { status: 401 });
-    const data = await buildWeatherWatch({}, { now: NOW, fetchImpl });
+    const data = await buildCampForecasts({}, { now: NOW, fetchImpl });
     assert.match(data.setupError, /key/i);
     assert.equal(data.rows.find((r) => r.campId === 'CMP-W1').weather.status, 'unavailable');
   });

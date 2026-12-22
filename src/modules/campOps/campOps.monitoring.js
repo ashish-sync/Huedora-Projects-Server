@@ -251,6 +251,10 @@ export function projectCampMonitoring(camp = {}, now = new Date()) {
     campName: camp.campName || camp.campaignName || '',
     city: camp.city || '',
     state: camp.state || '',
+    // For the map view: about 100 m is plenty for a dot on a country map.
+    mapPoint: clinicGps
+      ? { lat: Number(Number(camp.latitude).toFixed(3)), lng: Number(Number(camp.longitude).toFixed(3)) }
+      : null,
     hcwContactId: camp.hcwContactId || null,
     hcwName: camp.hcwName || '',
     hcwCategory: camp.hcwCategory || '',
