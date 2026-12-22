@@ -244,6 +244,12 @@ async function revokeInvite(invite, reason) {
   return invite;
 }
 
+/** Stop the live link of a camp whose worker was released, so the next worker gets a new one. */
+export async function revokeExecutionInvites(campRefId) {
+  const rows = await CampOpsExecutionInvite.find({ campRefId, status: 'PENDING' });
+  for (const invite of rows) await revokeInvite(invite, 'worker_released');
+}
+
 export async function resolveExecutionInvite(rawToken) {
   const tokenHash = hashExecutionToken(rawToken);
   const invite = tokenHash

@@ -212,6 +212,72 @@ test('selfie arrival uses the server clock, keeps every retake, and an In Time e
   }
 });
 
+
+const reschedule = (camp, patch, stage = 'execution') => call('PUT', `/camp-ops/camps/${camp._id}`, {
+  lifecycleOnly: true, editingStage: stage, ...patch,
+});
+const ASSIGNED = { ...RAVI, lifecycleStage: 'execution', assignmentDecision: 'assign', assignmentStatus: 'Assigned', executionStatus: 'Camp Scheduled' };
+
+test('rescheduling releases the worker, keeps their details, and frees them for any other camp', async () => {
+  const camp = await makeCamp(ASSIGNED);
+  const old = await createOrRefreshExecutionInvite(camp, { email: 'a@test' });
+  // The form always sends the current worker back with the new date.
+  let res = await reschedule(camp, { ...RAVI, assignmentDecision: 'assign', campDate: day(5) });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const saved = await stored(camp);
+  assert.equal(saved.campDate, day(5));
+  assert.equal(saved.lifecycleStage, 'assignment');
+  assert.equal(saved.assignmentStatus, 'Unassigned');
+  assert.equal(saved.hcwName, '');
+  assert.equal(saved.hcwContactId, null);
+  assert.equal(saved.hcwAssignmentHistory.length, 1);
+  assert.equal(saved.hcwAssignmentHistory[0].hcwName, 'Ravi Kumar');
+  assert.equal(saved.hcwAssignmentHistory[0].endReason, 'rescheduled');
+  assert.equal((await call('GET', `/camp-execute/${old.token}`)).status, 410, 'the old worker link stops');
+
+  // Same worker, same new day and time, another camp: nothing blocks it.
+  const other = await makeCamp({ campDate: day(5) });
+  res = await assign(other, RAVI);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal((await stored(other)).hcwName, 'Ravi Kumar');
+  // And the rescheduled camp takes a new worker.
+  res = await assign(camp, MEENA);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual((await stored(camp)).hcwAssignmentHistory.map((e) => e.hcwName), ['Ravi Kumar', 'Meena Shah']);
+});
+
+test('a cancelled camp does not block its worker on the same day and time', async () => {
+  const camp = await makeCamp({ ...ASSIGNED, campDate: day(7) });
+  let res = await call('POST', `/camp-ops/camps/${camp._id}/close`, {
+    closureType: 'Cancelled by Client', reasonCategory: 'Client Decision', subReason: 'client_rescheduled',
+    chargeableStatus: 'Non-Chargeable', cancellationSource: 'Call',
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const other = await makeCamp({ campDate: day(7) });
+  res = await assign(other, RAVI);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+});
+
+test('a new start time releases; an end time change, another worker, or a started camp does not', async () => {
+  const moved = await makeCamp({ ...ASSIGNED, campDate: day(9) });
+  assert.equal((await reschedule(moved, { startTime: '11:00' })).status, 200);
+  assert.equal((await stored(moved)).hcwName, '');
+
+  const longer = await makeCamp({ ...ASSIGNED, campDate: day(10) });
+  assert.equal((await reschedule(longer, { startTime: '10:00', endTime: '15:00' })).status, 200);
+  assert.equal((await stored(longer)).hcwName, 'Ravi Kumar');
+
+  const swapped = await makeCamp({ ...ASSIGNED, campDate: day(11) });
+  const res = await reschedule(swapped, { ...MEENA, assignmentDecision: 'assign', campDate: day(12) }, 'assignment');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const after = await stored(swapped);
+  assert.equal(after.hcwName, 'Meena Shah');
+  assert.equal(after.hcwAssignmentHistory[0].endReason, 'changed');
+
+  const started = await makeCamp({ ...ASSIGNED, inTime: '10:02', campDate: day(0) });
+  assert.equal((await reschedule(started, { campDate: day(1) })).status, 200);
+  assert.equal((await stored(started)).hcwName, 'Ravi Kumar');
+});
 test('list rows leave the histories out', () => {
   const row = projectCampList({ campId: 'X', hcwAssignmentHistory: [{}], selfieReceipts: [{}] });
   assert.equal('hcwAssignmentHistory' in row, false);

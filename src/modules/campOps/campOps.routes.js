@@ -299,7 +299,12 @@ import {
   resolveClosureSelection,
   normalizeClosureType,
 } from './campOps.closure.js';
-import { recordHcwAssignment, recordSelfieReceipt } from './campAccountability.js';
+import {
+  recordHcwAssignment,
+  recordSelfieReceipt,
+  releaseHcwOnReschedule,
+  RESCHEDULE_CLEAR_KEYS,
+} from './campAccountability.js';
 import {
   notifyCampWorkflow,
   notifyCampCreates,
@@ -347,6 +352,7 @@ import {
   createOrRefreshExecutionInvite,
   isExecutionInviteExpiredForCamp,
   resolveExecutionInviteExpiresAt,
+  revokeExecutionInvites,
 } from './campExecute.service.js';
 
 const campUploadRoot = uploadDir('camp-ops');
@@ -2949,6 +2955,9 @@ router.put(
       }
     }
 
+    // Before the gap check: a released worker cannot clash with their other camps.
+    const hcwReleased = releaseHcwOnReschedule(camp, before);
+
     // Same HCW, same date: recommend ≥ 30m after previous camp ends (soft warning).
     const gapOverrideWasPending = Boolean(before.hcwGapOverridePendingApproval);
     let gapOverrideJustRaised = false;
@@ -2983,7 +2992,7 @@ router.put(
       camp.hcwGapOverrideAcknowledgedAt = null;
     }
 
-    if (stage === 'execution') {
+    if (stage === 'execution' && !hcwReleased) {
       const mappedConsumables = await resolveMappedConsumablesForCamp(camp.clientId, {
         campaignType: camp.campaignType,
         campaignName: camp.campaignName,
@@ -3050,7 +3059,7 @@ router.put(
     }
 
     syncExecutionCaptureProvenance(camp, before, actor(req));
-    recordHcwAssignment(camp, { before, actor: actor(req) });
+    recordHcwAssignment(camp, { before, actor: actor(req), endReason: hcwReleased ? 'rescheduled' : '' });
     // Duplicate check only when the duplicate identity fingerprint actually changes.
     // Cosmetic re-posts (9:00 vs 09:00) and locked non-request stages share the same fingerprint.
     const resolvedClient = client || { _id: camp.clientId, name: camp.clientName };
@@ -3085,7 +3094,7 @@ router.put(
         if (outcome.changed && outcome.camp) {
           Object.assign(camp, outcome.camp);
         } else {
-          await camp.save();
+          await camp.save(hcwReleased ? { clearKeys: RESCHEDULE_CLEAR_KEYS } : undefined);
         }
       } else {
         await camp.save();
@@ -3101,6 +3110,7 @@ router.put(
       }
       throw err;
     }
+    if (hcwReleased) await revokeExecutionInvites(camp._id);
     if (gapOverrideJustRaised) {
       try {
         await notifyCampHcwGapApproval({ camp, actorId: req.user?._id || req.user?.id });
