@@ -4,5 +4,7 @@ export class PdfEngineUnavailableError extends Error {
     this.name = 'PdfEngineUnavailableError';
     this.code = 'PDF_ENGINE_UNAVAILABLE';
     this.status = 503;
+    // Meant for the user: shown even in production (see middleware/error.js).
+    this.expose = true;
   }
 }

@@ -64,7 +64,7 @@
     "jsonwebtoken": "^9.0.2",
     "jszip": "^3.10.1",
     "mailparser": "^3.9.14",
-    "mongoose": "^8.9.3",
+    "mongoose": "^8.24.15",
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^6.9.16",
@@ -76,6 +76,9 @@
     "uuid": "^11.0.3",
     "xlsx": "^0.18.5",
     "zod": "^3.24.1"
+  },
+  "overrides": {
+    "mongodb": "6.22.0"
   },
   "devDependencies": {
     "mongodb-memory-server": "^10.1.2",

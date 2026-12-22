@@ -4,7 +4,13 @@ import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
-import { authenticate, requirePermission, requireAdmin, requireDeleteAccess } from '../../middleware/auth.js';
+import {
+  authenticate,
+  requirePermission,
+  requireAdmin,
+  requireDeleteAccess,
+  userCanDeleteRecords,
+} from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
@@ -1277,6 +1283,10 @@ router.post(
     let updated = 0;
     let bulkDeletionReason = null;
     if (action === 'delete') {
+      // Same rule as deleting one product: edit rights alone are not enough.
+      if (!userCanDeleteRecords(req.user, req.permissions)) {
+        throw new AppError('Forbidden', 403, 'FORBIDDEN');
+      }
       const { requireDeletionReason } = await import('../deletion/deletionRemark.js');
       bulkDeletionReason = requireDeletionReason(req);
     }

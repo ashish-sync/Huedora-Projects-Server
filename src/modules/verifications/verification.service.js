@@ -222,6 +222,9 @@ export async function completeVerificationRound({
   if (asset) {
     asset.lastVerifiedAt = verifiedOn;
     asset.lastVerifiedPeriod = record.periodKey;
+    // Save these first: transitionAsset loads and saves its own copy, and saving
+    // this older copy after it would put the previous status back.
+    await asset.save();
     if (
       phys === 'PASS' &&
       func === 'CHECKED' &&
@@ -244,7 +247,6 @@ export async function completeVerificationRound({
         /* keep verification even if transition not allowed */
       }
     }
-    await asset.save();
   }
 
   const auditAction =

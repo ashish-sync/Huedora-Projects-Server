@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { configureSharpForLowMemory } from './storage/media/sharpConfig.js';
+import { installGracefulShutdown } from './boot/gracefulShutdown.js';
 
 configureSharpForLowMemory();
 
@@ -24,6 +25,9 @@ function reportCrash(error) {
 process.on('uncaughtException', (err) => {
   console.error('[process] Uncaught Exception:', err);
   reportCrash(err);
+  // After an uncaught exception the process may be half-broken: give the alert a
+  // moment to go out, then exit so PM2 starts a clean process.
+  setTimeout(() => process.exit(1), 3000).unref();
 });
 process.on('unhandledRejection', (reason, promise) => {
   console.error('[process] Unhandled Rejection at:', promise, 'reason:', reason);
@@ -472,7 +476,7 @@ async function main() {
     console.error('[geo] PIN orphan heal failed:', err.message);
   }
   const app = createApp();
-  app.listen(env.port, () => {
+  const server = app.listen(env.port, () => {
     console.log(`[api] TYLO One listening on http://localhost:${env.port}`);
     const m = process.memoryUsage();
     console.warn(
@@ -638,6 +642,13 @@ async function main() {
         if (typeof t.unref === 'function') t.unref();
       })
       .catch(() => {});
+  });
+  // Restarts (every deploy) let requests in progress finish, then close the database.
+  installGracefulShutdown(server, {
+    onClose: async () => {
+      const { disconnectDb } = await import('./config/db.js');
+      await disconnectDb();
+    },
   });
 }
 

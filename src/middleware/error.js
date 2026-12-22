@@ -1,4 +1,6 @@
 import { v4 as uuid } from 'uuid';
+import { env } from '../config/env.js';
+import { AppError } from '../utils/helpers.js';
 import { friendlyImportMessage, IMPORT_ERROR } from '../utils/importErrors.js';
 import { friendlyUploadMessage, isTabularImportPath } from '../utils/uploadErrors.js';
 import { discardRequestUploads } from '../storage/uploadLifecycle.js';
@@ -13,6 +15,14 @@ export function correlationId(req, res, next) {
 /** True only for real spreadsheet/tabular import endpoints — not every upload. */
 function isImportishRequest(req) {
   return isTabularImportPath(req);
+}
+
+/**
+ * In production, a 5xx that the app did not raise on purpose shows no internal text.
+ * On purpose means an AppError, or any error marked `expose = true`.
+ */
+export function hideInternalMessage(err, isProd = env.isProd) {
+  return Boolean(isProd) && !(err instanceof AppError) && err?.expose !== true;
 }
 
 /** Loaded only when something fails, and never allowed to make it worse. */
@@ -83,6 +93,10 @@ export function errorHandler(err, req, res, _next) {
       message = IMPORT_ERROR.GENERIC;
       status = 400;
       code = 'VALIDATION_ERROR';
+    } else if (hideInternalMessage(err)) {
+      // Unexpected errors (database, code) can carry internal details: keep them in
+      // the log above and give the browser plain text plus the request ID.
+      message = 'Something went wrong. Please try again.';
     } else {
       message = message && message !== 'Unexpected error' ? message : 'Something went wrong. Please try again.';
     }

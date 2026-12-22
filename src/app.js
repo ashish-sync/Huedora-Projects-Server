@@ -9,6 +9,7 @@ import { corsOriginCallback } from './config/corsOrigins.js';
 import { checkPersistenceReady as defaultCheckPersistenceReady } from './config/db.js';
 import { correlationId, errorHandler, notFound } from './middleware/error.js';
 import { responseSizeGuard } from './middleware/responseSizeGuard.js';
+import { apiRateLimiter } from './middleware/apiRateLimit.js';
 
 import authRoutes from './modules/auth/auth.routes.js';
 import userRoutes from './modules/users/user.routes.js';
@@ -75,6 +76,12 @@ function captureWebhookRawBody(req, _res, buf) {
   }
 }
 
+/** True when the caller is on this machine (req.ip honours trust proxy, so callers forwarded by Nginx are not local). */
+export function isLocalRequest(req) {
+  const ip = String(req.ip || '').replace(/^::ffff:/, '');
+  return ip === '127.0.0.1' || ip === '::1';
+}
+
 export function createApp(options = {}) {
   const checkReady = options.checkReady || defaultCheckPersistenceReady;
   const app = express();
@@ -106,6 +113,8 @@ export function createApp(options = {}) {
   app.use(cookieParser());
   app.use(correlationId);
   app.use(responseSizeGuard({ warnBytes: 750_000 }));
+  // General API limit (stricter limits stay on sign-in, public links, imports and AI).
+  app.use(apiRateLimiter);
   // Request product images are only available through authenticated request routes.
   app.use('/uploads/asset-requests', (_req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'File not found' } });
@@ -162,9 +171,12 @@ export function createApp(options = {}) {
   });
 
   /** Readiness: MongoDB connectivity (prod) or writable file store (dev). */
-  app.get('/api/v1/ready', async (_req, res) => {
+  app.get('/api/v1/ready', async (req, res) => {
     const check = await checkReady();
-    const objectStorage = check.objectStorage || undefined;
+    // Storage and database details only for checks run on the server itself
+    // (deploys, scripts); the public answer says ready or not, and why.
+    const local = isLocalRequest(req);
+    const objectStorage = local ? check.objectStorage || undefined : undefined;
     let indexes;
     try {
       const { getListIndexStatus } = await import('./store/persistence.js');
@@ -191,7 +203,7 @@ export function createApp(options = {}) {
               .join(', ')}`,
           persistence: check.persistence,
           objectStorage,
-          indexes,
+          indexes: local ? indexes : undefined,
           ts: new Date().toISOString(),
         },
       });
@@ -203,9 +215,9 @@ export function createApp(options = {}) {
         ready: true,
         degraded: degraded || undefined,
         persistence: check.persistence,
-        mongoHost: check.mongoHost || undefined,
+        mongoHost: local ? check.mongoHost || undefined : undefined,
         objectStorage,
-        indexes,
+        indexes: local ? indexes : undefined,
         ts: new Date().toISOString(),
       },
     });
