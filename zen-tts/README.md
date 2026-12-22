@@ -1,64 +1,69 @@
-# Zen Voice
+# Zen Voice engine
 
-Self-hosted text to speech for **tylo.systems/zen**. Hinglish and Indian English, four voices
-(2 female, 2 male), speed control, no paid APIs, runs on CPU.
+Self-hosted text to speech for Tylo One. Hinglish and Indian English, two voices (Aditi, female;
+Arjun, male), speed control, no paid APIs, runs on CPU.
+
+People use it from the **Zen Voice** page inside Tylo One (`/zen-voice`). That page talks to the Tylo One API
+(`/api/v1/zen-voice`), which checks the Tylo One login and then calls this engine on `127.0.0.1:5055`.
+The engine has no page of its own and must not be reachable from the internet.
 
 | Piece | What it uses | Licence |
 |---|---|---|
-| Voice model | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (ONNX), Hindi voices `hf_alpha`, `hf_beta`, `hm_omega`, `hm_psi` | Apache-2.0 |
+| Voice model | [Indic Tiny TTS, Hindi](https://huggingface.co/sulabhkatiyar/indic-tiny-tts-hindi) (ONNX, 22.5 M parameters), trained on AI4Bharat Rasa. Speakers `hi_F` (Aditi) and `hi_M` (Arjun) | CC-BY-4.0: keep the credit line on the Tylo One page |
 | Inference | onnxruntime-node, CPU only | MIT |
-| Pronunciation | eSpeak-NG compiled to WebAssembly (in-process, no system install) | GPL-3.0 (fine for running on your own server) |
+| English pronunciation | eSpeak-NG (en-us) compiled to WebAssembly, mapped to Devanagari with Indian English sounds | GPL-3.0 (fine for running on your own server) |
 | Server | Node.js `http`, no framework | — |
-| Page | One static HTML page, plain JS, no build step | — |
 
 ## How it works
 
-1. **Text clean-up**: ₹ and Rs. amounts, Indian number grouping (2,50,000 → "two lakh fifty thousand"), %, Dr./Mr., links, emoji.
+1. **Text clean-up**: ₹ and Rs. amounts, Indian number grouping (2,50,000 → "दो लाख पचास हज़ार"), %, Dr./Mr., links, emoji.
 2. **Hinglish detection**: each Roman-script word is checked against `data/hinglish.json`. Hindi words
-   (`kal`, `hai`, `karna`, `baje`…) become Devanagari and get Hindi pronunciation. Everything else is English.
-   Words that are both (`main`, `the`, `to`, `is`…) follow the words around them. Devanagari input works directly.
-3. **Indian English accent**: English sounds are mapped to how most Indian speakers say them (retroflex t/d, tapped r, ʋ for v/w).
-4. **Speech**: Kokoro makes 24 kHz audio, a few sentences at a time.
-5. **One job at a time**: the model runs in one separate engine process, so only one speech job runs, the
-   web server stays responsive meanwhile, and an engine crash can't take the site down. Up to `ZEN_MAX_QUEUE` others wait; beyond that visitors see "busy".
-   Each visitor can have only one job at once. Closing the tab cancels the job.
-6. **Streaming**: the page starts playing after the first sentence and plays the rest as it is made.
-   When finished you can replay or download the WAV.
-7. **Cache**: finished audio is kept on disk (`data/cache`, capped at `ZEN_CACHE_MB`, oldest-used removed first). The same text, voice and speed come back instantly without using the CPU.
-8. **Idle unload**: after `ZEN_IDLE_MINUTES` with no requests the engine process exits and the OS gets all its RAM back. The next request loads it again (2–6 s; the page shows "Waking Zen up").
+   (`kal`, `hai`, `karna`, `baje`…) become Devanagari. Words that are both (`main`, `the`, `to`…) follow the words around them.
+   Devanagari input works directly.
+3. **English words** are spelled in Devanagari the way Indian speakers say them (`schedule` → शेड्यूल, `water` → वॉटर,
+   `data` → डेटा). Acronyms are spelled out letter by letter.
+4. **Numbers** take the language of the word after them: "11:30 baje" → साढ़े ग्यारह बजे, "11:30 meeting" → "eleven thirty".
+5. **Speech**: the Hindi model reads the whole sentence (one sentence per chunk, long ones split at commas),
+   with natural pauses after `।`, `?`, `!`, commas and paragraphs.
+6. **One job at a time**: the model runs in one separate engine process, so only one speech job runs, the
+   server stays responsive meanwhile, and an engine crash can't take anything else down. Up to `ZEN_MAX_QUEUE` others wait;
+   beyond that people see "busy". Each person can have only one job at once. Leaving the page cancels the job.
+7. **Streaming**: the page starts playing after the first sentence and plays the rest as it is made.
+   When finished it can be replayed or downloaded as WAV.
+8. **Cache**: finished audio is kept on disk (`data/cache`, capped at `ZEN_CACHE_MB`, oldest-used removed first).
+   The same text, voice and speed come back instantly without using the CPU.
+9. **Idle unload**: after `ZEN_IDLE_MINUTES` with no requests the engine process exits and the OS gets its RAM back.
+   The next request loads it again (about 1 s; the page shows "Waking Zen Voice up").
 
 ## How light is it
 
 Measured on the test laptop (Intel i3-8130U, 2 cores):
 
-| | Full model (`fp32`, default) | Small model (`q8`) |
-|---|---|---|
-| Model file | 326 MB | 92 MB |
-| RAM, idle after unload | ~50 MB | ~50 MB |
-| RAM, loaded (server + engine) | ~480 MB | ~270 MB |
-| RAM, while speaking (stays flat) | ~640 MB, or ~430 MB with `ZEN_LOW_MEMORY=1` | ~440 MB, or ~220 MB with `ZEN_LOW_MEMORY=1` |
-| Speed | ~1.0× real time | ~1.1× real time |
-| Speed with `ZEN_LOW_MEMORY=1` | ~0.8× | ~0.8× |
-| Install (`node_modules` after `npm run prune`) | ~72 MB on Linux x64 | same |
-| Page download | ~7 KB compressed | same |
+| | |
+|---|---|
+| Model files | ~91 MB download (87 MB on disk) |
+| RAM, idle after unload | ~50 MB |
+| RAM, engine while speaking | ~180–260 MB |
+| Model load | ~1 s |
+| Speed | ~9–11× faster than real time (12 s of audio in ~1.1 s); first audio in well under a second |
+| Install (`node_modules` after `npm run prune`) | ~72 MB on Linux x64 |
 
-The small model sounds measurably different from the full one, so listen before switching.
-Low-memory mode turns off onnxruntime's memory arena: ~200 MB less RAM, ~20–35% slower.
-`npm run bench -- fp32` (or `q8`, add `off` for low-memory) measures your VPS.
+`ZEN_LOW_MEMORY=1` turns off onnxruntime's memory arena (less RAM, a bit slower). `npm run bench` measures your VPS
+(`npm run bench -- off` for low-memory mode).
 
 ## Run locally
 
 ```bash
 npm ci && npm run prune  # prune drops onnxruntime builds for other systems (~250 MB)
-npm run models          # downloads ~330 MB (fp32). Smaller: npm run models -- q8  (~92 MB)
-npm start               # http://127.0.0.1:5055
-npm run say -- "Kal ki meeting 11 baje hai." arjun 1.1 test.wav   # command-line test, prints phonemes
+npm run models          # downloads the model (~91 MB) and checks every file's checksum
+npm start               # http://127.0.0.1:5055 (API only)
+npm run say -- "Kal ki meeting 11:30 baje hai." aditi 1 test.wav   # command-line test, prints the text it reads
 npm test
 ```
 
-## Deploy on the VPS (systemd + Nginx)
+## Deploy on the VPS (systemd)
 
-Needs Node 20+ on Linux x64 or arm64 (Debian/Ubuntu; not Alpine). RAM: see "How light is it" above.
+Needs Node 18+ (20+ recommended) on Linux x64 or arm64 (Debian/Ubuntu; not Alpine).
 
 ```bash
 sudo useradd --system --home /opt/zen-tts zen
@@ -73,8 +78,8 @@ sudo systemctl daemon-reload && sudo systemctl enable --now zen-tts
 curl -s http://127.0.0.1:5055/api/health
 ```
 
-Then add `deploy/nginx-zen.conf` to the tylo.systems server block, `sudo nginx -t && sudo systemctl reload nginx`,
-and open https://tylo.systems/zen/.
+No Nginx change is needed: the Tylo One API on the same VPS reaches the engine at `http://127.0.0.1:5055`.
+If the engine runs elsewhere, set `ZEN_VOICE_URL` in the Tylo One API `.env`.
 
 Docker instead: see the top of `Dockerfile`.
 
@@ -82,37 +87,33 @@ Docker instead: see the top of `Dockerfile`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORT`, `HOST` | `5055`, `127.0.0.1` | Where the server listens. Keep it on 127.0.0.1 behind Nginx. |
-| `ZEN_MODEL` | `fp32` | `fp32` (best quality) or `q8` (smaller, less RAM). Download it first with `npm run models -- <variant>`. |
-| `ZEN_LOW_MEMORY` | `0` | `1` saves ~200 MB RAM while speaking, ~20–35% slower. |
+| `PORT`, `HOST` | `5055`, `127.0.0.1` | Where the engine listens. Keep it on 127.0.0.1. |
+| `ZEN_LOW_MEMORY` | `0` | `1` uses less RAM while speaking, a bit slower. |
 | `ZEN_IDLE_MINUTES` | `30` | Unload the model after this many quiet minutes. `0` = keep it loaded. |
-| `ZEN_THREADS` | auto | CPU threads for the one running job. Auto measured fastest. |
+| `ZEN_THREADS` | auto | CPU threads for the one running job. |
 | `ZEN_MAX_QUEUE` | `3` | How many requests may wait while one is being made. `0` = no waiting, busy straight away. |
 | `ZEN_MAX_CHARS` | `3000` | Longest text accepted. |
-| `ZEN_RATE_PER_MIN` | `12` | Requests per visitor per minute. |
+| `ZEN_RATE_PER_MIN` | `12` | Requests per person per minute. |
 | `ZEN_CACHE_MB` | `200` | Disk space for cached audio. `0` turns the cache off. |
-| `ZEN_TOKEN` | empty | If set, making audio needs this access key. The page asks for it once per device. |
-| `ORT_DISABLE_TELEMETRY` | `1` | onnxruntime's usage telemetry to Microsoft is off by default. Nothing leaves the server. |
-| `ZEN_TRUST_PROXY` | `1` | Read the visitor IP from Nginx's `X-Forwarded-For`. Set `0` if exposed directly. |
+| `ZEN_TOKEN` | empty | Optional extra lock: the engine then needs this key. Put the same value in `ZEN_VOICE_KEY` in the Tylo One API `.env`. |
+| `ORT_DISABLE_TELEMETRY` | `1` | onnxruntime's usage telemetry to Microsoft is off. Nothing leaves the server. |
+| `ZEN_TRUST_PROXY` | `1` | Read who is asking from `X-Forwarded-For` (the Tylo One API sends `user:<id>`, so limits are per user). |
 
-## API
+## API (internal)
 
-All speech endpoints take JSON `{ "text": "...", "voice": "aditi|meera|arjun|kabir", "speed": 1.0 }`
-(speed 0.5–2.0). Add `Authorization: Bearer <ZEN_TOKEN>` if a key is set.
+Speech endpoints take JSON `{ "text": "...", "voice": "aditi|arjun", "speed": 1.0 }` (speed 0.5–2.0;
+the old ids `meera` and `kabir` still work). Add `Authorization: Bearer <ZEN_TOKEN>` if a key is set.
 
+- `POST /api/tts/stream` → framed stream used by the Tylo One page: 1-byte type, 4-byte little-endian length, payload.
+  Types: `Q` queue position, `A` 16-bit PCM audio, `D` done, `E` error.
 - `POST /api/tts` → `audio/wav`
-- `POST /v1/audio/speech` → `audio/wav`. Same as above but OpenAI-style: `input` instead of `text`.
-- `POST /api/tts/stream` → framed stream used by the page (see `src/server.js`)
+- `POST /v1/audio/speech` → `audio/wav`. Same, OpenAI-style: `input` instead of `text`.
 - `GET /api/voices`
 - `GET /api/health` → `{ loaded, busy, queued, ram_mb: { server, engine }, cache_mb }`
 
 ## Improving pronunciation
 
 - A Hinglish word read in English? Add it to `words` in `data/hinglish.json` (Roman → Devanagari).
-- A name or brand said wrong? Add it to `custom`, written how it should sound in Devanagari (e.g. `"tylo": "टायलो"`).
-- Restart the service after editing. `npm run say -- "your sentence"` shows the phonemes so you can check.
-
-## Speed
-
-On the test laptop the full model runs at about real time, so 10 s of audio takes about 10 s.
-Streaming hides most of that: playback starts after the first sentence. A current 4-vCPU VPS should be faster. Check yours with `npm run bench`.
+- An English word, name or brand said wrong? Add it to `custom`, written how it should sound in Devanagari
+  (e.g. `"whatsapp": "वॉट्सऐप"`, `"tylo": "टायलो"`). Use ॉ for the "o" in "hot" and "what".
+- Restart the service after editing. `npm run say -- "your sentence"` shows exactly what the model reads.

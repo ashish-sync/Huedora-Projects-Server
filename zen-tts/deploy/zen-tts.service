@@ -14,19 +14,19 @@ ExecStart=/usr/bin/node src/server.js
 Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=5055
-Environment=ZEN_MODEL=fp32
 # Keep onnxruntime from sending usage telemetry to Microsoft (the code sets this too).
 Environment=ORT_DISABLE_TELEMETRY=1
-# Unload the model after 30 quiet minutes (frees ~400-600 MB). Uncomment to save ~200 MB more while speaking:
+# Unloads the model after 30 quiet minutes (frees ~200 MB). Uncomment to save a little more while speaking:
 #Environment=ZEN_LOW_MEMORY=1
-# Optional settings (access key, limits) go in this file, one KEY=value per line.
+# Optional settings go in this file, one KEY=value per line. If you set ZEN_TOKEN here,
+# put the same value in ZEN_VOICE_KEY in the Tylo One API .env files.
 EnvironmentFile=-/etc/zen-tts.env
 Restart=on-failure
 RestartSec=3
 
 # Keep it light and keep the rest of the VPS responsive.
 Nice=5
-MemoryMax=900M
+MemoryMax=600M
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

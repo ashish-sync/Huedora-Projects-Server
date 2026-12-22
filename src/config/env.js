@@ -127,6 +127,10 @@ export const env = {
   /** Zen voice dictation uses the browser's cloud speech service; set false to hide the mic. */
   zenVoiceInputEnabled:
     String(process.env.ZEN_VOICE_INPUT_ENABLED || 'true').toLowerCase() !== 'false',
+  /** Zen Voice (text to speech): the engine in zen-tts/, reachable only from this server. */
+  zenVoiceUrl: String(process.env.ZEN_VOICE_URL || 'http://127.0.0.1:5055').replace(/\/$/, ''),
+  /** Optional: the engine's ZEN_TOKEN, if one is set there. */
+  zenVoiceKey: String(process.env.ZEN_VOICE_KEY || '').trim(),
   /** When false, Manual Paste stays deterministic-only even if a key is present. */
   eventExtractorEnabled:
     String(process.env.EVENT_EXTRACTOR_ENABLED || 'true').toLowerCase() !== 'false',

@@ -1,8 +1,39 @@
 {
-  "_help": "Roman-script Hindi words and how to write them in Devanagari. Words not listed are read as English. 'ambiguous' words are also English words; they are read as Hindi only when the words around them are Hindi. 'custom' fixes any word's pronunciation (names, brands): write how it should sound in Devanagari. Restart the server after editing.",
+  "_help": "Roman-script Hindi words and how to write them in Devanagari. Words not listed are read as English (turned into Hindi script by sound). 'ambiguous' words are also English words; they are read as Hindi only when the words around them are Hindi. 'custom' fixes any word's pronunciation (names, brands, places, English words said the Indian way): write how it should sound in Devanagari. Restart the server after editing.",
   "custom": {
     "tylo": "टायलो",
-    "zen": "ज़ेन"
+    "zen": "ज़ेन",
+    "whatsapp": "वॉट्सऐप",
+    "schedule": "शेड्यूल",
+    "password": "पासवर्ड",
+    "status": "स्टेटस",
+    "target": "टारगेट",
+    "hello": "हेलो",
+    "manager": "मैनेजर",
+    "market": "मार्केट",
+    "ticket": "टिकट",
+    "okay": "ओके",
+    "ok": "ओके",
+    "india": "इंडिया",
+    "indian": "इंडियन",
+    "pune": "पुणे",
+    "mumbai": "मुंबई",
+    "delhi": "दिल्ली",
+    "bangalore": "बैंगलोर",
+    "bengaluru": "बेंगलुरु",
+    "chennai": "चेन्नई",
+    "kolkata": "कोलकाता",
+    "hyderabad": "हैदराबाद",
+    "ahmedabad": "अहमदाबाद",
+    "noida": "नोएडा",
+    "gurgaon": "गुड़गाँव",
+    "gurugram": "गुरुग्राम",
+    "jaipur": "जयपुर",
+    "lucknow": "लखनऊ",
+    "lakh": "लाख",
+    "lakhs": "लाख",
+    "crore": "करोड़",
+    "crores": "करोड़"
   },
   "ambiguous": [
     "main",
@@ -30,7 +61,9 @@
     "pure",
     "age",
     "or",
-    "band"
+    "band",
+    "rupees",
+    "rupee"
   ],
   "words": {
     "main": "मैं",
@@ -708,6 +741,8 @@
     "dukh": "दुख",
     "pareshani": "परेशानी",
     "pareshan": "परेशान",
-    "band": "बंद"
+    "band": "बंद",
+    "rupees": "रुपये",
+    "rupee": "रुपया"
   }
 }

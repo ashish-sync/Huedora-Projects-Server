@@ -1,4 +1,6 @@
-// Zen TTS web server. No framework: node:http only.
+// Zen Voice engine server. No framework: node:http only.
+// Internal API: listens on 127.0.0.1 and is reached only through the Tylo One API
+// (/api/v1/zen-voice), which checks the Tylo One login. There is no public page.
 //
 // One speech job runs at a time. Others wait in a short queue (ZEN_MAX_QUEUE);
 // beyond that the server answers "busy". Each visitor may have only one job
@@ -9,8 +11,7 @@ import { readFile, writeFile, mkdir, readdir, stat, unlink, rename } from "node:
 import path from "node:path";
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import zlib from "node:zlib";
-import { ROOT, VOICES, SPEED, SAMPLE_RATE, clampSpeed } from "./config.js";
+import { ROOT, MODEL, VOICES, VOICE_ALIASES, SPEED, SAMPLE_RATE, clampSpeed } from "./config.js";
 import { cleanText } from "./clean.js";
 import { encodeWav, concat } from "./wav.js";
 
@@ -26,7 +27,6 @@ const CFG = {
   idleMin: env.ZEN_IDLE_MINUTES !== undefined ? Number(env.ZEN_IDLE_MINUTES) : 30,
   trustProxy: env.ZEN_TRUST_PROXY !== "0",
 };
-const PUBLIC = path.join(ROOT, "public");
 const CACHE = path.join(ROOT, "data", "cache");
 
 // ---------- single-job queue ----------
@@ -116,8 +116,9 @@ async function cacheInit() {
   await cachePrune();
 }
 
-function cacheKey({ text, voice, speed, accent }) {
-  return crypto.createHash("sha1").update(JSON.stringify([cleanText(text), voice, speed, accent])).digest("hex");
+function cacheKey({ text, voice, speed }) {
+  // The model id is part of the key, so audio from an earlier model is never served.
+  return crypto.createHash("sha1").update(JSON.stringify([MODEL.id, cleanText(text), voice, speed])).digest("hex");
 }
 
 async function cacheGet(key) {
@@ -202,10 +203,10 @@ function parseSpeech(body) {
   const text = String(body.text ?? body.input ?? "").trim();
   if (!text) throw Object.assign(new Error("Please type some text."), { status: 400 });
   if (text.length > CFG.maxChars) throw Object.assign(new Error(`Text is too long (max ${CFG.maxChars} characters).`), { status: 413 });
-  const voice = String(body.voice || VOICES[0].id).toLowerCase();
-  if (!VOICES.some((v) => v.id === voice)) throw Object.assign(new Error(`Unknown voice "${voice}".`), { status: 400 });
-  const accent = body.accent === "us" ? "us" : "in";
-  return { text, voice, speed: clampSpeed(body.speed ?? SPEED.default), accent };
+  const asked = String(body.voice || VOICES[0].id).toLowerCase();
+  const voice = VOICE_ALIASES[asked] || asked;
+  if (!VOICES.some((v) => v.id === voice)) throw Object.assign(new Error(`Unknown voice "${asked}".`), { status: 400 });
+  return { text, voice, speed: clampSpeed(body.speed ?? SPEED.default) };
 }
 
 function log(fields) {
@@ -400,54 +401,6 @@ async function handleStream(req, res, body) {
   }
 }
 
-// ---------- static files ----------
-
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".png": "image/png" };
-const SECURITY = {
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "same-origin",
-  "Content-Security-Policy": "default-src 'self'; media-src 'self' blob:; img-src 'self' data:; frame-ancestors 'self'",
-};
-
-// Page files are tiny but compress ~70%; compressed copies are kept in memory per version.
-const COMPRESSIBLE = new Set([".html", ".js", ".css", ".svg"]);
-const packed = new Map(); // "etag|enc" -> Buffer
-
-function compressed(data, etag, accept) {
-  const enc = /\bbr\b/.test(accept) ? "br" : /\bgzip\b/.test(accept) ? "gzip" : null;
-  if (!enc) return null;
-  const k = `${etag}|${enc}`;
-  if (!packed.has(k)) {
-    if (packed.size > 50) packed.clear();
-    packed.set(k, enc === "br"
-      ? zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11 } })
-      : zlib.gzipSync(data, { level: 9 }));
-  }
-  return { enc, body: packed.get(k) };
-}
-
-async function serveStatic(req, res, urlPath) {
-  const rel = urlPath === "/" ? "index.html" : decodeURIComponent(urlPath).replace(/^\/+/, "");
-  const file = path.join(PUBLIC, rel);
-  if (!file.startsWith(PUBLIC + path.sep)) return sendJson(res, 404, { error: "Not found" });
-  try {
-    const info = await stat(file);
-    // Revalidate every time (cheap 304s), so a deploy shows up immediately.
-    const etag = `"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
-    const head = { "Cache-Control": "no-cache", ETag: etag, Vary: "Accept-Encoding", ...SECURITY };
-    if (req.headers["if-none-match"] === etag) { res.writeHead(304, head); return res.end(); }
-    const ext = path.extname(file);
-    let data = await readFile(file);
-    const type = { "Content-Type": TYPES[ext] || "application/octet-stream" };
-    const z = COMPRESSIBLE.has(ext) ? compressed(data, etag, String(req.headers["accept-encoding"] || "")) : null;
-    if (z) { data = z.body; type["Content-Encoding"] = z.enc; }
-    res.writeHead(200, { ...type, "Content-Length": data.length, ...head });
-    res.end(req.method === "HEAD" ? undefined : data);
-  } catch {
-    sendJson(res, 404, { error: "Not found" });
-  }
-}
-
 // ---------- router ----------
 
 const server = http.createServer(async (req, res) => {
@@ -475,7 +428,6 @@ const server = http.createServer(async (req, res) => {
       if (!authorised(req)) return sendJson(res, 401, { error: "Access key needed." });
       return await speech(req, res, await readBody(req));
     }
-    if (req.method === "GET" || req.method === "HEAD") return await serveStatic(req, res, p);
     sendJson(res, 404, { error: "Not found" });
   } catch (e) {
     if (e instanceof BusyError) return sendJson(res, 503, { error: e.message }, { "Retry-After": "5" });

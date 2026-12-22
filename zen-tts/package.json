@@ -7,14 +7,14 @@
     "@echogarden/espeak-ng-emscripten": "^0.3.5",
     "onnxruntime-node": "^1.31.1"
   },
-  "description": "Zen Voice: self-hosted Hinglish and Indian English text to speech (Kokoro-82M on CPU).",
+  "description": "Zen Voice: self-hosted Hinglish and Indian English text to speech (Indic Tiny TTS Hindi on CPU, reached through the Tylo One API).",
   "scripts": {
     "start": "node src/server.js",
     "prune": "node scripts/prune.mjs",
     "models": "node scripts/download-models.mjs",
     "say": "node scripts/say.mjs",
     "bench": "node scripts/bench.mjs",
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
