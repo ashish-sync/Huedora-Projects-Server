@@ -25,6 +25,9 @@ export function isActiveHcwAssignedCamp(camp = {}) {
   return true;
 }
 
+/** The live HCW fields that clearCampHcwAssignment blanks. */
+export const HCW_ASSIGNMENT_FIELDS = ['hcwContactId', 'hcwCategory', 'hcwName', 'hcwContact', 'hcwGapOverrideAcknowledgedAt'];
+
 /** Clear HCW assignment so the worker is immediately available for other camps. */
 export function clearCampHcwAssignment(camp = {}) {
   camp.assignmentDecision = 'refuse';

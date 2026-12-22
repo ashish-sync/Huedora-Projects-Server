@@ -179,6 +179,17 @@ export function validateFieldValue(field, value, { values = {}, skipHidden = tru
 
   if (field.type === 'checkbox') return '';
 
+  // Dropdown / radio / checkbox group: only the listed options.
+  const listed = (field.type === 'select' || field.type === 'radio' || field.type === 'checkbox_group')
+    && Array.isArray(field.options) && field.options.length;
+  if (listed) {
+    const picked = Array.isArray(value) ? value : [value];
+    const allowed = new Set(field.options.map((opt) => String(opt).trim()));
+    if (picked.some((opt) => !allowed.has(String(opt).trim()))) {
+      return `${label}: choose one of the listed options`;
+    }
+  }
+
   const text = Array.isArray(value) ? value.join(', ') : String(value);
   const trimmed = text.trim();
 
@@ -221,6 +232,35 @@ export function validateFieldValue(field, value, { values = {}, skipHidden = tru
   }
 
   return '';
+}
+
+/** Field types that need an upload; the public camp request form cannot take them. */
+export const UPLOAD_FIELD_TYPES = new Set(['image', 'gps_photo', 'file']);
+
+/**
+ * Fields of a form that are not one of the standard camp request fields.
+ * The public request form draws these in "Additional details" and the camp keeps the answers.
+ */
+export function extraFormFields(fields = [], standardKeys = []) {
+  const standard = new Set(standardKeys);
+  return (Array.isArray(fields) ? fields : []).filter((field) => field?.key && !standard.has(field.key));
+}
+
+/** Answers to the extra fields, ready to keep on the record. Hidden and empty fields are left out. */
+export function buildFormResponses(extraFields = [], values = {}) {
+  const out = [];
+  for (const field of extraFields) {
+    if (UPLOAD_FIELD_TYPES.has(field.type)) continue;
+    if (field.showWhen && !evaluateShowWhen(field.showWhen, values)) continue;
+    const value = values[field.key];
+    if (isEmptyValue(value) || (field.type === 'checkbox' && value !== true && value !== 'true')) continue;
+    let clean;
+    if (Array.isArray(value)) clean = value.map((v) => String(v).trim()).filter(Boolean);
+    else if (field.type === 'checkbox') clean = true;
+    else clean = String(value).trim().slice(0, 2000);
+    out.push({ key: field.key, label: field.label || field.key, type: field.type, value: clean });
+  }
+  return out;
 }
 
 /**

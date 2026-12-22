@@ -15,7 +15,39 @@ import {
   HCW_ACTIVITY_TEMPLATE,
   PUBLIC_CAMP_REQUEST_TEMPLATE,
 } from './form.constants.js';
-import { DEFAULT_FORM_SETTINGS, defaultFormSettingsForCategory } from './formFieldRuntime.js';
+import { compilePattern, DEFAULT_FORM_SETTINGS, defaultFormSettingsForCategory } from './formFieldRuntime.js';
+import { CampOpsClientMaster } from '../campOps/campOps.model.js';
+
+/** Live programmes that use this form as their Request or Activity form. */
+async function linkedPrograms(formId) {
+  const id = String(formId);
+  const rows = await CampOpsClientMaster.find({
+    isDeleted: false,
+    $or: [{ formMasterId: id }, { activityFormMasterId: id }],
+  });
+  return rows.map((row) => `${row.clientName || 'Client'} – ${row.programName || ''} / ${row.campName || ''}`);
+}
+
+function assertNotLinked(names, verb) {
+  if (!names.length) return;
+  const shown = names.slice(0, 5).join('; ');
+  const more = names.length > 5 ? ` and ${names.length - 5} more` : '';
+  throw new AppError(
+    `This form is linked to ${names.length} programme${names.length === 1 ? '' : 's'} (${shown}${more}). Choose another form for ${names.length === 1 ? 'it' : 'them'} in Client Master before you ${verb} it.`,
+    409,
+    'FORM_IN_USE',
+    { programs: names },
+  );
+}
+
+function assertPatternsValid(fields = []) {
+  for (const field of fields) {
+    const compiled = compilePattern(field.pattern);
+    if (!compiled.ok) {
+      throw new AppError(`Invalid pattern on “${field.label}”: ${compiled.error}`, 400, 'VALIDATION_ERROR');
+    }
+  }
+}
 
 const router = Router();
 router.use(authenticate);
@@ -51,7 +83,7 @@ router.get(
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const { page, limit, skip, sort } = parsePagination(req.query);
+    const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 500 });
     const filter = { isDeleted: false };
     if (req.query.active !== 'false') filter.isActive = true;
     if (req.query.all === 'true') delete filter.isActive;
@@ -93,6 +125,7 @@ router.post(
     if (!payload.fields.length) {
       throw new AppError('Add at least one field to the form format', 400, 'VALIDATION_ERROR');
     }
+    assertPatternsValid(payload.fields);
 
     const duplicate = await FormMaster.findOne({
       code: payload.code,
@@ -135,6 +168,7 @@ router.patch(
     if (!payload.fields.length) {
       throw new AppError('Add at least one field to the form format', 400, 'VALIDATION_ERROR');
     }
+    assertPatternsValid(payload.fields);
 
     if (payload.code !== row.code) {
       const duplicate = await FormMaster.findOne({
@@ -147,9 +181,14 @@ router.patch(
       }
     }
 
-    assignPreservingExisting(row, payload);
+    if (row.isActive !== false && payload.isActive === false) {
+      assertNotLinked(await linkedPrograms(row._id), 'switch off');
+    }
+    // A description sent blank is a deliberate clear.
+    const clearKeys = req.body.description !== undefined && !payload.description ? ['description'] : [];
+    assignPreservingExisting(row, payload, clearKeys.length ? { clearKeys } : undefined);
     row.updatedBy = req.user._id;
-    await row.save();
+    await row.save(clearKeys.length ? { clearKeys } : undefined);
 
     await writeAudit({
       actorId: req.user._id,
@@ -177,6 +216,7 @@ router.delete(
   asyncHandler(async (req, res) => {
     const row = await FormMaster.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Form format not found', 404);
+    assertNotLinked(await linkedPrograms(row._id), 'delete');
     const before = row.toObject ? row.toObject() : { ...row };
     const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
     await commitUserSoftDeletion({

@@ -245,7 +245,7 @@ import {
   buildCampMonitoringDigest,
   runCampMonitoringDigest,
 } from './campOps.monitoringDigest.js';
-import { assertHcwAssignmentGap } from './hcwAssignmentGap.js';
+import { assertHcwAssignmentGap, HCW_ASSIGNMENT_FIELDS } from './hcwAssignmentGap.js';
 import {
   createCampEnsuringNoDuplicate,
   assertNoDuplicateOnCampSave,
@@ -299,6 +299,7 @@ import {
   resolveClosureSelection,
   normalizeClosureType,
 } from './campOps.closure.js';
+import { recordHcwAssignment, recordSelfieReceipt } from './campAccountability.js';
 import {
   notifyCampWorkflow,
   notifyCampCreates,
@@ -1802,6 +1803,7 @@ router.post(
           camp.status = 'rejected';
           applyRequestReviewTransition(camp, 'reject', { reason: rejectionReason });
           clearCampHcwAssignment(camp);
+          recordHcwAssignment(camp, { before, actor: a });
           camp.lifecycleStage = 'request';
           const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
           await finalizeCampTerminalWithDeviceRelease({
@@ -2381,6 +2383,7 @@ router.post(
         if (docType === 'gps_selfie_out') camp.outTimeSelfieUrl = selfie.url;
         else camp.inTimeSelfieUrl = selfie.url;
         camp.lifecycleStage = camp.lifecycleStage || 'execution';
+        recordSelfieReceipt(camp, { docType, source: 'staff', actor: actor(req) });
       }
     }
     await camp.save();
@@ -2517,6 +2520,7 @@ router.post(
         if (docType === 'gps_selfie_out') camp.outTimeSelfieUrl = selfie.url;
         else camp.inTimeSelfieUrl = selfie.url;
         camp.lifecycleStage = camp.lifecycleStage || 'execution';
+        recordSelfieReceipt(camp, { docType, source: 'staff', actor: actor(req) });
       }
     }
 
@@ -2922,6 +2926,7 @@ router.put(
         throw new AppError(err.message || 'Invalid assignment', 400, 'VALIDATION_ERROR');
       }
       if (camp.status === 'rejected') {
+        recordHcwAssignment(camp, { before, actor: actor(req) });
         const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
         await finalizeCampTerminalWithDeviceRelease({
           campPlain: camp.toObject(),
@@ -3045,6 +3050,7 @@ router.put(
     }
 
     syncExecutionCaptureProvenance(camp, before, actor(req));
+    recordHcwAssignment(camp, { before, actor: actor(req) });
     // Duplicate check only when the duplicate identity fingerprint actually changes.
     // Cosmetic re-posts (9:00 vs 09:00) and locked non-request stages share the same fingerprint.
     const resolvedClient = client || { _id: camp.clientId, name: camp.clientName };
@@ -3177,6 +3183,7 @@ router.post(
     camp.submittedToFinanceAt = now;
     camp.submittedToFinanceById = a.id;
     camp.submittedToFinanceByEmail = a.email;
+    recordHcwAssignment(camp, { before, actor: a });
     camp.lifecycleStage = 'financial';
 
     const expenseResolved = await resolveCampFinanceExpenseMaster();
@@ -3243,6 +3250,7 @@ async function transitionCamp(req, res, nextStatus, action) {
     camp.status = 'rejected';
     applyRequestReviewTransition(camp, 'reject', { reason: rejectionReason });
     clearCampHcwAssignment(camp);
+    recordHcwAssignment(camp, { before, actor: a });
     camp.lifecycleStage = 'request';
     const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
     await finalizeCampTerminalWithDeviceRelease({
@@ -3378,7 +3386,9 @@ router.post(
     const before = camp.toObject();
     const note = trimStr(req.body?.reason || req.body?.note || req.body?.remarks);
     clearCampHcwAssignment(camp);
-    await camp.save();
+    recordHcwAssignment(camp, { before, actor: actor(req), endReason: 'gap_rejected' });
+    // Blank fields are otherwise kept on save, which would leave the refused worker on the camp.
+    await camp.save({ clearKeys: HCW_ASSIGNMENT_FIELDS });
     await audit(req, 'camp_ops.hcw_gap_reject', 'camp_ops_camp', camp._id, before, camp.toObject());
     await markMatchingNotificationsActioned({
       type: 'CAMP_HCW_GAP_APPROVAL',
@@ -3495,6 +3505,7 @@ router.post(
     } catch (err) {
       throw new AppError(err.message || 'Invalid closure details', 400, err.code || 'VALIDATION_ERROR');
     }
+    recordHcwAssignment(camp, { before, actor: actor(req) });
     if (normalizeLifecycleStage(camp.lifecycleStage, 'request') === 'financial') {
       const pricing = await resolveClientMasterPricingForCamp(camp.clientId, {
         campaignType: camp.campaignType,
@@ -4421,6 +4432,13 @@ function wantsReplacePurchaseOrders(body = {}) {
 }
 
 /** Explicit PO Based clears must pierce blank-preserve merge rules. */
+/** Form links the user cleared (chose no form): blank must clear, not keep the old link. */
+function clientMasterFormLinkClearKeys(body = {}) {
+  return ['formMasterId', 'activityFormMasterId'].filter(
+    (key) => body[key] !== undefined && !trimStr(body[key]),
+  );
+}
+
 function clientMasterPoClearKeys(body = {}, payload = {}) {
   if (!wantsReplacePurchaseOrders(body)) return [];
   if (Array.isArray(payload.purchaseOrders) && payload.purchaseOrders.length) return [];
@@ -5516,7 +5534,7 @@ router.put(
     const payload = buildMasterPayload(req.body, client, row);
     // Explicit PO Based replace/clear may send empty purchaseOrders / blank PO scalars.
     // Those must use clearKeys so blank-preserve merge does not resurrect deleted POs.
-    const clearKeys = clientMasterPoClearKeys(req.body, payload);
+    const clearKeys = [...clientMasterPoClearKeys(req.body, payload), ...clientMasterFormLinkClearKeys(req.body)];
     assignPreservingExisting(row, payload, clearKeys.length ? { clearKeys } : undefined);
     // Preserve the final public form link across Program Configuration saves.
     row.requestFormToken = lockedRequestLink.requestFormToken || row.requestFormToken || '';
@@ -5551,8 +5569,12 @@ router.put(
     }
     row.billingGstin = normalizeMasterBillingGstin(row.billingGstin);
     assertClientMasterPayload(row);
-    await assertFormMasterLink(row.formMasterId);
-    await assertFormMasterLink(row.activityFormMasterId);
+    // Check a form only when this save links a different one: a programme whose form was
+    // later switched off must still save its other sections.
+    if (String(row.formMasterId || '') !== String(before.formMasterId || '')) await assertFormMasterLink(row.formMasterId);
+    if (String(row.activityFormMasterId || '') !== String(before.activityFormMasterId || '')) {
+      await assertFormMasterLink(row.activityFormMasterId);
+    }
     await assertClientMasterBusinessKeyUnique({
       clientId: row.clientId,
       billingGstin: row.billingGstin,
@@ -5562,7 +5584,7 @@ router.put(
     });
     row.updatedById = actor(req).id;
     // Division / Method corrections carry into camps, Client One access and requests.
-    const programRenameResult = await saveProgramWithLinks(row, before, { req, actor: actor(req) });
+    const programRenameResult = await saveProgramWithLinks(row, before, { req, actor: actor(req), clearKeys });
     if (req.body.assignedUserEmails !== undefined) {
       await syncAssignedUserEmailsForProgramScope(row, row.assignedUserEmails);
     }

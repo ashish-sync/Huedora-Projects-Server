@@ -79,10 +79,12 @@ export function programRenameContext(before = {}, row = {}) {
   };
 }
 
-export async function saveProgramWithLinks(row, before, { req = null, actor = {} } = {}) {
+/** clearKeys: fields this save empties on purpose (the model keeps old values for blanks otherwise). */
+export async function saveProgramWithLinks(row, before, { req = null, actor = {}, clearKeys = [] } = {}) {
+  const saveOptions = clearKeys.length ? { clearKeys } : undefined;
   const context = programRenameContext(before, row);
   if (!context) {
-    await row.save();
+    await row.save(saveOptions);
     return null;
   }
   return renameMasterWithLinks({
@@ -91,7 +93,7 @@ export async function saveProgramWithLinks(row, before, { req = null, actor = {}
     context,
     actor,
     req,
-    saveMaster: () => row.save(),
+    saveMaster: () => row.save(saveOptions),
   });
 }
 

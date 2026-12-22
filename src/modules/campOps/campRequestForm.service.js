@@ -41,8 +41,11 @@ import {
 import { FormMaster } from '../forms/form.model.js';
 import {
   applyFormatsToValues,
+  buildFormResponses,
+  extraFormFields,
   getFormMasterCampDateErrors,
   normalizeFormSettings,
+  UPLOAD_FIELD_TYPES,
   validateFormMasterValues,
 } from '../forms/formFieldRuntime.js';
 import { assertAdvanceBookingAllowed, resolveBookingNoticeHours } from './campAdvanceBooking.js';
@@ -236,6 +239,28 @@ export function sanitizeProgramRequestBody(body, { client, master } = {}) {
   };
 }
 
+/** Fields the public request form always has; any other Form Master field is an extra field. */
+export const PROGRAM_FORM_STANDARD_KEYS = Object.freeze([
+  ...Object.keys(sanitizeProgramRequestBody({})),
+  'contactPersonName',
+  'contactPersonPhone',
+  'campSlot',
+]);
+
+/** Extra fields the public form can show: upload types need a file and are left out. */
+export function programFormExtraFields(form) {
+  return extraFormFields(form?.fields, PROGRAM_FORM_STANDARD_KEYS)
+    .filter((field) => !UPLOAD_FIELD_TYPES.has(field.type));
+}
+
+/** Form fields checked on a public request (upload-type extra fields cannot be filled there). */
+function programFormRuleFields(form, { relaxExtraRequired = false } = {}) {
+  const standard = new Set(PROGRAM_FORM_STANDARD_KEYS);
+  return (Array.isArray(form?.fields) ? form.fields : [])
+    .filter((field) => standard.has(field.key) || !UPLOAD_FIELD_TYPES.has(field.type))
+    .map((field) => (relaxExtraRequired && !standard.has(field.key) ? { ...field, required: false } : field));
+}
+
 export function publicProgramRequestContext(master, client, form = null) {
   const formMasterId = trimStr(master?.formMasterId);
   const settings = form
@@ -259,6 +284,7 @@ export function publicProgramRequestContext(master, client, form = null) {
           category: form.category,
           description: form.description,
           fields: Array.isArray(form.fields) ? form.fields : [],
+          extraFieldKeys: programFormExtraFields(form).map((field) => field.key),
           settings,
         }
       : null,
@@ -276,10 +302,10 @@ async function loadLinkedFormMaster(master) {
   });
 }
 
-function enforceFormMasterOnBody(form, body = {}) {
+function enforceFormMasterOnBody(form, body = {}, { relaxExtraRequired = false } = {}) {
   if (!form) return body;
   const settings = normalizeFormSettings(form.settings, form.category);
-  const fields = Array.isArray(form.fields) ? form.fields : [];
+  const fields = programFormRuleFields(form, { relaxExtraRequired });
   let next = { ...body };
   if (settings.enforceFieldRules) {
     next = applyFormatsToValues(fields, next);
@@ -518,9 +544,11 @@ export function normalizeProgramFormImportRow(row = {}) {
   };
 }
 
-async function createProgramCampFromBody(master, client, body = {}, form = null) {
+async function createProgramCampFromBody(master, client, body = {}, form = null, { fromFile = false } = {}) {
   const linkedForm = form || (await loadLinkedFormMaster(master));
-  const enforcedBody = enforceFormMasterOnBody(linkedForm, body);
+  // Excel rows have only the standard columns, so extra fields are optional there.
+  const enforcedBody = enforceFormMasterOnBody(linkedForm, body, { relaxExtraRequired: fromFile });
+  const formResponses = linkedForm ? buildFormResponses(programFormExtraFields(linkedForm), enforcedBody) : [];
   const safeBody = sanitizeProgramRequestBody(enforcedBody, { client, master });
   assertRawDoctorName(safeBody);
 
@@ -564,6 +592,7 @@ async function createProgramCampFromBody(master, client, body = {}, form = null)
   }
 
   const payload = buildCampFromProgramForm(safeBody, client, pricing);
+  if (formResponses.length) payload.formResponses = formResponses;
   // The public endpoint owns the request date. Client-provided values cannot
   // backdate or forward-date manual or bulk submissions.
   const requestDate = localTodayIso();
@@ -666,7 +695,7 @@ export async function importProgramFormFile(rawToken, file) {
     if (isBlankProgramFormRow(mapped)) continue;
     const row = normalizeProgramFormImportRow(mapped);
     try {
-      const camp = await createProgramCampFromBody(master, client, row, form);
+      const camp = await createProgramCampFromBody(master, client, row, form, { fromFile: true });
       created.push({
         rowNumber,
         campId: camp.campId,

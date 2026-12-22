@@ -27,6 +27,7 @@ import {
   resolveExecutionInvite,
 } from './campExecute.service.js';
 import { isGpsSelfieDocType, normalizeExecutionDocType } from './campOps.lifecycle.js';
+import { recordSelfieReceipt } from './campAccountability.js';
 
 const router = Router();
 const campUploadRoot = uploadDir('camp-ops');
@@ -250,6 +251,12 @@ router.post(
 
     const before = camp.toObject();
     await appendExecutionDocs(camp, { files, docType, docNote });
+    recordSelfieReceipt(camp, {
+      docType,
+      source: 'executor',
+      phoneTime: docType === 'gps_selfie_out' ? req.body?.outTime : req.body?.inTime,
+      gps: docType === 'gps_selfie_out' ? camp.executorGpsOut : camp.executorGps,
+    });
     if (!camp.executorFormStatus) camp.executorFormStatus = 'draft';
     await camp.save();
     invite.lastDraftAt = new Date().toISOString();

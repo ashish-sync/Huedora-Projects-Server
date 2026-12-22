@@ -63,6 +63,12 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   hcwCategory: '',
   hcwName: '',
   hcwContact: '',
+  /**
+   * Every HCW this camp has had; kept when the live HCW fields are cleared. Entry:
+   * { hcwContactId, hcwName, hcwContact, hcwCategory, assignedAt, assignedById, assignedByEmail,
+   *   endedAt, endedById, endedByEmail, endReason, endSubReason }. See campAccountability.js.
+   */
+  hcwAssignmentHistory: [],
   /** True when HCW was assigned with < 30m gap; needs Reporting Manager approval. */
   hcwGapOverridePendingApproval: false,
   hcwGapOverrideAcknowledgedAt: null,
@@ -78,6 +84,8 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   inTimeSelfieUrl: '',
   outTime: '',
   outTimeSelfieUrl: '',
+  /** Server time each GPS selfie arrived; never edited (inTime can be). See campAccountability.js. */
+  selfieReceipts: [],
   totalHours: null,
   extraHours: 0,
   /** Client Master Camp Duration snapshot (`4:00`) used for OT Hours on existing camps. */
@@ -167,6 +175,8 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   /** Free text when cancellationSource is Others. */
   cancellationSourceOther: '',
   remarks: '',
+  /** Answers to extra Form Master fields on the public request form: [{ key, label, type, value }]. */
+  formResponses: [],
   /** Short sticky note from Assignment — visible on Execution & Financial. */
   assignmentNote: '',
   createdById: null,
