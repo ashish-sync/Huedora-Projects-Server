@@ -8,7 +8,7 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import sharp from 'sharp';
 import { env } from '../../config/env.js';
-import { uploadDir } from '../../config/paths.js';
+import { ensureUploadDirs, uploadDir } from '../../config/paths.js';
 import { errorHandler } from '../../middleware/error.js';
 import { clearPersistenceCache, configurePersistence, hydratePersistence } from '../../store/persistence.js';
 import { User } from '../users/user.model.js';
@@ -41,6 +41,7 @@ test.before(async () => {
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'camp-account-'));
   configurePersistence({ backend: 'file', dataDirectory: tempDir });
   await hydratePersistence();
+  ensureUploadDirs(); // the server does this at start-up; a fresh checkout has no folders
   user = await User.create({
     email: 'admin@tylo.local', username: 'admin@tylo.local', fullName: 'Admin', passwordHash: 'x',
     isActive: true, tokenVersion: 0, roleIds: [], systemRole: 'Super Admin', grantedPermissions: ['*'],
