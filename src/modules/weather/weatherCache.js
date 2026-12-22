@@ -46,8 +46,11 @@ function remember(key, row) {
   while (memory.size > MEMORY_MAX) memory.delete(memory.keys().next().value);
 }
 
-function isFresh(row, now) {
-  return Boolean(row?.expiresAt) && new Date(row.expiresAt).getTime() > now;
+function isFresh(row, now, maxAgeMs = Infinity) {
+  if (!row?.expiresAt || new Date(row.expiresAt).getTime() <= now) return false;
+  if (!Number.isFinite(maxAgeMs)) return true;
+  if (row.forecast && !row.forecast.current) return false;
+  return now - new Date(row.fetchedAt || 0).getTime() < maxAgeMs;
 }
 
 function plain(row) {
@@ -136,15 +139,16 @@ async function fetchAndStore(location, { fetchImpl, now }) {
  * Cached forecast row for a location: `{ forecast, fetchedAt, errorCode, errorMessage }`.
  * Throws WeatherApiError only for setup problems (no key, bad key, quota).
  * @param {{ key: string, q: string, label: string }} location
- * @param {{ fetchImpl?: typeof fetch, now?: number, force?: boolean }} [opts]
+ * @param {{ fetchImpl?: typeof fetch, now?: number, force?: boolean, maxAgeMs?: number }} [opts]
+ *   maxAgeMs: also refetch when older than this (used for current conditions).
  */
-export async function getCachedForecast(location, { fetchImpl, now = Date.now(), force = false } = {}) {
+export async function getCachedForecast(location, { fetchImpl, now = Date.now(), force = false, maxAgeMs = Infinity } = {}) {
   const key = location.key;
   if (!force) {
     const hot = memory.get(key);
-    if (isFresh(hot, now)) return hot;
+    if (isFresh(hot, now, maxAgeMs)) return hot;
     const saved = plain(await WeatherForecast.findById(key).exec().catch(() => null));
-    if (isFresh(saved, now)) {
+    if (isFresh(saved, now, maxAgeMs)) {
       remember(key, saved);
       return saved;
     }

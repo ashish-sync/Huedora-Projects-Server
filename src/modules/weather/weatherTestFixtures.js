@@ -28,6 +28,16 @@ function hourRow(date, hour, over = {}) {
 export function rawForecast(dates, hourOverrides = () => ({}), { alerts = [], dayOverrides = () => ({}) } = {}) {
   return {
     location: { name: 'Pune', region: 'Maharashtra', country: 'India', lat: 18.52, lon: 73.86, tz_id: 'Asia/Kolkata' },
+    current: {
+      temp_c: 24.3,
+      feelslike_c: 25.1,
+      humidity: 48,
+      wind_kph: 9,
+      is_day: 1,
+      last_updated: `${dates[0]} 10:15`,
+      air_quality: { 'us-epa-index': 3 },
+      condition: { code: 1003, text: 'Partly cloudy', icon: '//cdn.weatherapi.com/weather/64x64/day/116.png' },
+    },
     forecast: {
       forecastday: dates.map((date) => ({
         date,

@@ -97,6 +97,20 @@ function trimDay(raw = {}) {
   };
 }
 
+function trimCurrent(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    tempC: round1(raw.temp_c),
+    feelsLikeC: round1(raw.feelslike_c),
+    humidity: num(raw.humidity),
+    windKph: round1(raw.wind_kph),
+    aqi: epaIndex(raw.air_quality),
+    isDay: raw.is_day === 1,
+    lastUpdated: String(raw.last_updated || ''),
+    condition: condition(raw.condition),
+  };
+}
+
 function trimAlert(raw = {}) {
   return {
     headline: String(raw.headline || raw.event || '').trim().slice(0, 240),
@@ -123,6 +137,7 @@ export function trimForecastResponse(body = {}) {
       lon: num(loc.lon),
       tzId: String(loc.tz_id || '').trim(),
     },
+    current: trimCurrent(body.current),
     days: days.map(trimDay).filter((d) => d.date),
     alerts: alerts.map(trimAlert).filter((a) => a.headline).slice(0, 10),
   };

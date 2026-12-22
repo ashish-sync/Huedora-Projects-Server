@@ -7,6 +7,7 @@ import { isWeatherConfigured } from './weatherApi.client.js';
 import { weatherCallStats } from './weatherCache.js';
 import { buildCampWeather, buildWeatherWatch } from './campWeather.service.js';
 import { runWeatherSweep, weatherSweepState } from './weatherAlerts.js';
+import { buildLocalWeather } from './localWeather.service.js';
 
 const router = Router();
 router.use(authenticate);
@@ -25,6 +26,16 @@ router.get(
         calls: weatherCallStats(),
       },
     });
+  }),
+);
+
+/** Weather where the signed-in person is (home page header). Any signed-in user. */
+router.get(
+  '/local',
+  asyncHandler(async (req, res) => {
+    const data = await buildLocalWeather({ lat: req.query.lat, lng: req.query.lng });
+    res.set('Cache-Control', 'private, max-age=300');
+    res.json({ data });
   }),
 );
 

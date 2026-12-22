@@ -50,7 +50,8 @@ function analyzeRouteFile(filePath) {
     /router\.(get|post|put|patch|delete)\([^)]*authenticate/.test(src);
   const hasRequirePermission = /requirePermission\s*\(/.test(src);
   // requireAdmin is used both as requireAdmin() and as bare middleware (router.use(requireAdmin) / route arg).
-  const hasRequireAdmin = /requireAdmin\s*\(/.test(src) || /\brequireAdmin\b/.test(src);
+  // requireCampAdmin (campOps.auth.js) is the Camp One version: Admin / Super Admin only.
+  const hasRequireAdmin = /requireAdmin\s*\(/.test(src) || /\brequire(?:Camp)?Admin\b/.test(src);
   const mutating = /router\.(post|put|patch|delete)\s*\(/.test(src);
   const getters = /router\.get\s*\(/.test(src);
   return {
