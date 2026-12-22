@@ -1,0 +1,35 @@
+# systemd unit for Zen Voice. Copy to /etc/systemd/system/zen-tts.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zen-tts
+# Logs: journalctl -u zen-tts -f
+[Unit]
+Description=Zen Voice (text to speech)
+After=network.target
+
+[Service]
+Type=simple
+User=zen
+Group=zen
+WorkingDirectory=/opt/zen-tts
+ExecStart=/usr/bin/node src/server.js
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=5055
+Environment=ZEN_MODEL=fp32
+# Unload the model after 30 quiet minutes (frees ~400-600 MB). Uncomment to save ~200 MB more while speaking:
+#Environment=ZEN_LOW_MEMORY=1
+# Optional settings (access key, limits) go in this file, one KEY=value per line.
+EnvironmentFile=-/etc/zen-tts.env
+Restart=on-failure
+RestartSec=3
+
+# Keep it light and keep the rest of the VPS responsive.
+Nice=5
+MemoryMax=900M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/zen-tts/data
+
+[Install]
+WantedBy=multi-user.target
