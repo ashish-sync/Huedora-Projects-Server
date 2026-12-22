@@ -138,6 +138,19 @@ test('stream passes the user through and returns the engine audio unchanged', as
   assert.deepEqual(JSON.parse(call.body), { text: 'Namaste', voice: 'aditi', speed: 1.2 });
 });
 
+test('private text (store: false) reaches the engine so it skips the cache', async () => {
+  seen.length = 0;
+  const r = await fetch(`${api}/stream`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Your answer', voice: 'arjun', speed: 1, store: false }),
+  });
+  assert.equal(r.status, 200);
+  await r.arrayBuffer();
+  const call = seen.find((s) => s.url === '/api/tts/stream');
+  assert.deepEqual(JSON.parse(call.body), { text: 'Your answer', voice: 'arjun', speed: 1, store: false });
+});
+
 test('engine busy and empty text come back as clear errors', async () => {
   const busy = await fetch(`${api}/stream`, {
     method: 'POST',

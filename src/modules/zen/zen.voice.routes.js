@@ -69,7 +69,7 @@ router.get('/status', authenticate, requireAnyModulePermission, async (req, res)
  * Body: { text, voice, speed }.
  */
 router.post('/stream', authenticate, requireAnyModulePermission, voiceLimiter, async (req, res) => {
-  const { text, voice, speed } = req.body || {};
+  const { text, voice, speed, store } = req.body || {};
   if (typeof text !== 'string' || !text.trim()) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Type some text first.' } });
     return;
@@ -82,7 +82,8 @@ router.post('/stream', authenticate, requireAnyModulePermission, voiceLimiter, a
     r = await engineFetch(req, '/api/tts/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voice, speed }),
+      // store: false keeps private text (assistant answers) out of the engine's audio cache.
+      body: JSON.stringify({ text, voice, speed, ...(store === false ? { store: false } : {}) }),
       signal: upstream.signal,
     });
   } catch {

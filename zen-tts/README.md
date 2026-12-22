@@ -102,7 +102,8 @@ Docker instead: see the top of `Dockerfile`.
 ## API (internal)
 
 Speech endpoints take JSON `{ "text": "...", "voice": "aditi|arjun", "speed": 1.0 }` (speed 0.5–2.0;
-the old ids `meera` and `kabir` still work). Add `Authorization: Bearer <ZEN_TOKEN>` if a key is set.
+the old ids `meera` and `kabir` still work). Add `"store": false` for private text (the Zen assistant sends it for
+answers): that audio is never read from or saved to the cache. Add `Authorization: Bearer <ZEN_TOKEN>` if a key is set.
 
 - `POST /api/tts/stream` → framed stream used by the Tylo One page: 1-byte type, 4-byte little-endian length, payload.
   Types: `Q` queue position, `A` 16-bit PCM audio, `D` done, `E` error.

@@ -206,7 +206,8 @@ function parseSpeech(body) {
   const asked = String(body.voice || VOICES[0].id).toLowerCase();
   const voice = VOICE_ALIASES[asked] || asked;
   if (!VOICES.some((v) => v.id === voice)) throw Object.assign(new Error(`Unknown voice "${asked}".`), { status: 400 });
-  return { text, voice, speed: clampSpeed(body.speed ?? SPEED.default) };
+  // store: false = private text (e.g. Zen assistant answers): never read from or written to the cache.
+  return { text, voice, speed: clampSpeed(body.speed ?? SPEED.default), noStore: body.store === false };
 }
 
 function log(fields) {
@@ -335,7 +336,7 @@ async function handleWav(req, res, body) {
   const sp = parseSpeech(body);
   const ip = clientIp(req);
   const key = cacheKey(sp);
-  const cached = await cacheGet(key);
+  const cached = sp.noStore ? null : await cacheGet(key);
   if (cached) {
     res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": cached.length, "X-Zen-Cache": "hit", "Cache-Control": "no-store" });
     return res.end(cached);
@@ -345,7 +346,7 @@ async function handleWav(req, res, body) {
   const job = runSpeech(ip, sp, { isGone: () => gone });
   res.on("close", () => { if (!res.writableEnded) { gone = true; cancel(job); } });
   const wav = await job.done;
-  cachePut(key, wav).catch((e) => log({ cache: "error", msg: e.message }));
+  if (!sp.noStore) cachePut(key, wav).catch((e) => log({ cache: "error", msg: e.message }));
   if (gone) return;
   res.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": wav.length, "X-Zen-Cache": "miss", "Cache-Control": "no-store" });
   res.end(wav);
@@ -366,7 +367,7 @@ async function handleStream(req, res, body) {
   const ip = clientIp(req);
   const key = cacheKey(sp);
   const head = { "Content-Type": "application/octet-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no", "X-Sample-Rate": String(SAMPLE_RATE) };
-  const cached = await cacheGet(key);
+  const cached = sp.noStore ? null : await cacheGet(key);
   if (cached) {
     res.writeHead(200, { ...head, "X-Zen-Cache": "hit" });
     res.write(frame("A", cached.subarray(44)));
@@ -392,7 +393,7 @@ async function handleStream(req, res, body) {
   res.write(frame("Q", Buffer.from(JSON.stringify({ position: position(job) }))));
   try {
     const wav = await job.done;
-    cachePut(key, wav).catch((e) => log({ cache: "error", msg: e.message }));
+    if (!sp.noStore) cachePut(key, wav).catch((e) => log({ cache: "error", msg: e.message }));
     if (!gone) res.end(frame("D", Buffer.from(JSON.stringify({ cached: false }))));
   } catch (e) {
     if (e.code === "CANCELLED") return log({ job: "cancelled", chars: sp.text.length });

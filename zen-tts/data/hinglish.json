@@ -33,7 +33,10 @@
     "lakh": "लाख",
     "lakhs": "लाख",
     "crore": "करोड़",
-    "crores": "करोड़"
+    "crores": "करोड़",
+    "one": "वन",
+    "pin": "पिन",
+    "spoc": "स्पॉक"
   },
   "ambiguous": [
     "main",
