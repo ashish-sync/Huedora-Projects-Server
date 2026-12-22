@@ -92,6 +92,7 @@ Docker instead: see the top of `Dockerfile`.
 | `ZEN_RATE_PER_MIN` | `12` | Requests per visitor per minute. |
 | `ZEN_CACHE_MB` | `200` | Disk space for cached audio. `0` turns the cache off. |
 | `ZEN_TOKEN` | empty | If set, making audio needs this access key. The page asks for it once per device. |
+| `ORT_DISABLE_TELEMETRY` | `1` | onnxruntime's usage telemetry to Microsoft is off by default. Nothing leaves the server. |
 | `ZEN_TRUST_PROXY` | `1` | Read the visitor IP from Nginx's `X-Forwarded-For`. Set `0` if exposed directly. |
 
 ## API

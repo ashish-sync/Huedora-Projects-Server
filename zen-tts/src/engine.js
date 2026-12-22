@@ -1,6 +1,7 @@
 // Kokoro-82M inference on CPU via onnxruntime-node.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import "./no-telemetry.js"; // must load before onnxruntime
 import ort from "onnxruntime-node";
 import { SAMPLE_RATE } from "./config.js";
 

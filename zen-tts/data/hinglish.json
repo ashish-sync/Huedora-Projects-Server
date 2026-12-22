@@ -29,7 +29,8 @@
     "man",
     "pure",
     "age",
-    "or"
+    "or",
+    "band"
   ],
   "words": {
     "main": "मैं",
@@ -706,6 +707,7 @@
     "khushi": "ख़ुशी",
     "dukh": "दुख",
     "pareshani": "परेशानी",
-    "pareshan": "परेशान"
+    "pareshan": "परेशान",
+    "band": "बंद"
   }
 }
