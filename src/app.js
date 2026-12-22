@@ -79,9 +79,15 @@ function captureWebhookRawBody(req, _res, buf) {
   }
 }
 
-/** True when the caller is on this machine (req.ip honours trust proxy, so callers forwarded by Nginx are not local). */
+/**
+ * True only for a caller on this machine that did not come through Nginx: a loopback
+ * connection with no forwarding header. Does not depend on trust proxy (QA runs
+ * without it, so there req.ip is 127.0.0.1 for every visitor).
+ */
 export function isLocalRequest(req) {
-  const ip = String(req.ip || '').replace(/^::ffff:/, '');
+  const headers = req.headers || {};
+  if (headers['x-forwarded-for'] || headers['x-real-ip'] || headers.forwarded) return false;
+  const ip = String(req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
   return ip === '127.0.0.1' || ip === '::1';
 }
 
