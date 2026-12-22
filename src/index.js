@@ -630,6 +630,9 @@ async function main() {
         if (typeof t.unref === 'function') t.unref();
       })
       .catch(() => {});
+    import('./modules/weather/weatherAlerts.js')
+      .then(({ startWeatherSweep }) => startWeatherSweep())
+      .catch((err) => console.warn('[weather] failed to start:', err?.message || err));
     import('./modules/notifications/notificationArchive.js')
       .then(({ archiveExpiredNotifications }) => {
         const run = () =>

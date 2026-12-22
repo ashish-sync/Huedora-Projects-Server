@@ -131,6 +131,14 @@ export const env = {
   zenVoiceUrl: String(process.env.ZEN_VOICE_URL || 'http://127.0.0.1:5055').replace(/\/$/, ''),
   /** Optional: the engine's ZEN_TOKEN, if one is set there. */
   zenVoiceKey: String(process.env.ZEN_VOICE_KEY || '').trim(),
+  /** WeatherAPI.com key (server-only). Without it, Weather Watch says forecasts are not set up. */
+  weatherApiKey: String(process.env.WEATHER_API_KEY || '').trim(),
+  /** Days ahead to forecast (1–14). The free WeatherAPI plan gives 3; paid plans up to 14. */
+  weatherForecastDays: Math.min(14, Math.max(1, Number(process.env.WEATHER_FORECAST_DAYS || 3) || 3)),
+  /** Weather-risk alerts to coordinators. Off until switched on at the server. */
+  weatherAlertsEnabled: String(process.env.WEATHER_ALERTS_ENABLED || 'false').toLowerCase() === 'true',
+  /** Safety cap on WeatherAPI calls per day (IST), across forecasts and sweeps. */
+  weatherDailyCallLimit: Math.max(10, Number(process.env.WEATHER_DAILY_CALL_LIMIT || 2000) || 2000),
   /** When false, Manual Paste stays deterministic-only even if a key is present. */
   eventExtractorEnabled:
     String(process.env.EVENT_EXTRACTOR_ENABLED || 'true').toLowerCase() !== 'false',

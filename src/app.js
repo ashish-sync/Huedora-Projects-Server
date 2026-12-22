@@ -65,6 +65,7 @@ import retentionRoutes from './modules/retention/retention.routes.js';
 import objectStorageRoutes from './storage/objectStorage.routes.js';
 import zenRoutes from './modules/zen/zen.routes.js';
 import zenVoiceRoutes from './modules/zen/zen.voice.routes.js';
+import weatherRoutes from './modules/weather/weather.routes.js';
 import { requestContextMiddleware } from './utils/requestContext.js';
 import { installRecordChangeTracking } from './modules/audit/recordChanges.js';
 import { startActivityArchiveSchedule } from './modules/audit/activityArchive.js';
@@ -303,6 +304,7 @@ export function createApp(options = {}) {
   app.use('/api/v1/retention', retentionRoutes);
   app.use('/api/v1/zen', zenRoutes);
   app.use('/api/v1/zen-voice', zenVoiceRoutes);
+  app.use('/api/v1/weather', weatherRoutes);
   // Scoped mounts only. never mount repairs as a /api/v1 catch-all (it hid missing routes).
   app.use('/api/v1/repairs', repairRoutes);
   app.use('/api/v1/maintenance', maintenanceRoutes);
