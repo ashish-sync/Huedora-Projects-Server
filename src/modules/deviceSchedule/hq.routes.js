@@ -4,6 +4,7 @@ import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/
 import { PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
 import { HqMaster } from './hq.model.js';
+import { isRename, renameMasterWithLinks, renameSummary } from '../masters/masterRename.js';
 
 const router = Router();
 router.use(authenticate);
@@ -102,7 +103,20 @@ router.patch(
     }
     if (req.body?.isActive !== undefined) row.isActive = Boolean(req.body.isActive);
     row.updatedBy = req.user?._id;
-    await row.save();
+    let renameResult = null;
+    if (isRename(before.name, row.name)) {
+      // HQ name copies on client HQ / City grants follow the correction.
+      renameResult = await renameMasterWithLinks({
+        kind: 'hq',
+        masterId: row._id,
+        context: { id: String(row._id), from: String(before.name || '').trim(), to: String(row.name || '').trim() },
+        actor: { id: req.user?._id, email: req.user?.email },
+        req,
+        saveMaster: () => row.save(),
+      });
+    } else {
+      await row.save();
+    }
     await writeAudit({
       actorId: req.user?._id,
       actorEmail: req.user?.email,
@@ -113,7 +127,8 @@ router.patch(
       after: { code: row.code, name: row.name, cityIds: row.cityIds, isActive: row.isActive },
       requestId: req.id,
     });
-    res.json({ data: row });
+    const linked = renameSummary(renameResult);
+    res.json({ data: row, ...(linked?.total || linked?.failed ? { meta: { renamePropagation: linked } } : {}) });
   }),
 );
 

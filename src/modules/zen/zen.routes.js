@@ -15,6 +15,21 @@ import {
 } from './zen.service.js';
 import { prepareZenAnswer } from './zen.answer.js';
 import { createStreamUnmasker } from './zen.mask.js';
+import { findGuides } from './zen.knowledge.js';
+import { buildGuestSystemPrompt, guestGuideAnswer, verifyGuestPass } from './zen.guest.js';
+
+/** The AI is busy, slow or unreachable (not a cancel, a bad question or a blocked prompt). */
+const AI_OUTAGE = new Set(['AI_RATE_LIMITED', 'AI_PROVIDER_ERROR', 'AI_TIMEOUT', 'AI_REQUEST_FAILED', 'AI_EMPTY_RESPONSE']);
+
+/**
+ * When the AI cannot answer a how-to question, the best matching guide still can.
+ * Only for questions without live figures, so a guide is never passed off as a data answer.
+ */
+export function guideFallback(question, module) {
+  const [guide] = findGuides(question, { module, limit: 1 });
+  if (!guide) return null;
+  return `Zen’s AI is busy right now, so here is the guide for this.\n\n${guide.title} (${guide.module})\n${guide.text}`;
+}
 
 const router = Router();
 
@@ -166,7 +181,14 @@ router.post(
     } catch (err) {
       result = err?.cancelled ? 'CANCELLED' : 'FAILURE';
       errorCode = err?.code || 'INTERNAL_ERROR';
-      if (err?.cancelled) {
+      const guide = !headersSent && !answer.liveData && AI_OUTAGE.has(errorCode)
+        ? guideFallback(messages[messages.length - 1].content, context.module)
+        : null;
+      if (guide) {
+        result = 'SUCCESS';
+        writeLine({ type: 'done', id: replyId, text: guide, source: 'guide', createdAt: new Date().toISOString() });
+        res.end();
+      } else if (err?.cancelled) {
         if (!res.writableEnded) res.end();
       } else if (headersSent) {
         writeLine({
@@ -206,6 +228,131 @@ router.post(
         }),
       });
     }
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* Help-only Zen on outside pages: Camp Request Form, Activity Form,   */
+/* Client One. No staff sign-in; the page's own link or PIN session.   */
+/* ------------------------------------------------------------------ */
+
+/** Loaded only when a guest asks, so staff Zen stays light. */
+export const guestResolvers = {
+  'request-form': async (token) => {
+    const { resolveProgramByRequestToken } = await import('../campOps/campRequestForm.service.js');
+    await resolveProgramByRequestToken(token);
+  },
+  'activity-form': async (token) => {
+    const { resolveExecutionInvite } = await import('../campOps/campExecute.service.js');
+    await resolveExecutionInvite(token);
+  },
+  'client-one': async (token) => {
+    const { verifyClientOneSessionToken, resolveClientOneSessionAccess } = await import('../clientOne/clientOne.service.js');
+    const access = await resolveClientOneSessionAccess(verifyClientOneSessionToken(token));
+    if (!access || access.isActive === false || access.revokedAt) throw new Error('inactive');
+  },
+};
+
+const zenGuestLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: env.isProd ? 8 : 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `zen-guest:${req.ip || 'anon'}`,
+  message: {
+    error: { code: 'AI_RATE_LIMITED', message: 'You are sending messages too quickly. Wait a minute and try again.' },
+  },
+});
+
+/** GET /api/v1/zen/guest/status: live AI or guides only. Dictation stays off for guests. */
+router.get('/guest/status', zenGuestLimiter, (_req, res) => {
+  const enabled = isZenAiEnabled();
+  res.json({ data: { enabled, mode: enabled ? 'live' : 'preview', voiceInput: false } });
+});
+
+/**
+ * POST /api/v1/zen/guest/chat
+ * Header X-Zen-Pass: "request-form <link token>" | "activity-form <link token>" | "client-one <session token>"
+ * Body and response as /chat. Answers come only from the page's guides; nothing is looked up.
+ */
+router.post(
+  '/guest/chat',
+  zenGuestLimiter,
+  asyncHandler(async (req, res) => {
+    const page = await verifyGuestPass(req.get('x-zen-pass'), guestResolvers);
+    const { messages } = parseZenChatRequest(req.body);
+    const question = messages[messages.length - 1].content;
+    const context = { module: page, pageId: page };
+    const replyId = `zen-${randomUUID()}`;
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    let headersSent = false;
+    const writeLine = (obj) => {
+      if (!headersSent) {
+        res.status(200);
+        res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('X-Accel-Buffering', 'no');
+        headersSent = true;
+      }
+      res.write(`${JSON.stringify(obj)}\n`);
+      res.flush?.();
+    };
+    const finishWithGuide = (busy) => {
+      writeLine({ type: 'done', id: replyId, text: guestGuideAnswer(question, page, { busy }), source: 'guide', createdAt: new Date().toISOString() });
+      res.end();
+    };
+
+    let result = 'SUCCESS';
+    let source = 'ai';
+    if (!isZenAiEnabled()) {
+      source = 'guide';
+      finishWithGuide(false);
+    } else {
+      try {
+        const reply = await streamZenReply({
+          messages,
+          context,
+          systemPrompt: (q) => buildGuestSystemPrompt(page, q),
+          signal: controller.signal,
+          onDelta: (text) => writeLine({ type: 'delta', text }),
+        });
+        writeLine({ type: 'done', id: replyId, text: reply.text, createdAt: new Date().toISOString() });
+        res.end();
+      } catch (err) {
+        if (err?.cancelled) {
+          result = 'CANCELLED';
+          if (!res.writableEnded) res.end();
+        } else if (!headersSent) {
+          source = 'guide';
+          finishWithGuide(AI_OUTAGE.has(err?.code));
+        } else {
+          result = 'FAILURE';
+          writeLine({ type: 'error', code: err?.code || 'INTERNAL_ERROR', message: 'Zen could not finish this answer. Please try again.' });
+          res.end();
+        }
+      }
+    }
+    // Metadata only: which page, how long, AI or guide. Never the question or the link.
+    void writeAudit({
+      actorId: null,
+      actorEmail: null,
+      action: 'ZEN.GUEST',
+      entityType: 'zen_chat',
+      entityId: replyId,
+      ip: req.ip,
+      userAgent: req.headers['user-agent'] || null,
+      requestId: req.requestId || null,
+      result,
+      severity: 'informational',
+      activityType: 'system',
+      source: 'UI',
+      message: JSON.stringify({ page, source, ms: Date.now() - startedAt }),
+    });
   }),
 );
 

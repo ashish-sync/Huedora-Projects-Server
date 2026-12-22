@@ -356,6 +356,11 @@ async function main() {
   } catch (err) {
     console.error('[rules-boot] existing-data rules apply failed:', err.message);
   }
+  // Finish master-name corrections that stopped between the master save and its linked records.
+  import('./modules/masters/masterRename.js')
+    .then(({ resumePendingRenameJobs }) => resumePendingRenameJobs())
+    .then((n) => { if (n) console.log(`[master-rename] finished ${n} linked record(s) left from an earlier stop`); })
+    .catch((err) => console.error('[master-rename] resume failed:', err.message));
   ensureUploadDirs();
   try {
     const { getR2Env, describeR2Config } = await import('./storage/r2Env.js');

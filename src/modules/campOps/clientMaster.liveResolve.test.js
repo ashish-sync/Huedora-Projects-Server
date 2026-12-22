@@ -7,7 +7,6 @@ import {
   buildLiveClientNameById,
   normalizeClientId,
   resolveClientIdFromLegacyName,
-  propagateClientRename,
 } from './clientMaster.liveResolve.js';
 
 test('buildLiveClientNameById maps permanent ids to live names', () => {
@@ -80,66 +79,6 @@ test('appendClientNameHistory records old→new with actor metadata', () => {
     renamedByEmail: 'ops@tylo.local',
   });
   assert.equal(appendClientNameHistory(client, { previousName: 'Same', nextName: 'Same' }), false);
-});
-
-test('propagateClientRename updates operational caches and skips unchanged', async () => {
-  const saved = [];
-  function makeDoc(fields) {
-    return {
-      ...fields,
-      async save() {
-        saved.push({ ...this });
-      },
-    };
-  }
-  const masters = [
-    makeDoc({ clientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', clientName: 'Old' }),
-    makeDoc({ clientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', clientName: 'New' }),
-  ];
-  const camps = [
-    makeDoc({ clientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', clientName: 'Old' }),
-  ];
-  const models = {
-    CampOpsClientMaster: {
-      find: async () => masters,
-    },
-    CampOpsCamp: {
-      find: async () => camps,
-    },
-    CampOpsCampaign: {
-      find: async () => [],
-    },
-    ClientOneAccess: {
-      find: async () => [
-        makeDoc({ clientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', clientName: 'Old' }),
-      ],
-    },
-    LogisticsUsageEntry: {
-      find: async () => [
-        makeDoc({ clientName: 'Old' }),
-      ],
-    },
-    AssetRequest: {
-      find: async () => [
-        makeDoc({ clientId: 'aaaaaaaaaaaaaaaaaaaaaaaa', clientName: 'Old', isDeleted: false }),
-      ],
-    },
-  };
-
-  const counts = await propagateClientRename({
-    clientId: 'aaaaaaaaaaaaaaaaaaaaaaaa',
-    previousName: 'Old',
-    nextName: 'New',
-    models,
-  });
-
-  assert.equal(counts.clientMasters, 1);
-  assert.equal(counts.camps, 1);
-  assert.equal(counts.clientOneAccess, 1);
-  assert.equal(counts.logisticsUsage, 1);
-  assert.equal(counts.assetRequests, 1);
-  assert.equal(masters[0].clientName, 'New');
-  assert.equal(camps[0].clientName, 'New');
 });
 
 test('applyLiveClientNamesToRows batch updates export-ready rows', () => {

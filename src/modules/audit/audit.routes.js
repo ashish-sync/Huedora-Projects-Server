@@ -13,6 +13,8 @@ import {
 } from './activityLog.js';
 import { queryCollection } from '../../store/persistence.js';
 import { resolveCampClientScope } from '../campOps/campOps.clientAccess.js';
+import { verifyActivityChain } from './activityIntegrity.js';
+import { listActivityArchives, restoreActivityMonth, ACTIVITY_LIVE_MONTHS } from './activityArchive.js';
 
 const router = Router();
 router.use(authenticate);
@@ -50,6 +52,35 @@ router.get(
     });
     res.json(paginated(data.map(slimActivityListRow), total, page, limit));
   })
+);
+
+/** Recompute every fingerprint: shows whether any entry was changed or removed. */
+router.get(
+  '/integrity',
+  requirePermission(PERMISSIONS.ALL),
+  asyncHandler(async (_req, res) => {
+    res.json({ data: await verifyActivityChain() });
+  }),
+);
+
+/** Months moved out of the live log into compressed files. */
+router.get(
+  '/archives',
+  asyncHandler(async (_req, res) => {
+    res.json({ data: { liveMonths: ACTIVITY_LIVE_MONTHS, months: listActivityArchives() } });
+  }),
+);
+
+router.post(
+  '/archives/:month/restore',
+  requirePermission(PERMISSIONS.ALL),
+  asyncHandler(async (req, res) => {
+    try {
+      res.json({ data: await restoreActivityMonth(req.params.month, { actor: req.user }) });
+    } catch (err) {
+      throw new AppError(err.message, err.statusCode || 500, err.statusCode === 404 ? 'NOT_FOUND' : 'VALIDATION_ERROR');
+    }
+  }),
 );
 
 router.get(

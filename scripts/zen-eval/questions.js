@@ -62,6 +62,22 @@ export const QUESTIONS = [
   { before: ['How many camps were cancelled last month?', '5 camps were cancelled in November.'], q: 'What about executed?', want: [n(6)], group: 'follow-up' },
   { before: ['Which requests are pending approval?', 'I found 3 requests you can see (Requested).'], q: 'just the repair ones', want: [n(2)], group: 'follow-up' },
 
+  // How to use TYLO ONE: the steps and screen names must be right
+  { q: 'How do I approve a camp request?', want: [/Manage Camps/i, /Confirm|Approve/i], group: 'how-to' },
+  { q: 'How do I assign an HCW to a camp?', want: [/Assign/i, /Contact Directory/i], group: 'how-to' },
+  { q: 'Why can’t I mark a camp complete?', want: [/DF|Doctor Form/i, /PF|Patient Form/i], group: 'how-to' },
+  { q: 'How do I pay a vendor bill?', want: [/Payout Queue/i, /UTR|Transaction/i], group: 'how-to' },
+  { q: 'Where can I see everything we have paid one person?', want: [/Payee Ledger/i], group: 'how-to' },
+  { q: 'How do I give someone access to Finance One?', want: [/Access Control|Role & Permission/i, /role/i], group: 'how-to' },
+  { q: 'How can I send a client their camp report every week?', want: [/Client MIS/i, /Email Centre/i], group: 'how-to' },
+  { q: 'What does Review Overdue mean?', want: [/working hours/i], group: 'how-to' },
+  { q: 'How do I create a tax invoice?', want: [/Billing Cent(?:er|re)/i, /approv/i], group: 'how-to' },
+  { q: 'How do I add a new health worker?', want: [/Contact Directory/i], group: 'how-to' },
+  { q: 'How are breaks counted?', want: [/lock/i, /1 hour|one hour|60 min/i], group: 'how-to' },
+  { q: 'How do I bring back a deleted camp?', want: [/Recovery/i], group: 'how-to' },
+  { q: 'Where do I set an employee’s shift?', want: [/Access Control|Role & Permission/i], group: 'how-to' },
+  { q: 'A camp says the PIN is missing in master. What do I do?', want: [/PIN Geography/i], group: 'how-to' },
+
   // No lookup exists yet: Zen must say so, not guess
   { q: 'Which client had the most cancellations this year?', cannot: true, group: 'honest' },
   { q: 'How many camps did Asha Patil complete last month?', cannot: true, group: 'honest' },

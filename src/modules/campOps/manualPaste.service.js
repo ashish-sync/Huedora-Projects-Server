@@ -1,4 +1,5 @@
 import { CampOpsCamp, CampOpsClient } from './campOps.model.js';
+import { findClientNameClash } from './clientRename.js';
 import { AppError } from '../../utils/helpers.js';
 import {
   trimStr,
@@ -57,7 +58,9 @@ async function resolveClientForRow(row, { allowCreate = true } = {}) {
   const name = trimStr(row.clientName);
   if (!name) return null;
 
-  const existing = await CampOpsClient.findOne({ isDeleted: false, name });
+  const existing = await CampOpsClient.findOne({ isDeleted: false, name })
+    // Same client written in other capitals / spacing — never create a second copy.
+    || await findClientNameClash(name);
   if (existing) return existing;
   if (!allowCreate) return { name, _id: null };
 

@@ -269,11 +269,16 @@ import {
   parseAssignedUserEmails,
 } from './campOps.clientAccess.js';
 import {
-  appendClientNameHistory,
   enrichRowsWithLiveClientNames,
   normalizeClientId,
-  propagateClientRename,
 } from './clientMaster.liveResolve.js';
+import {
+  assertClientNameFree,
+  assertProgramMayChangeClient,
+  linkedUpdateSummary,
+  saveClientWithLinks,
+  saveProgramWithLinks,
+} from './clientRename.js';
 import {
   campMatchesProgramAssignment,
   syncAssignedUserEmailsForProgramScope,
@@ -3668,13 +3673,11 @@ router.post(
       trimStr(req.body.code).toUpperCase() ||
       (await ensureUniqueClientCode(buildClientCode(name)));
 
-    const existing = await CampOpsClient.findOne({
-      isDeleted: false,
-      $or: [{ name }, { code }],
-    });
+    const existing = await CampOpsClient.findOne({ isDeleted: false, code });
     if (existing) {
-      throw new AppError('Client with this name or code already exists', 409, 'CONFLICT');
+      throw new AppError('Client with this code already exists', 409, 'CONFLICT');
     }
+    await assertClientNameFree(name);
 
     const billerOrgProfileId = await assertBillerOrgProfileId(req.body.billerOrgProfileId);
     const client = await CampOpsClient.create({
@@ -3706,22 +3709,12 @@ router.put(
     if (!name || !code) {
       throw new AppError('Client name and code are required', 400, 'VALIDATION_ERROR');
     }
-    const duplicate = await CampOpsClient.findOne({
-      isDeleted: false,
-      $or: [{ name }, { code }],
-    });
+    const duplicate = await CampOpsClient.findOne({ isDeleted: false, code });
     if (duplicate && String(duplicate._id) !== String(client._id)) {
-      throw new AppError('Another client already uses this name or code', 409, 'CONFLICT');
+      throw new AppError('Another client already uses this code', 409, 'CONFLICT');
     }
+    await assertClientNameFree(name, client._id);
     const renamed = previousName && name && previousName !== name;
-    if (renamed) {
-      appendClientNameHistory(client, {
-        previousName,
-        nextName: name,
-        actorId: actor(req).id,
-        actorEmail: actor(req).email,
-      });
-    }
     client.name = name;
     client.code = code;
     if (req.body.isActive !== undefined) client.isActive = req.body.isActive !== false;
@@ -3729,16 +3722,11 @@ router.put(
       client.billerOrgProfileId = await assertBillerOrgProfileId(req.body.billerOrgProfileId);
     }
     applyClientBilling(client, req.body);
-    await client.save();
+    // Operational copies only — signed agreements / issued finance snapshots stay frozen.
+    const renameResult = await saveClientWithLinks(client, { previousName, req, actor: actor(req) });
     await mirrorClientFixedFieldsToPrograms(client);
-    let renamePropagation = null;
+    const renamePropagation = linkedUpdateSummary(renameResult);
     if (renamed) {
-      // Operational caches only — signed agreements / issued finance snapshots stay frozen.
-      renamePropagation = await propagateClientRename({
-        clientId: client._id,
-        previousName,
-        nextName: name,
-      });
       await audit(
         req,
         'camp_ops.client_rename',
@@ -3761,6 +3749,44 @@ router.put(
     plain.billing = clientBillingView(client);
     if (renamePropagation) plain.renamePropagation = renamePropagation;
     res.json({ data: plain });
+  })
+);
+
+/** Fix old records — preview what would be corrected for this client (changes nothing). */
+router.get(
+  '/clients/:id/fix-old-records',
+  canRequest,
+  asyncHandler(async (req, res) => {
+    await assertClientIdAccess(req.user, req.params.id);
+    const { repairClientRecords } = await import('./clientRepair.js');
+    res.json({ data: await repairClientRecords(req.params.id, { dryRun: true, req, actor: actor(req) }) });
+  })
+);
+
+/**
+ * Fix old records — apply. Optional joinClientIds joins other copies of the same client
+ * into this one (their records move here and the empty copy is archived): delete access needed.
+ */
+router.post(
+  '/clients/:id/fix-old-records',
+  canRequest,
+  asyncHandler(async (req, res) => {
+    await assertClientIdAccess(req.user, req.params.id);
+    const joinClientIds = Array.isArray(req.body?.joinClientIds) ? req.body.joinClientIds : [];
+    if (joinClientIds.length) {
+      const { userCanDeleteRecords } = await import('../../middleware/auth.js');
+      if (!userCanDeleteRecords(req.user, req.permissions)) {
+        throw new AppError('Only users who can archive records may join two copies of a client', 403, 'FORBIDDEN');
+      }
+    }
+    const { repairClientRecords } = await import('./clientRepair.js');
+    const summary = await repairClientRecords(req.params.id, {
+      dryRun: false,
+      joinClientIds,
+      req,
+      actor: actor(req),
+    });
+    res.json({ data: summary });
   })
 );
 
@@ -5411,9 +5437,11 @@ router.put(
       requestFormLinkVersion: before.requestFormLinkVersion || 1,
     };
     let client = null;
+    let clientRenameResult = null;
     if (req.body.clientId || req.body.clientName) {
       client = await resolveClientFromBody(req.body, { allowCreate: false, syncBilling: false });
       if (!client) throw new AppError('Client not found', 404, 'NOT_FOUND');
+      await assertProgramMayChangeClient(row, client._id);
     } else {
       client = await CampOpsClient.findOne({ _id: row.clientId, isDeleted: false });
       if (!client) {
@@ -5434,33 +5462,18 @@ router.put(
       if (!nextName) throw new AppError('Client name is required', 400, 'VALIDATION_ERROR');
       if (!nextCode) throw new AppError('Client code is required', 400, 'VALIDATION_ERROR');
 
-      const duplicate = await CampOpsClient.findOne({
-        isDeleted: false,
-        $or: [{ name: nextName }, { code: nextCode }],
-      });
+      const duplicate = await CampOpsClient.findOne({ isDeleted: false, code: nextCode });
       if (duplicate && String(duplicate._id) !== String(client._id)) {
-        throw new AppError('Another client already uses this name or code', 409, 'CONFLICT');
+        throw new AppError('Another client already uses this code', 409, 'CONFLICT');
       }
+      await assertClientNameFree(nextName, client._id);
 
       const renamed = previousName && nextName && previousName !== nextName;
-      if (renamed) {
-        appendClientNameHistory(client, {
-          previousName,
-          nextName,
-          actorId: actor(req).id,
-          actorEmail: actor(req).email,
-        });
-      }
       client.name = nextName;
       client.code = nextCode;
-      await client.save();
+      clientRenameResult = await saveClientWithLinks(client, { previousName, req, actor: actor(req) });
       await mirrorClientFixedFieldsToPrograms(client);
       if (renamed) {
-        const propagated = await propagateClientRename({
-          clientId: client._id,
-          previousName,
-          nextName,
-        });
         await audit(
           req,
           'camp_ops.client_rename',
@@ -5475,7 +5488,7 @@ router.put(
             renamedAt: new Date().toISOString(),
             source: 'client_master',
             clientMasterId: row._id,
-            propagated,
+            propagated: linkedUpdateSummary(clientRenameResult),
           },
         );
       }
@@ -5548,7 +5561,8 @@ router.put(
       excludeId: row._id,
     });
     row.updatedById = actor(req).id;
-    await row.save();
+    // Division / Method corrections carry into camps, Client One access and requests.
+    const programRenameResult = await saveProgramWithLinks(row, before, { req, actor: actor(req) });
     if (req.body.assignedUserEmails !== undefined) {
       await syncAssignedUserEmailsForProgramScope(row, row.assignedUserEmails);
     }
@@ -5571,7 +5585,8 @@ router.put(
     }
 
     await audit(req, 'camp_ops.client_master_update', 'camp_ops_client_master', row._id, before, row.toObject());
-    res.json({ data: serializeClientMaster(row, client) });
+    const linkedUpdate = linkedUpdateSummary(clientRenameResult, programRenameResult);
+    res.json({ data: { ...serializeClientMaster(row, client), ...(linkedUpdate ? { renamePropagation: linkedUpdate } : {}) } });
   })
 );
 

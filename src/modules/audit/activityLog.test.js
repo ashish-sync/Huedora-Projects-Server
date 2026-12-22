@@ -55,7 +55,8 @@ test('applyActivityLogFilters keeps existing API fields and adds optional busine
     module: 'camp-one',
   });
   assert.equal(filter.result, 'SUCCESS');
-  assert.equal(filter.actorEmail instanceof RegExp, true);
+  const actorClause = filter.$and.find((c) => c.$or?.some((o) => o.actorName));
+  assert.equal(actorClause.$or[0].actorEmail instanceof RegExp, true, 'matches email or name');
   assert.equal(Array.isArray(filter.$and), true);
   assert.equal(normalizeActivityResult('failed'), 'FAILURE');
 });

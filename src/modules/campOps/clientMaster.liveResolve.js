@@ -6,7 +6,7 @@
  * Signed/legal documents must NOT be rewritten by rename propagation.
  */
 import { normalizeEntityId } from '../../utils/entityIds.js';
-import { CampOpsCamp, CampOpsCampaign, CampOpsClient, CampOpsClientMaster } from './campOps.model.js';
+import { CampOpsClient } from './campOps.model.js';
 
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
@@ -125,123 +125,7 @@ export function appendClientNameHistory(client, {
   return true;
 }
 
-/**
- * Propagate a Client rename into denormalized operational caches.
- * Does NOT touch signed agreements, issued finance recipient/org snapshots, or PDF bodies.
- *
- * Updates:
- * - CampOpsClientMaster.clientName
- * - CampOpsCamp.clientName
- * - CampOpsCampaign.clientName
- * - ClientOneAccess.clientName (when model available)
- * - LogisticsUsageEntry.clientName (name-only cache; optional clientId when present)
- * - Asset request clientName when model has clientId
- */
-export async function propagateClientRename({
-  clientId,
-  previousName,
-  nextName,
-  models = {},
-} = {}) {
-  const id = normalizeClientId(clientId);
-  const from = String(previousName || '').trim();
-  const to = String(nextName || '').trim();
-  const counts = {
-    clientMasters: 0,
-    camps: 0,
-    campaigns: 0,
-    clientOneAccess: 0,
-    logisticsUsage: 0,
-    assetRequests: 0,
-  };
-  if (!id || !to) return counts;
-
-  const ClientMaster = models.CampOpsClientMaster || CampOpsClientMaster;
-  const Camp = models.CampOpsCamp || CampOpsCamp;
-  const Campaign = models.CampOpsCampaign || CampOpsCampaign;
-
-  const masters = await ClientMaster.find({ clientId: id, isDeleted: false });
-  for (const row of masters) {
-    if (String(row.clientName || '').trim() === to) continue;
-    row.clientName = to;
-    await row.save();
-    counts.clientMasters += 1;
-  }
-
-  const camps = await Camp.find({ clientId: id });
-  for (const row of camps) {
-    if (String(row.clientName || '').trim() === to) continue;
-    row.clientName = to;
-    await row.save();
-    counts.camps += 1;
-  }
-
-  if (Campaign?.find) {
-    const campaigns = await Campaign.find({ clientId: id, isDeleted: false });
-    for (const row of campaigns) {
-      if (String(row.clientName || '').trim() === to) continue;
-      row.clientName = to;
-      await row.save();
-      counts.campaigns += 1;
-    }
-  }
-
-  // Optional cross-module caches — soft-import so missing modules do not break rename.
-  try {
-    const { ClientOneAccess } = models.ClientOneAccess
-      ? { ClientOneAccess: models.ClientOneAccess }
-      : await import('../clientOne/clientOne.model.js');
-    if (ClientOneAccess?.find) {
-      const accessRows = await ClientOneAccess.find({ clientId: id });
-      for (const row of accessRows) {
-        if (String(row.clientName || '').trim() === to) continue;
-        row.clientName = to;
-        await row.save();
-        counts.clientOneAccess += 1;
-      }
-    }
-  } catch {
-    // Client One optional at boot.
-  }
-
-  try {
-    const { LogisticsUsageEntry } = models.LogisticsUsageEntry
-      ? { LogisticsUsageEntry: models.LogisticsUsageEntry }
-      : await import('../logistics/logistics.model.js');
-    if (LogisticsUsageEntry?.find && from) {
-      // Usage entries historically store name only — update matching text for this client rename.
-      const usageRows = await LogisticsUsageEntry.find({ clientName: from });
-      for (const row of usageRows) {
-        row.clientName = to;
-        if (!row.clientId) row.clientId = id;
-        await row.save();
-        counts.logisticsUsage += 1;
-      }
-    }
-  } catch {
-    // Logistics optional.
-  }
-
-  try {
-    const assetMod = models.AssetRequest
-      ? { AssetRequest: models.AssetRequest }
-      : await import('../assetRequests/assetRequest.model.js').catch(() => null);
-    const AssetRequest = assetMod?.AssetRequest || assetMod?.default;
-    if (AssetRequest?.find) {
-      const requests = await AssetRequest.find({ clientId: id, isDeleted: false });
-      for (const row of requests) {
-        if (String(row.clientName || '').trim() === to) continue;
-        row.clientName = to;
-        await row.save();
-        counts.assetRequests += 1;
-      }
-    }
-  } catch {
-    // Asset requests optional / schema may differ.
-  }
-
-  return counts;
-}
+// Client renames reach linked records through modules/masters/masterRename.js.
 
 /**
  * Enrich rows for API/export display with live Client names (batched).

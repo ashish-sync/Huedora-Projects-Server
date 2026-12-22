@@ -135,7 +135,7 @@ export function inRange(value, range) {
 
 /** Asking how something works, not for data: leave these to Zen's guidance. */
 const HOW_TO_RE =
-  /^\s*(?:please\s+|zen[,\s]+)?(?:how\s+(?:do|does|can|could|to|should|would)\b|explain\b|what\s+does\b|where\s+(?:do|can)\b|can\s+i\s+(?:add|create|raise|edit|change|update|delete|remove|approve|reject|cancel|undo|export|download|upload|import)\b|who\s+can\b|what\s+is\s+the\s+difference)|\bhow\s+to\b|\bsteps\s+to\b/i;
+  /^\s*(?:please\s+|zen[,\s]+)?(?:how\s+(?:do|does|can|could|to|should|would)\b|explain\b|what\s+does\b|where\s+(?:do|can)\b|can\s+i\s+(?:add|create|raise|edit|change|update|delete|remove|approve|reject|cancel|undo|export|download|upload|import)\b|who\s+can\b|what\s+is\s+the\s+difference)|\bhow\s+to\b|\bsteps\s+to\b|\bwhat\s+(?:do|should)\s+(?:i|we)\s+do\b|\bhow\s+(?:do|can)\s+(?:i|we)\s+fix\b|\bwhy\s+can(?:no|['’])?t\s+(?:i|we)\b/i;
 export const isHowTo = (text) => HOW_TO_RE.test(String(text || ''));
 
 const COUNT_RE = /\b(how many|how much|count|number of|total|summary|summari[sz]e|breakdown)\b/i;

@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { isRename, renameMasterWithLinks, renameSummary, runMasterRename } from '../masters/masterRename.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { authenticate, requirePermission, requireDeleteAccess } from '../../middleware/auth.js';
@@ -782,10 +783,42 @@ router.patch(
       delete payload.providerEmployees;
     }
 
+    // A name correction can also update the copies of this name on camps, assets and requests.
+    // The person saving must choose first (updateLinkedRecords true / false) when any exist.
+    const previousName = String(contact.name || '').trim();
+    const nextName = String(payload.name ?? previousName).trim();
+    const renameContext = { id: String(contact._id), from: previousName, to: nextName };
+    const renaming = isRename(previousName, nextName);
+    const wantsLinked = req.body.updateLinkedRecords;
+    if (renaming && wantsLinked !== true && wantsLinked !== false) {
+      const preview = await runMasterRename('contact', renameContext, { dryRun: true });
+      if (preview.total) {
+        throw new AppError(
+          `${preview.total} other record${preview.total === 1 ? '' : 's'} still show "${previousName}". Choose whether to update them too.`,
+          409,
+          'LINKED_RECORDS_CONFIRM',
+          { linkedRecords: renameSummary(preview), from: previousName, to: nextName },
+        );
+      }
+    }
+
     assignPreservingExisting(contact, payload, clearKeys.length ? { clearKeys } : undefined);
     contact.updatedBy = req.user._id;
-    await contact.save();
-    res.json({ data: withSignedContactKyc(contact) });
+    let renameResult = null;
+    if (renaming && wantsLinked !== false) {
+      renameResult = await renameMasterWithLinks({
+        kind: 'contact',
+        masterId: contact._id,
+        context: renameContext,
+        actor: { id: req.user._id, email: req.user.email },
+        req,
+        saveMaster: () => contact.save(),
+      });
+    } else {
+      await contact.save();
+    }
+    const linked = renameSummary(renameResult);
+    res.json({ data: withSignedContactKyc(contact), ...(linked?.total || linked?.failed ? { meta: { renamePropagation: linked } } : {}) });
   })
 );
 

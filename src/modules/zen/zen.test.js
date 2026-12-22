@@ -241,6 +241,51 @@ test('streamZenReply maps provider errors without leaking provider text', async 
   }
 });
 
+test('streamZenReply tries the second model once when the first is busy', async () => {
+  env.openaiApiKey = 'test-key';
+  env.zenAiEnabled = true;
+  process.env.ZEN_FALLBACK_MODEL = 'backup-model';
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const models = [];
+    const reply = await streamZenReply({
+      ...parseZenChatRequest(validBody),
+      fetchImpl: async (_url, init) => {
+        models.push(JSON.parse(init.body).model);
+        return models.length === 1 ? new Response('{}', { status: 503 }) : sseResponse(['Done.']);
+      },
+    });
+    assert.equal(reply.text, 'Done.');
+    assert.equal(reply.model, 'backup-model');
+    assert.deepEqual(models, [models[0], 'backup-model']);
+
+    // Both busy: one retry only, then the usual friendly error
+    let calls = 0;
+    await assert.rejects(
+      streamZenReply({ ...parseZenChatRequest(validBody), fetchImpl: async () => { calls += 1; return new Response('{}', { status: 503 }); } }),
+      (err) => err.code === 'AI_PROVIDER_ERROR',
+    );
+    assert.equal(calls, 2);
+
+    // A bad request is not retried
+    calls = 0;
+    await assert.rejects(
+      streamZenReply({ ...parseZenChatRequest(validBody), fetchImpl: async () => { calls += 1; return new Response('{}', { status: 400 }); } }),
+      (err) => err.code === 'AI_PROVIDER_ERROR',
+    );
+    assert.equal(calls, 1);
+
+    process.env.ZEN_FALLBACK_MODEL = 'none';
+    calls = 0;
+    await assert.rejects(streamZenReply({ ...parseZenChatRequest(validBody), fetchImpl: async () => { calls += 1; return new Response('{}', { status: 503 }); } }));
+    assert.equal(calls, 1);
+  } finally {
+    console.warn = warn;
+    delete process.env.ZEN_FALLBACK_MODEL;
+  }
+});
+
 test('routes: auth required, 503 preview when not configured, status reports mode', async () => {
   env.openaiApiKey = '';
   const app = makeApp();

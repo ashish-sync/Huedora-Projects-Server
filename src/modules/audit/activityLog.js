@@ -16,6 +16,7 @@ export const ACTIVITY_MODULES = [
   { id: 'master-one', label: 'Master One' },
   { id: 'access', label: 'User & Permissions' },
   { id: 'whatsapp', label: 'WhatsApp Centre' },
+  { id: 'email', label: 'Email Centre & MIS' },
   { id: 'automations', label: 'Automations' },
   { id: 'sign-in', label: 'Sign-in' },
   { id: 'imports', label: 'Imports' },
@@ -56,14 +57,15 @@ const MODULE_MATCHERS = {
   'document-one': { action: /^(AGREEMENT\.|DOCUMENT\.|DOCUMENT_TEMPLATE\.|SIGNATURE\.)/i, entity: /agreement|document_template|signature/i },
   'verification-one': { action: /^VERIFICATION\./i, entity: /verification/i },
   'request-one': { action: /^(ASSET_REQUEST\.|REPAIR\.|CampRequest\.)/i, entity: /asset_request|repair/i },
-  'movement-one': { action: /^Logistics/i, entity: /logistics/i },
+  'movement-one': { action: /^Logistics/i, entity: /logistics|^movements$/i },
   'master-one': {
     action: /^(CONTACT\.|GEO|SIGNATURE_MASTER\.|DOCUMENT_TEMPLATE\.|PICKLIST\.|HCW\.|REROUTER\.|FORM_MASTER\.)/i,
     entity: /contact|geo|signature|template|picklist|hcw|reroute|form_master|formmaster/i,
   },
   'access': { action: /^(USER\.(CREATE|UPDATE|DELETE|DEACTIV)|ROLE\.|SYSTEM\.)/i, entity: /user|role/i },
   'whatsapp': { action: /^WHATSAPP\./i, entity: /^whatsapp_/i },
-  'automations': { action: /^(JOB\.|SWEEP\.|RETENTION\.|RM\.|NOTIFY\.|purge)/i, entity: /job|sweep|retention/i },
+  'email': { action: /^(EMAIL|CLIENT_MIS|MIS)\./i, entity: /^email_|client_mis/i },
+  'automations': { action: /^(JOB\.|SWEEP\.|RETENTION\.|RM\.|NOTIFY\.|ACTIVITY\.|purge)/i, entity: /job|sweep|retention|activity_archive/i },
   'sign-in': { action: /^USER\.(LOGIN|LOGOUT|TOKEN|PASSWORD|REFRESH)/i, entity: /session|auth/i },
   'imports': { action: /import/i, entity: /import/i },
 };
@@ -298,6 +300,7 @@ export function normalizeActivityResult(value) {
   if (!raw) return '';
   if (['success', 'ok', 'done', 'completed', 'complete'].includes(raw)) return 'SUCCESS';
   if (['fail', 'failed', 'failure', 'error'].includes(raw)) return 'FAILURE';
+  if (['denied', 'refused', 'forbidden', 'not allowed'].includes(raw)) return 'DENIED';
   return String(value).trim().toUpperCase();
 }
 
@@ -305,13 +308,68 @@ export function activityResultLabel(result) {
   const norm = normalizeActivityResult(result) || String(result || '').toUpperCase();
   if (norm === 'SUCCESS') return 'Completed';
   if (norm === 'FAILURE') return 'Failed';
+  if (norm === 'DENIED') return 'Not allowed';
   if (!norm) return 'Recorded';
   return norm.charAt(0) + norm.slice(1).toLowerCase();
 }
 
-function titleFromAction(action) {
+/** Friendly names of record types, for automatic entries ("Changed a product"). */
+const RECORD_KINDS = {
+  camp_ops_camps: 'a camp', camp_ops_client_masters: 'a program (Client Master)', camp_ops_clients: 'a client',
+  camp_ops_campaigns: 'a campaign', camp_requests: 'a camp request', camp_ops_export_templates: 'an export template',
+  camp_ops_import_templates: 'an import template', camp_ops_execution_invites: 'an activity form link',
+  client_one_access: 'Client One access', client_one_members: 'a Client One member', client_hqs: 'a client HQ',
+  users: 'a user', roles: 'a role', contacts: 'a contact', hcws: 'a healthcare worker',
+  assets: 'an asset', device_masters: 'a device type', asset_requests: 'a request', repair_tickets: 'a repair ticket',
+  maintenance_orders: 'a maintenance order', device_reservations: 'a device reservation',
+  device_booking_reservations: 'a device booking', device_programme_requirements: 'a program device type',
+  agreements: 'an agreement', documents: 'a document', document_templates: 'a document template',
+  signature_masters: 'a signature', form_masters: 'a form', verification_records: 'a verification',
+  verification_campaigns: 'a verification campaign', verification_invites: 'a verification link', qie_verifications: 'a document check',
+  finance_invoices: 'an invoice', finance_expenses: 'an expense', finance_payments: 'a payment',
+  finance_commercial_documents: 'a billing document', finance_org_profile: 'the organisation profile',
+  logistics_products: 'a product', logistics_in_out_entries: 'a goods receipt or issue', logistics_usage_entries: 'a usage entry',
+  logistics_suppliers: 'a supplier', logistics_warehouses: 'a warehouse', logistics_locations: 'a location', movements: 'a movement',
+  geo_states: 'a state', geo_cities: 'a city', geo_districts: 'a district', geo_zones: 'a zone', geo_pin_codes: 'a PIN code',
+  hq_masters: 'an HQ', reroute_rules: 'a reroute rule', email_templates: 'an email template', email_triggers: 'an email rule',
+  email_center_settings: 'Email Centre settings', support_requests: 'a support request', service_model_mappings: 'a service model mapping',
+};
+const RECORD_VERBS = { CREATE: 'Created', UPDATE: 'Changed', DELETE: 'Deleted', RESTORE: 'Restored' };
+const ROUTE_MODULES = [
+  [/^\/(camp-ops|camps|camp-execute|camp-request)/, 'camp-one'], [/^\/(finance|payment)/, 'finance-one'],
+  [/^\/(assets|devices|device-schedule|device-booking|hq-masters)/, 'asset-one'],
+  [/^\/(agreements|documents|templates|signatures|recipient)/, 'document-one'], [/^\/(verifications|self-verify|qie)/, 'verification-one'],
+  [/^\/(asset-requests|repairs|request-upload)/, 'request-one'], [/^\/(logistics|movements)/, 'movement-one'],
+  [/^\/(contacts|hcws|geo|picklists|rerouter|forms|masters)/, 'master-one'], [/^\/(users|roles)/, 'access'],
+  [/^\/whatsapp/, 'whatsapp'], [/^\/(email-center|email|client-mis)/, 'email'], [/^\/imports/, 'imports'], [/^\/auth/, 'sign-in'],
+];
+
+/** Module of an Activity Log entry written for a whole request, from its address. */
+export function moduleForRoute(route = '') {
+  const hit = ROUTE_MODULES.find(([re]) => re.test(String(route)));
+  return hit ? hit[1] : 'other';
+}
+
+function requestTitle(route = '', method = '') {
+  const parts = String(route).split('/').filter((p) => p && !p.startsWith(':'));
+  const last = (parts[parts.length - 1] || '').replace(/[-_]+/g, ' ');
+  const area = (parts[0] || '').replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  const verb = { POST: 'Submitted', PUT: 'Saved', PATCH: 'Changed', DELETE: 'Deleted' }[String(method).toUpperCase()] || 'Used';
+  if (!last || last === area) return `${verb} in ${area || 'Tylo One'}`;
+  return `${verb} "${last}" in ${area}`;
+}
+
+function titleFromAction(action, row = {}) {
   const key = String(action || '').trim();
   if (ACTION_TITLES[key]) return ACTION_TITLES[key];
+  const record = /^RECORD\.(CREATE|UPDATE|DELETE|RESTORE)$/.exec(key);
+  if (record) {
+    const kind = RECORD_KINDS[row.entityType] || `a record (${String(row.entityType || 'unknown').replace(/_/g, ' ')})`;
+    return `${RECORD_VERBS[record[1]]} ${kind}`;
+  }
+  if (/^REQUEST\./.test(key)) return requestTitle(row.after?.route, key.split('.')[1]);
+  if (key === 'ACTIVITY.ARCHIVE') return 'Archived old Activity Log entries';
+  if (key === 'ACTIVITY.ARCHIVE_RESTORE') return 'Restored archived Activity Log entries';
   const parts = key.split(/[._]+/).filter(Boolean);
   const last = (parts[parts.length - 1] || 'updated').toLowerCase();
   const verb = VERB_PAST[last] || last.replace(/^\w/, (c) => c.toUpperCase());
@@ -334,10 +392,13 @@ function inferObject(action) {
 }
 
 export function activityEmployee(row = {}) {
+  const name = String(row.actorName || '').trim();
   const email = String(row.actorEmail || '').trim();
+  if (name && email) return `${name} (${email})`;
   if (email) return email;
   const type = String(row.actorType || '').trim().toUpperCase();
   if (type === 'SYSTEM' || type === 'JOB') return 'System';
+  if (type === 'PUBLIC') return 'A visitor (not signed in)';
   return 'Someone on the team';
 }
 
@@ -348,7 +409,8 @@ function pickSubject(row = {}) {
       ? row.before
       : {};
   return String(
-    src.campId
+    src._label
+    || src.campId
     || src.clientName
     || src.fullName
     || src.name
@@ -365,11 +427,12 @@ export function describeActivity(row = {}) {
   const module = row.module
     ? (ACTIVITY_MODULES.find((m) => m.id === row.module) || resolveActivityModule(row.action, row.entityType, row.actorType))
     : resolveActivityModule(row.action, row.entityType, row.actorType);
-  const title = titleFromAction(row.action);
+  const title = titleFromAction(row.action, row);
   const employee = activityEmployee(row);
   const subject = pickSubject(row);
   const status = activityResultLabel(row.result);
   const failed = normalizeActivityResult(row.result) === 'FAILURE';
+  const denied = normalizeActivityResult(row.result) === 'DENIED';
   const severity = resolveActivitySeverity(row.action, row.severity);
   const activityType = resolveActivityType(row.action, row.activityType);
   const source = resolveActivitySource({
@@ -377,9 +440,12 @@ export function describeActivity(row = {}) {
     action: row.action,
     actorType: row.actorType,
   });
-  const summary = failed
-    ? `${employee} tried to ${title.charAt(0).toLowerCase()}${title.slice(1)}${subject ? ` (${subject})` : ''}, but it did not complete.`
-    : `${employee} ${title.charAt(0).toLowerCase()}${title.slice(1)}${subject ? ` (${subject})` : ''}.`;
+  const what = `${title}${subject ? ` (${subject})` : ''}`;
+  const summary = denied
+    ? `${employee} was refused (no permission): ${what}.`
+    : failed
+      ? `${employee} tried this, but it did not complete: ${what}.`
+      : `${employee} ${title.charAt(0).toLowerCase()}${title.slice(1)}${subject ? ` (${subject})` : ''}.`;
   return {
     moduleId: module.id,
     moduleLabel: module.label,
@@ -398,6 +464,7 @@ export function describeActivity(row = {}) {
 export const ACTIVITY_DEFAULT_WINDOW_DAYS = 30;
 
 const SUBJECT_KEYS = [
+  '_label',
   'campId',
   'clientName',
   'fullName',
@@ -423,7 +490,12 @@ export function slimActivityListRow(row) {
     _id: row._id,
     at: row.at,
     actorEmail: row.actorEmail,
+    actorName: row.actorName || null,
     actorType: row.actorType,
+    seq: row.seq ?? null,
+    changeCount: Array.isArray(row.changes) ? row.changes.length : 0,
+    changes: Array.isArray(row.changes) ? row.changes.slice(0, 10) : null,
+    title: titleFromAction(row.action, row),
     action: row.action,
     entityType: row.entityType,
     entityId: row.entityId,
@@ -514,7 +586,10 @@ export function applyActivityLogFilters(filter, query = {}) {
   if (result) filter.result = result;
 
   const actor = String(query.actorEmail || query.employee || '').trim();
-  if (actor) filter.actorEmail = new RegExp(escapeRegex(actor), 'i');
+  if (actor) {
+    const re = new RegExp(escapeRegex(actor), 'i');
+    filter.$and = [...(filter.$and || []), { $or: [{ actorEmail: re }, { actorName: re }] }];
+  }
 
   const moduleId = String(query.module || '').trim();
   const match = MODULE_MATCHERS[moduleId];
@@ -575,6 +650,18 @@ export function applyActivityLogFilters(filter, query = {}) {
 
   const programmeId = String(query.programmeId || '').trim();
   if (programmeId) filter.programmeId = programmeId;
+
+  // Free text: a record code or name, a person, or words from the description.
+  const search = String(query.q || query.search || '').trim().slice(0, 80);
+  if (search) {
+    const re = new RegExp(escapeRegex(search), 'i');
+    filter.$and = [...(filter.$and || []), {
+      $or: [
+        { message: re }, { actorEmail: re }, { actorName: re }, { entityId: search },
+        { 'after._label': re }, { 'before._label': re }, { 'after.campId': re }, { 'after.name': re },
+      ],
+    }];
+  }
 
   if (query.hasReason === '1' || query.hasReason === 'true') {
     filter.reason = { $exists: true, $nin: [null, ''] };

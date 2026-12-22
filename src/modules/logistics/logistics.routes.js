@@ -1,4 +1,5 @@
 import { assignPreservingExisting } from '../../store/dataIntegrity.js';
+import { isRename, renameMasterWithLinks, renameSummary } from '../masters/masterRename.js';
 import { Router } from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -354,6 +355,8 @@ function registerMasterCrud({
   canRead: readGuard = canRead,
   /** Optional mapper for API responses (e.g. sign /uploads file URLs). */
   serializeRow = null,
+  /** Master-rename kind (masterRename.targets.js): a name correction also updates linked copies. */
+  renameKind = null,
 }) {
   const present = (row) => (serializeRow ? serializeRow(row) : row);
   async function assertUniqueFields(body, excludeId) {
@@ -522,9 +525,22 @@ function registerMasterCrud({
         row._id
       );
       await assertUniqueFields(body, row._id);
+      const previousName = trimStr(row.name);
       assignPreservingExisting(row, body);
       row.updatedBy = req.user._id;
-      await row.save();
+      let renameResult = null;
+      if (renameKind && isRename(previousName, row.name)) {
+        renameResult = await renameMasterWithLinks({
+          kind: renameKind,
+          masterId: row._id,
+          context: { id: String(row._id), from: previousName, to: trimStr(row.name) },
+          actor: { id: req.user._id, email: req.user.email },
+          req,
+          saveMaster: () => row.save(),
+        });
+      } else {
+        await row.save();
+      }
       await writeAudit({
         actorId: req.user._id,
         actorEmail: req.user.email,
@@ -535,7 +551,8 @@ function registerMasterCrud({
         requestId: req.requestId,
         source: 'UI',
       });
-      res.json({ data: present(row) });
+      const linked = renameSummary(renameResult);
+      res.json({ data: present(row), ...(linked?.total || linked?.failed ? { meta: { renamePropagation: linked } } : {}) });
     })
   );
 
@@ -702,6 +719,7 @@ registerMasterCrud({
 
 registerMasterCrud({
   path: 'parties',
+  renameKind: 'supplier',
   Model: LogisticsSupplier,
   entityType: 'LogisticsParty',
   searchFields: ['name', 'code', 'email', 'phone', 'contactName', 'city', 'state', 'address', 'supplyCategory', 'gstin', 'panCard', 'partyType'],
@@ -763,6 +781,7 @@ registerMasterCrud({
 
 registerMasterCrud({
   path: 'suppliers',
+  renameKind: 'supplier',
   Model: LogisticsSupplier,
   entityType: 'LogisticsSupplier',
   searchFields: ['name', 'code', 'email', 'phone', 'contactName', 'city', 'state', 'address', 'supplyCategory', 'gstin', 'panCard'],
@@ -790,6 +809,7 @@ registerMasterCrud({
 
 registerMasterCrud({
   path: 'vendors',
+  renameKind: 'supplier',
   Model: LogisticsSupplier,
   entityType: 'LogisticsVendor',
   searchFields: ['name', 'code', 'email', 'phone', 'contactName', 'city', 'state', 'pinCode', 'address', 'supplyCategory', 'gstin', 'panCard', 'ifscCode', 'bankName'],
@@ -867,6 +887,7 @@ registerMasterCrud({
 
 registerMasterCrud({
   path: 'products',
+  renameKind: 'product',
   Model: LogisticsProduct,
   entityType: 'LogisticsProduct',
   searchFields: [
@@ -1459,6 +1480,7 @@ registerMasterCrud({
 
 registerMasterCrud({
   path: 'expense-categories',
+  renameKind: 'expenseCategory',
   Model: LogisticsExpenseCategory,
   entityType: 'LogisticsExpenseCategory',
   canRead: canReadExpenseMaster,
@@ -1494,6 +1516,7 @@ registerMasterCrud({
 
 registerMasterCrud({
   path: 'expense-subcategories',
+  renameKind: 'expenseSubCategory',
   Model: LogisticsExpenseSubCategory,
   entityType: 'LogisticsExpenseSubCategory',
   canRead: canReadExpenseMaster,

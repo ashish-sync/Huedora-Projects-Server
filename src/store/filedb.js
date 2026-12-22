@@ -526,6 +526,30 @@ export async function scanCollection(name, { filter = {}, forEach, projection = 
 export { match as matchDocument };
 export { loadCollection };
 
+/**
+ * Activity Log hook: { tracks(name), record(name, op, before, after) }. Set once at start-up by
+ * the audit module, so this file never imports it (that would be a circle).
+ */
+let recordChangeHook = null;
+export function setRecordChangeHook(hook) {
+  recordChangeHook = hook;
+}
+function hookTracks(name) {
+  try {
+    return Boolean(recordChangeHook?.tracks(name));
+  } catch {
+    return false;
+  }
+}
+function notifyChange(name, op, before, after) {
+  if (!recordChangeHook) return;
+  try {
+    recordChangeHook.record(name, op, before, after);
+  } catch (err) {
+    console.error('[activity] record change hook failed', err?.message);
+  }
+}
+
 export function defineCollection(name, defaults = {}) {
   registerCollection(name);
   const model = {
@@ -555,8 +579,14 @@ export function defineCollection(name, defaults = {}) {
           ...((opts && opts.clearKeys) || []),
           ...(Array.isArray(plain.__clearKeys) ? plain.__clearKeys : []),
         ];
+        const tracked = hookTracks(name);
+        const previous = tracked && plain._id != null
+          ? (await loadDocsByIds(name, [plain._id])).get(String(plain._id)) || null
+          : null;
+        const before = previous ? clone(previous) : null;
         // Single-doc upsert in mongo mode — avoids rewriting entire collections (OOM risk).
         const saved = await upsertDocument(name, plain, { clearKeys });
+        if (tracked) notifyChange(name, before ? 'update' : 'create', before, saved);
         invalidateIdIndex(name);
         Object.assign(o, saved);
         delete o.__clearKeys;
@@ -684,6 +714,7 @@ export function defineCollection(name, defaults = {}) {
         const next = materializeUnsetKeys(applyUpdate(clone(data[0]), update), update);
         const saved = await upsertDocument(name, next, { clearKeys });
         invalidateIdIndex(name);
+        if (hookTracks(name)) notifyChange(name, 'update', data[0], saved);
         return model._wrap(saved);
       }
       const rows = await model._all();
@@ -695,10 +726,12 @@ export function defineCollection(name, defaults = {}) {
         }
         return null;
       }
+      const beforeRow = hookTracks(name) ? clone(rows[idx]) : null;
       rows[idx] = materializeUnsetKeys(applyUpdate(rows[idx], update), update);
       const saved = await upsertDocument(name, rows[idx], { clearKeys });
       rows[idx] = saved;
       invalidateIdIndex(name);
+      if (beforeRow) notifyChange(name, 'update', beforeRow, saved);
       return model._wrap(saved);
     },
     async findByIdAndUpdate(id, update, opts = {}) {
@@ -716,6 +749,7 @@ export function defineCollection(name, defaults = {}) {
       };
       await upsertDocument(name, row);
       invalidateIdIndex(name);
+      if (hookTracks(name)) notifyChange(name, 'create', null, row);
       return model._wrap(row);
     },
     async insertMany(docs) {
@@ -731,6 +765,7 @@ export function defineCollection(name, defaults = {}) {
       }));
       await bulkUpsertDocuments(name, rows);
       invalidateIdIndex(name);
+      if (hookTracks(name)) rows.forEach((row) => notifyChange(name, 'create', null, row));
       return rows.map((row) => model._wrap(row));
     },
     async countDocuments(filter = {}) {
@@ -748,14 +783,17 @@ export function defineCollection(name, defaults = {}) {
         const next = materializeUnsetKeys(applyUpdate(clone(data[0]), update), update);
         await upsertDocument(name, next, { clearKeys });
         invalidateIdIndex(name);
+        if (hookTracks(name)) notifyChange(name, 'update', data[0], next);
         return { matchedCount: 1, modifiedCount: 1 };
       }
       const rows = await model._all();
       const idx = rows.findIndex((d) => match(d, filter));
       if (idx < 0) return { matchedCount: 0, modifiedCount: 0 };
+      const beforeRow = hookTracks(name) ? clone(rows[idx]) : null;
       rows[idx] = materializeUnsetKeys(applyUpdate(rows[idx], update), update);
       rows[idx] = await upsertDocument(name, rows[idx], { clearKeys });
       invalidateIdIndex(name);
+      if (beforeRow) notifyChange(name, 'update', beforeRow, rows[idx]);
       return { matchedCount: 1, modifiedCount: 1 };
     },
     async updateMany(filter, update) {
@@ -766,12 +804,16 @@ export function defineCollection(name, defaults = {}) {
         const changed = data.map((row) => materializeUnsetKeys(applyUpdate(clone(row), update), update));
         await bulkUpsertDocuments(name, changed, { clearKeys });
         invalidateIdIndex(name);
+        if (hookTracks(name)) changed.forEach((row, i) => notifyChange(name, 'update', data[i], row));
         return { matchedCount: changed.length, modifiedCount: changed.length };
       }
       const rows = await model._all();
       const changed = [];
+      const befores = [];
+      const tracked = hookTracks(name);
       for (let i = 0; i < rows.length; i++) {
         if (match(rows[i], filter)) {
+          if (tracked) befores.push(clone(rows[i]));
           rows[i] = materializeUnsetKeys(applyUpdate(rows[i], update), update);
           changed.push(rows[i]);
         }
@@ -779,6 +821,7 @@ export function defineCollection(name, defaults = {}) {
       if (changed.length) {
         await bulkUpsertDocuments(name, changed, { clearKeys });
         invalidateIdIndex(name);
+        if (tracked) changed.forEach((row, i) => notifyChange(name, 'update', befores[i], row));
       }
       return { matchedCount: changed.length, modifiedCount: changed.length };
     },
@@ -788,6 +831,7 @@ export function defineCollection(name, defaults = {}) {
         if (!data[0]) return { deletedCount: 0 };
         await deleteDocument(name, data[0]._id);
         invalidateIdIndex(name);
+        if (hookTracks(name)) notifyChange(name, 'delete', data[0], null);
         return { deletedCount: 1, deletedId: data[0]._id };
       }
       const rows = await model._all();
@@ -796,6 +840,7 @@ export function defineCollection(name, defaults = {}) {
       const removed = rows[idx];
       await deleteDocument(name, removed._id);
       invalidateIdIndex(name);
+      if (hookTracks(name)) notifyChange(name, 'delete', clone(removed), null);
       return { deletedCount: 1, deletedId: removed._id };
     },
     async deleteMany() {

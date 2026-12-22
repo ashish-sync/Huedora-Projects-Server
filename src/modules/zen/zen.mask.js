@@ -10,6 +10,7 @@
  */
 import { redactPii } from './zen.service.js';
 import { ZEN_MODULE_GUIDANCE } from './zen.prompt.js';
+import { ZEN_GUIDES } from './zen.knowledge.js';
 import { GENERIC_WORDS, coreCompanyName } from './skills/askShared.js';
 import { zenLoaders } from './skills/readOnlyData.js';
 
@@ -31,6 +32,7 @@ const ORDINARY = new Set([
   ...GENERIC_WORDS,
   ...COMMON.split(/\s+/),
   ...(Object.entries(ZEN_MODULE_GUIDANCE).flat().join(' ').toLowerCase().match(/[a-z]+/g) || []),
+  ...(ZEN_GUIDES.map((g) => `${g.title} ${g.text}`).join(' ').toLowerCase().match(/[a-z]+/g) || []),
 ]);
 
 const norm = (s) =>

@@ -64,6 +64,9 @@ import fileRoutes from './modules/files/file.routes.js';
 import retentionRoutes from './modules/retention/retention.routes.js';
 import objectStorageRoutes from './storage/objectStorage.routes.js';
 import zenRoutes from './modules/zen/zen.routes.js';
+import { requestContextMiddleware } from './utils/requestContext.js';
+import { installRecordChangeTracking } from './modules/audit/recordChanges.js';
+import { startActivityArchiveSchedule } from './modules/audit/activityArchive.js';
 import whatsappRoutes from './modules/whatsapp/whatsapp.routes.js';
 import whatsappWebhookRoutes from './modules/whatsapp/whatsappWebhook.routes.js';
 
@@ -112,6 +115,10 @@ export function createApp(options = {}) {
   app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
   app.use(correlationId);
+  // Activity Log: who is acting, for every record change made while answering this request.
+  installRecordChangeTracking();
+  startActivityArchiveSchedule();
+  app.use(requestContextMiddleware);
   app.use(responseSizeGuard({ warnBytes: 750_000 }));
   // General API limit (stricter limits stay on sign-in, public links, imports and AI).
   app.use(apiRateLimiter);

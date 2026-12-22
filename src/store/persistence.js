@@ -732,6 +732,75 @@ export async function upsertDocument(name, doc, { session = null, clearKeys = []
 }
 
 /**
+ * Change only the named fields of several documents, each with its own values.
+ * Mongo uses $set / $unset per document, so other fields edited at the same moment are never
+ * overwritten (unlike a read-merge-replace). Each document is one step on its own: safe on a
+ * single server without transactions. Returns { updated, failed: [{ id, error }] }.
+ *
+ * @param {string} name logical collection name
+ * @param {Array<{ id: string, set?: object, unset?: string[] }>} updates
+ */
+export async function setFieldsByIds(name, updates = []) {
+  const list = (updates || []).filter((u) => u?.id && (Object.keys(u.set || {}).length || u.unset?.length));
+  const result = { updated: 0, failed: [] };
+  if (!list.length) return result;
+  const now = new Date().toISOString();
+
+  if (mode === 'mongo') {
+    if (!mongoDb) throw new Error('MongoDB persistence is not configured');
+    const col = mongoDb.collection(collectionKey(name));
+    const CHUNK = 500;
+    for (let i = 0; i < list.length; i += CHUNK) {
+      const slice = list.slice(i, i + CHUNK);
+      const ops = slice.map((u) => {
+        const update = { $set: { ...(u.set || {}), updatedAt: now } };
+        if (u.unset?.length) update.$unset = Object.fromEntries(u.unset.map((k) => [k, '']));
+        return { updateOne: { filter: { _id: u.id }, update } };
+      });
+      try {
+        const res = await col.bulkWrite(ops, { ordered: false });
+        result.updated += Number(res?.modifiedCount ?? res?.nModified ?? slice.length) || 0;
+      } catch (err) {
+        // ordered:false — the rest still ran; report the ones that failed (e.g. a unique key clash).
+        const errors = err?.writeErrors || err?.result?.getWriteErrors?.() || [];
+        const failedIdx = new Set(errors.map((e) => e.index));
+        for (const e of errors) {
+          result.failed.push({ id: slice[e.index]?.id, error: String(e.errmsg || e.message || 'write failed').slice(0, 200) });
+        }
+        if (!errors.length) {
+          slice.forEach((u) => result.failed.push({ id: u.id, error: String(err?.message || err).slice(0, 200) }));
+        } else {
+          result.updated += slice.length - failedIdx.size;
+        }
+      }
+    }
+    if (cache.has(name)) {
+      const rows = cache.get(name);
+      const failedIds = new Set(result.failed.map((f) => String(f.id)));
+      for (const u of list) {
+        if (failedIds.has(String(u.id))) continue;
+        const row = rows.find((r) => idsEqual(r._id, u.id));
+        if (!row) continue;
+        Object.assign(row, u.set || {}, { updatedAt: now });
+        for (const key of u.unset || []) delete row[key];
+      }
+    }
+    return result;
+  }
+
+  const rows = await loadCollection(name);
+  for (const u of list) {
+    const row = rows.find((r) => idsEqual(r._id, u.id));
+    if (!row) continue;
+    Object.assign(row, u.set || {}, { updatedAt: now });
+    for (const key of u.unset || []) delete row[key];
+    result.updated += 1;
+  }
+  await saveCollection(name, rows);
+  return result;
+}
+
+/**
  * Creates a document only if its _id is new, as one database step: of several callers, exactly one gets true.
  */
 export async function insertDocumentOnce(name, doc) {

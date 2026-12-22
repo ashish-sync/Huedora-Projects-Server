@@ -53,6 +53,19 @@ export function zenModel() {
     : env.openaiModel || DEFAULT_OPENAI_MODEL;
 }
 
+/** A second fast model, tried once when the first is busy (ZEN_FALLBACK_MODEL; "none" turns it off). */
+export const DEFAULT_GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+
+export function zenFallbackModel(primary = zenModel()) {
+  const set = String(process.env.ZEN_FALLBACK_MODEL || '').trim();
+  if (set.toLowerCase() === 'none') return null;
+  const fallback = set || (zenProvider() === 'gemini' ? DEFAULT_GEMINI_FALLBACK_MODEL : null);
+  return fallback && fallback !== primary ? fallback : null;
+}
+
+/** Busy, overloaded or briefly down: worth one more try on another model. */
+const BUSY_STATUS = new Set([429, 500, 502, 503, 504]);
+
 /** Model that plans lookups for harder questions (ZEN_PLANNER_MODEL, else the same model as answers). */
 export function zenPlannerModel() {
   return env.zenPlannerModel || zenModel();
@@ -126,15 +139,25 @@ export function recentMessages(messages) {
   return messages.slice(-ZEN_CONTEXT_MESSAGES);
 }
 
-export function buildOpenAiMessages({ messages, context, liveData = '' }) {
+/** The latest question, for picking guides (it already has names replaced by stand-ins). */
+const lastQuestion = (messages) => [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+
+/** The staff prompt, or a caller's own (the help-only Zen on outside pages has its own). */
+function systemPromptFor({ messages, context, liveData = '', systemPrompt }) {
+  if (typeof systemPrompt === 'function') return systemPrompt(redactPii(lastQuestion(messages)));
+  return buildZenSystemPrompt({
+    module: context?.module || 'Workspace',
+    page: describePage(context?.pageId),
+    liveData,
+    question: redactPii(lastQuestion(messages)),
+  });
+}
+
+export function buildOpenAiMessages({ messages, context, liveData = '', systemPrompt }) {
   return [
     {
       role: 'system',
-      content: buildZenSystemPrompt({
-        module: context?.module || 'Workspace',
-        page: describePage(context?.pageId),
-        liveData,
-      }),
+      content: systemPromptFor({ messages, context, liveData, systemPrompt }),
     },
     ...recentMessages(messages).map((m) => ({ role: m.role, content: redactPii(m.content) })),
   ];
@@ -144,7 +167,7 @@ export function buildOpenAiMessages({ messages, context, liveData = '' }) {
  * Gemini request body: system prompt goes in systemInstruction, assistant turns use
  * role "model", and the conversation must start with a user turn.
  */
-export function buildGeminiRequest({ messages, context, liveData = '' }, model = zenModel()) {
+export function buildGeminiRequest({ messages, context, liveData = '', systemPrompt }, model = zenModel()) {
   const turns = recentMessages(messages).map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: redactPii(m.content) }],
@@ -154,11 +177,7 @@ export function buildGeminiRequest({ messages, context, liveData = '' }, model =
     systemInstruction: {
       parts: [
         {
-          text: buildZenSystemPrompt({
-            module: context?.module || 'Workspace',
-            page: describePage(context?.pageId),
-            liveData,
-          }),
+          text: systemPromptFor({ messages, context, liveData, systemPrompt }),
         },
       ],
     },
@@ -172,14 +191,14 @@ export function buildGeminiRequest({ messages, context, liveData = '' }, model =
 }
 
 /** Provider-specific request + how to read each streamed SSE event. */
-function providerCall(provider, model, { messages, context, liveData }) {
+function providerCall(provider, model, { messages, context, liveData, systemPrompt }) {
   if (provider === 'gemini') {
     return {
       label: 'Gemini',
       url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
       // Key in a header, never the URL, so it can't end up in request logs
       headers: { 'x-goog-api-key': env.geminiApiKey, 'Content-Type': 'application/json' },
-      body: buildGeminiRequest({ messages, context, liveData }, model),
+      body: buildGeminiRequest({ messages, context, liveData, systemPrompt }, model),
       readEvent: (event) => ({
         piece: (event?.candidates?.[0]?.content?.parts || [])
           .map((p) => (typeof p?.text === 'string' && !p.thought ? p.text : ''))
@@ -205,7 +224,7 @@ function providerCall(provider, model, { messages, context, liveData }) {
       max_tokens: ZEN_MAX_OUTPUT_TOKENS,
       stream: true,
       stream_options: { include_usage: true },
-      messages: buildOpenAiMessages({ messages, context, liveData }),
+      messages: buildOpenAiMessages({ messages, context, liveData, systemPrompt }),
     },
     readEvent: (event) => ({
       piece: event?.choices?.[0]?.delta?.content || '',
@@ -224,9 +243,11 @@ export async function requestZenJson(options) {
   try {
     return await requestJsonOnce({ ...options, model });
   } catch (err) {
-    // Busy or out of requests for the moment: try once more, on the answering model if it is another one
+    // Busy or out of requests for the moment: try once more on another model
     if (!err?.retryable || options.signal?.aborted) throw err;
-    return requestJsonOnce({ ...options, model: zenModel() });
+    const next = model !== zenModel() ? zenModel() : zenFallbackModel(model);
+    if (!next) throw err;
+    return requestJsonOnce({ ...options, model: next });
   }
 }
 
@@ -234,7 +255,7 @@ async function requestJsonOnce({ system, prompt, schema, signal, model, fetchImp
   const provider = zenProvider();
   const gemini = provider === 'gemini';
   const timeout = AbortSignal.timeout(ZEN_PLAN_TIMEOUT_MS);
-  const response = await fetchImpl(
+  const response = await fetchPlan(fetchImpl, 
     gemini
       ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
       : 'https://api.openai.com/v1/chat/completions',
@@ -288,6 +309,18 @@ async function requestJsonOnce({ system, prompt, schema, signal, model, fetchImp
   }
 }
 
+/** A dropped connection is worth one more try too; a cancel or timeout is not. */
+async function fetchPlan(fetchImpl, url, init) {
+  try {
+    return await fetchImpl(url, init);
+  } catch (err) {
+    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err;
+    const error = new AppError('Zen could not plan this answer.', 502, 'AI_REQUEST_FAILED');
+    error.retryable = true;
+    throw error;
+  }
+}
+
 /**
  * Stream a reply from the configured provider (Gemini or OpenAI).
  * Calls onDelta(textPiece) for each streamed piece and resolves with the full text.
@@ -297,6 +330,7 @@ export async function streamZenReply({
   messages,
   context,
   liveData = '',
+  systemPrompt,
   signal,
   onDelta,
   fetchImpl = globalThis.fetch,
@@ -306,8 +340,8 @@ export async function streamZenReply({
   }
 
   const provider = zenProvider();
-  const model = zenModel();
-  const call = providerCall(provider, model, { messages, context, liveData });
+  let model = zenModel();
+  let call = providerCall(provider, model, { messages, context, liveData, systemPrompt });
 
   let text = '';
   let usage = null;
@@ -344,6 +378,25 @@ export async function streamZenReply({
       });
     } catch (err) {
       throw mapAbortOrNetwork(err, { timedOut, signal });
+    }
+
+    // Busy before the first word: one more try on the second model, within the same time limits
+    const fallback = !response.ok && BUSY_STATUS.has(response.status) ? zenFallbackModel(model) : null;
+    if (fallback && !controller.signal.aborted) {
+      console.warn(`[zen] ${call.label} busy (${response.status}, model ${model}); trying ${fallback}`);
+      await response.body?.cancel?.().catch(() => {});
+      model = fallback;
+      call = providerCall(provider, model, { messages, context, liveData, systemPrompt });
+      try {
+        response = await fetchImpl(call.url, {
+          method: 'POST',
+          headers: call.headers,
+          signal: controller.signal,
+          body: JSON.stringify(call.body),
+        });
+      } catch (err) {
+        throw mapAbortOrNetwork(err, { timedOut, signal });
+      }
     }
 
     if (!response.ok) {
