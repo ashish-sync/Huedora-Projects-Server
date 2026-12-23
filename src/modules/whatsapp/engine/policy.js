@@ -2,7 +2,7 @@
  * Send policy (ADR-007 / ADR-008 / ADR-012). Pure functions — no I/O — so every rule is
  * unit-tested and identical for UI sends, campaigns and automations.
  */
-import { LIMITS, MESSAGE_TYPE, PURPOSE, RECIPIENT_SOURCE, WA_ERROR } from '../whatsapp.constants.js';
+import { CHOICE_LIMITS, LIMITS, MESSAGE_TYPE, PURPOSE, RECIPIENT_SOURCE, WA_ERROR } from '../whatsapp.constants.js';
 import { renderTemplateText } from '../templates.service.js';
 
 export class PolicyViolation extends Error {
@@ -165,8 +165,35 @@ export function validateTemplateParams(template, { params = [], headerParams = [
   return { params: body, headerParams: header, linkButton: { index: link.index, value: end } };
 }
 
+/**
+ * Buttons or a tap-to-choose list under a text reply (inside the 24-hour window, no template needed).
+ *   { buttons: [{ id, title }] }  or  { list: { label, sections: [{ title, rows: [{ id, title, description }] }] } }
+ * Throws when WhatsApp would refuse it.
+ */
+export function checkChoices(choices, text) {
+  if (!choices) return null;
+  const C = CHOICE_LIMITS;
+  const fits = (value, max) => Boolean(String(value || '').trim()) && String(value).length <= max;
+  const { buttons, list } = choices;
+  const rows = list ? list.sections.flatMap((s) => s.rows) : buttons;
+  const ok = list
+    ? fits(list.label, C.BUTTON) && rows.length >= 1 && rows.length <= C.ROWS && list.sections.every((s) => fits(s.title, C.SECTION) && s.rows.length)
+      && rows.every((r) => fits(r.title, C.ROW_TITLE) && String(r.description || '').length <= C.ROW_DETAIL)
+    : rows?.length >= 1 && rows.length <= C.BUTTONS && rows.every((b) => fits(b.title, C.BUTTON)) && text.length <= C.BUTTON_BODY;
+  if (!ok || !rows.every((r) => fits(r.id, C.ID)) || new Set(rows.map((r) => r.id)).size !== rows.length) {
+    throw new PolicyViolation(WA_ERROR.VALIDATION, 'These reply buttons do not fit WhatsApp limits', { status: 400, field: 'choices' });
+  }
+  return choices;
+}
+
+function interactiveFor(text, { buttons, list }) {
+  return list
+    ? { type: 'list', body: { text }, action: { button: list.label, sections: list.sections } }
+    : { type: 'button', body: { text }, action: { buttons: buttons.map(({ id, title }) => ({ type: 'reply', reply: { id, title } })) } };
+}
+
 /** Build the Cloud API request body (without messaging_product/recipient_type). */
-export function buildProviderPayload({ toPhone, toUserId = null, type, text, template, contextWamid = null, askNumber = false }) {
+export function buildProviderPayload({ toPhone, toUserId = null, type, text, template, contextWamid = null, askNumber = false, choices = null }) {
   const base = toPhone ? { to: toPhone } : { recipient: toUserId };
   if (contextWamid) base.context = { message_id: contextWamid };
   if (askNumber) {
@@ -176,6 +203,7 @@ export function buildProviderPayload({ toPhone, toUserId = null, type, text, tem
       interactive: { type: 'request_contact_info', body: { text }, action: { name: 'request_contact_info' } },
     };
   }
+  if (choices) return { ...base, type: 'interactive', interactive: interactiveFor(text, choices) };
   if (type === MESSAGE_TYPE.TEXT) {
     return { ...base, type: 'text', text: { body: text, preview_url: /https?:\/\//i.test(text) } };
   }

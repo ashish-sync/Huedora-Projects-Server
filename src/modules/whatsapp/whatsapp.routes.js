@@ -18,9 +18,11 @@ import { waAudit } from './whatsapp.audit.js';
 import {
   getContactConsents,
   getConversationDetail,
+  getMessageMedia,
   getOverview,
   listConversations,
   listMessages,
+  markConversationAnswered,
   markConversationRead,
   retryMessage,
   revealConversationPhone,
@@ -195,6 +197,17 @@ router.get('/messages/:id', canRead, wrap(async (req, res) => {
   res.json({ data: presentMessage(msg, viewer(req)) });
 }));
 
+router.get('/messages/:id/media', canRead, wrap(async (req, res) => {
+  const { data, mimeType, viewable } = await getMessageMedia(req.params.id, actorOf(req), { requestMeta: requestMeta(req) });
+  res.set({
+    'Content-Type': mimeType,
+    'Content-Disposition': viewable ? 'inline' : 'attachment',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-store',
+  });
+  res.send(data);
+}));
+
 router.post('/messages/:id/retry', canManage, wrap(async (req, res) => {
   const msg = await retryMessage(req.params.id, actorOf(req), { reason: req.body?.reason, requestMeta: requestMeta(req) });
   res.json({ data: presentMessage(msg, viewer(req)) });
@@ -205,6 +218,7 @@ router.get('/conversations', canRead, wrap(async (req, res) => {
     {
       q: req.query.q,
       unreadOnly: req.query.unread === 'true',
+      waitingOnly: req.query.waiting === 'true',
       page: req.query.page,
       limit: req.query.limit,
       updatedSince: req.query.updatedSince || null,
@@ -228,6 +242,10 @@ router.get('/conversations/:id/messages', canRead, wrap(async (req, res) => {
 
 router.post('/conversations/:id/read', canRead, wrap(async (req, res) => {
   res.json({ data: await markConversationRead(req.params.id, actorOf(req)) });
+}));
+
+router.post('/conversations/:id/answered', canSend, wrap(async (req, res) => {
+  res.json({ data: await markConversationAnswered(req.params.id, actorOf(req), { requestMeta: requestMeta(req) }) });
 }));
 
 router.post('/conversations/:id/reveal-phone', canSeePii, wrap(async (req, res) => {

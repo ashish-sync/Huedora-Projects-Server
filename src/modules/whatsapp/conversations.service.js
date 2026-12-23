@@ -23,6 +23,7 @@ export async function ensureConversation({ phoneNumberId, waContactId }) {
     lastInboundWamid: null,
     serviceWindowExpiresAt: null,
     unreadCount: 0,
+    waitingSince: null,
     status: 'open',
     assigneeId: null,
   });
@@ -47,10 +48,29 @@ export function saveAssistantState(conversationId, zen) {
   return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { zen } });
 }
 
-export function touchOutbound(conversationId, { at, previewText }) {
+/** @param {{ at, previewText, sentBy?: 'team' | 'zen' | 'auto' }} message a colleague's message means nobody is waiting any more */
+export function touchOutbound(conversationId, { at, previewText, sentBy = 'auto' }) {
   return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, {
-    set: { lastMessageAt: at, lastMessagePreview: preview(previewText), lastDirection: 'outbound' },
+    set: {
+      lastMessageAt: at, lastMessagePreview: preview(previewText), lastDirection: 'outbound', lastSentBy: sentBy,
+      ...(sentBy === 'team' ? { waitingSince: null } : {}),
+    },
   });
+}
+
+/** Who this is in Tylo One's own records ("Client, Demo Pharma"), for the conversation screen. */
+export function saveKnownAs(conversationId, { name = '', role = '' }) {
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { knownAs: { name: String(name).slice(0, 120), role: String(role).slice(0, 160) } } });
+}
+
+/** Someone needs an answer from a person. Keeps the time they first asked. */
+export function markWaiting(conversationId, at = new Date().toISOString()) {
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { waitingSince: at } }, { waitingSince: null });
+}
+
+/** Answered another way, for example by phone. */
+export function clearWaiting(conversationId) {
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { waitingSince: null } });
 }
 
 /**
@@ -78,10 +98,11 @@ export function markConversationReadState(conversationId, actorId) {
   });
 }
 
-export function listConversationRows({ updatedSince = null, unreadOnly = false, skip = 0, limit = 30, waContactIds = null } = {}) {
-  const filter = {};
+export function listConversationRows({ updatedSince = null, unreadOnly = false, waitingOnly = false, skip = 0, limit = 30, waContactIds = null } = {}) {
+  const filter = { lastMessageAt: { $ne: null } }; // a recipient only looked up in "New message" has no messages yet
   if (updatedSince) filter.updatedAt = { $gt: updatedSince };
   if (unreadOnly) filter.unreadCount = { $gte: 1 }; // not $gt:0 — file-mode matcher treats 0 as falsy
+  if (waitingOnly) filter.waitingSince = { $ne: null };
   if (Array.isArray(waContactIds)) filter.waContactId = { $in: waContactIds };
   return findMany(WA_COLLECTIONS.CONVERSATIONS, filter, {
     sort: { lastMessageAt: -1, _id: 1 },

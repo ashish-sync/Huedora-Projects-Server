@@ -87,6 +87,7 @@ async function teamFor({ conversationId, clientIds, now }) {
 export async function alertTeam({ conversationId, name, role = '', phone = '', message = '', camp = null, clientIds = [], now = new Date() }) {
   const team = await teamFor({ conversationId, clientIds: camp ? [camp.clientId] : clientIds, now });
   if (!team.length) console.error('[whatsapp] nobody to alert about a reply: give someone WhatsApp Centre "manage" access');
+  await whatsapp.markWaiting(conversationId, now.toISOString());
   const said = text(message);
   const doctor = camp && formatDoctorName(camp.doctorName);
   const body = [

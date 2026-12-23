@@ -12,6 +12,7 @@ import campPipeline from './skills/campPipeline.js';
 import campSchedule from './skills/campSchedule.js';
 import campSearch from './skills/campSearch.js';
 import campLookup from './skills/campLookup.js';
+import { campAttention, campInsights, campLive } from './skills/campIntelligence.js';
 import sabTheek from './skills/sabTheek.js';
 import financeSummary from './skills/financeSummary.js';
 import financeList from './skills/financeList.js';
@@ -114,6 +115,21 @@ export const ZEN_TOOLS = Object.freeze({
     build: () => ({ params: {} }),
   },
   camp_record: { skill: campLookup, about: 'One camp by Camp ID. Needs: ref.', build: byRef },
+  camp_attention: {
+    skill: campAttention,
+    about: 'Camps that need someone to act, with the reasons (no HCW, HCW not checked in, weather, waiting for details, not closed) and next steps. Options: client, place, startDate, endDate (default last 7 to next 3 days).',
+    build: (a) => question((q) => ({ question: q, party: text(a.client), place: text(a.place) }), datesOf(a)),
+  },
+  camp_live: {
+    skill: campLive,
+    about: 'Today’s camps right now: completed, HCW on site, HCW not checked in, no HCW, not started. Options: client, place.',
+    build: (a) => ({ params: { party: text(a.client), place: text(a.place) } }),
+  },
+  camp_insights: {
+    skill: campInsights,
+    about: 'Camp results for one period compared with the period just before it: completion rate, cancellations, people screened, HCWs on time, top cities. Options: client, place, startDate, endDate (default this month so far).',
+    build: (a) => question((q) => ({ question: q, party: text(a.client), place: text(a.place) }), datesOf(a)),
+  },
   sab_theek_today: {
     skill: sabTheek,
     about: 'Today only: selfies, attendance (late / on time), GPS and punctuality exceptions, as counts. No options.',
@@ -208,7 +224,7 @@ function namesInCard(card) {
     out.push(item.client, item.clientName, item.hcwName, item.party, item.custodianName, item.spocName);
     if (card.kind === 'records') {
       for (const f of Array.isArray(item.fields) ? item.fields : []) {
-        if (/^(custodian|recipient|vendor)$/i.test(f.label)) out.push(f.value);
+        if (/^(custodian|recipient|vendor|hcw|client)$/i.test(f.label)) out.push(f.value);
       }
       if (card.label === 'Documents') out.push(item.sub);
       if (card.label === 'Client summary') out.push(...String(item.title || '').replace(/ and \d+ more$/, '').split(', '));

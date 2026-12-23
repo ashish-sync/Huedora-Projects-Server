@@ -6,6 +6,7 @@ import { getWhatsAppConfig } from '../whatsapp.config.js';
 import { PURPOSE } from '../whatsapp.constants.js';
 import { recordOptOut } from '../contacts.service.js';
 import { dispatchDue, setDispatcherHooks } from './dispatcher.js';
+import { runUpkeep } from './upkeep.js';
 import {
   drainWebhookEvents,
   reconcileOrphansForWamid,
@@ -43,6 +44,7 @@ export async function runWhatsAppTick() {
     const dispatch = await dispatchDue();
     // Orphan sweep is cheap but not urgent: every 15th tick (~30 s at default poll).
     const orphans = tickCount % 15 === 0 ? await sweepOrphanStatuses({ limit: 50 }) : null;
+    if (tickCount % 15 === 0) await runUpkeep();
     return { webhooks, dispatch, orphans };
   } catch (err) {
     console.error('[whatsapp] pump tick failed:', err?.message || err);

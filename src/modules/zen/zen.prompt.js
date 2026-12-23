@@ -23,6 +23,7 @@ export const ZEN_MODULE_GUIDANCE = {
   'Verification One': 'Verification One checks that medical devices are still with their custodian, twice every month, by a manual check or a self-verification link. Safe means both checks are done, Caution means one is done or one is due, Danger means none for a month or more.',
   Notifications: 'Notifications lists approvals and reviews to act on, plus updates, for the signed-in user.',
   'WhatsApp Centre': 'WhatsApp Centre (admins) is where WhatsApp messages to and from TYLO ONE are set up and tracked.',
+  'Zen Voice': 'Zen Voice turns typed text into Hinglish or Indian English speech.',
   'Activity Log': 'Activity Log shows who changed what and when across modules.',
   'Roles & Permissions': 'Access Control (Roles & Permissions) controls which users can see and change each module, in its Role & Permission Master.',
   'Client One': 'Client One gives a client-centred view of camps, HQs, and commercial details.',

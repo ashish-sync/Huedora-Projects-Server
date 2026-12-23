@@ -21,6 +21,8 @@ import { applyAssignedUserAssignmentsToFilter } from '../../campOps/clientMaster
 import { resolveOperationsBoardStage, resolveOperationsBoardStatus } from '../../campOps/campOps.operationsBoard.js';
 import { buildMonitoringPayload, MONITORING_EXCEPTION_LABEL } from '../../campOps/campOps.monitoring.js';
 import { istTodayIso } from '../../campOps/istTime.js';
+import * as campIntelligence from '../../campOps/campIntelligence.js';
+import { savedCampWeather } from '../../weather/campWeather.service.js';
 import { loadCampScheduleMatrix } from '../../dashboards/campSchedule.js';
 import { computeClientMasterPoBalanceMap } from '../../finance/poUtilization.service.js';
 import {
@@ -71,6 +73,11 @@ export const zenData = Object.freeze({
 });
 
 const CAMP_LIST_LIMIT = 5000;
+/** A slow read is given up, so Zen can never hold the database. */
+const CAMP_READ_MS = 8000;
+
+/** The camp rules themselves (pure): what needs action, how a day is going, how periods compare. */
+export const campRules = Object.freeze({ ...campIntelligence, istTodayIso });
 const INBOX_LIMIT = 200;
 
 /** Read-only loaders shared with the app's own screens (same numbers the user sees there). */
@@ -113,6 +120,22 @@ export const zenLoaders = Object.freeze({
     if (extra.length) filter.$and = [...(filter.$and || []), ...extra];
     return CampOpsCamp.find(filter).sort('campDate').limit(CAMP_LIST_LIMIT);
   },
+  /** Camps for the rules in campIntelligence.js, one list per read: same scope as Sab Theek, only the fields asked for. */
+  async campsForRules(user, reads, extra = []) {
+    const scope = await zenAccess.scopeCampFilter(user, { isDeleted: false });
+    return Promise.all(reads.map(async ({ days, where = {}, fields }) => {
+      const dates = { campDate: { $gte: days.from, $lt: campIntelligence.addDaysIso(days.to, 1) } };
+      const rows = await CampOpsCamp.find({ $and: [scope, dates, where, ...extra] })
+        .select(fields).sort({ campDate: 1 }).limit(CAMP_LIST_LIMIT).maxTime(CAMP_READ_MS);
+      return (rows || []).map((row) => (row?.toObject ? row.toObject() : row));
+    }));
+  },
+  /** Every camp in these days that could need action (see attentionReads). */
+  async campsToCheck(user, range, today, extra) {
+    return (await zenLoaders.campsForRules(user, campIntelligence.attentionReads(range, today), extra)).flat();
+  },
+  /** Weather risk from forecasts already saved for Sab Theek; never asks the weather service itself. */
+  savedCampWeather,
   /** Request One rows this user may see: own, their reports', and the types they process. */
   async requestsFor(user, permissions, extra = {}) {
     const filter = { isDeleted: false, ...extra };

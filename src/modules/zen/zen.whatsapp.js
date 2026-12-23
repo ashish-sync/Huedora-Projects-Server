@@ -14,10 +14,14 @@ import { ClientOneAccess, ClientOneMember } from '../clientOne/clientOne.model.j
 import { buildCampScopeFilter, programmeKeysFromMaster } from '../clientOne/clientOne.service.js';
 import { whatsapp } from '../whatsapp/index.js';
 import { normalizePhone } from '../whatsapp/phone.js';
+import { CHOICE_LIMITS } from '../whatsapp/whatsapp.constants.js';
 import { alertTeam, findCamp, findCampContact, quotedCamp } from '../campOps/campWhatsAppReplies.js';
 import { isCampExecutedForPayout, isExecutionClosedOut } from '../campOps/campOps.lifecycle.js';
 import { CampOpsCamp, CampOpsClientMaster } from '../campOps/campOps.model.js';
 import { istTodayIso } from '../campOps/istTime.js';
+import { CAMP_LIST_FIELDS, CAMP_PERIOD_FIELDS, listAttention } from '../campOps/campIntelligence.js';
+import { insightLines, insightPeriods } from './skills/campAnswers.js';
+import { rangeLabel } from './skills/askShared.js';
 
 const SOURCE_MODULE = 'zen';
 const MINUTE = 60_000;
@@ -75,7 +79,10 @@ function addDays(iso, days) {
 const isLive = (access) => access.isActive !== false && !access.revokedAt
   && !(access.expiresAt && Date.parse(access.expiresAt) <= Date.now());
 
-/** @returns {Promise<{ name: string, filters: object[], clientIds: string[] } | null>} null = not on either list */
+/**
+ * summaryFilters: the programmes whose results (Dashboard) this person may also see.
+ * @returns {Promise<{ name: string, filters: object[], summaryFilters: object[], clientIds: string[] } | null>} null = not on either list
+ */
 export async function findClientPerson(phoneE164) {
   const phone = normalizePhone(phoneE164);
   if (!phone) return null;
@@ -94,35 +101,45 @@ export async function findClientPerson(phoneE164) {
   const accesses = await ClientOneAccess.find({ clientMasterId: { $in: masterIds } });
   const accessFor = (id) => accesses.filter((a) => String(a.clientMasterId) === String(id));
   const filters = [];
+  const summaryFilters = [];
   const clientIds = new Set();
-  const allow = (scope, member) => {
-    filters.push(applyMemberCampVisibility(buildCampScopeFilter(scope), member));
+  const allow = (scope, member, features = {}) => {
+    const filter = applyMemberCampVisibility(buildCampScopeFilter(scope), member);
+    filters.push(filter);
+    if (features.dashboard !== false) summaryFilters.push(filter);
     clientIds.add(String(scope.clientId));
   };
 
   for (const member of mine) {
     const access = accessFor(member.clientMasterId).find(isLive);
-    if (access && resolveEffectiveFeatures(access, member).campTracker !== false) allow(access, member);
+    const features = access && resolveEffectiveFeatures(access, member);
+    if (features && features.campTracker !== false) allow(access, member, features);
   }
   for (const master of spocOf) {
     const rows = accessFor(master._id);
     const access = rows.find(isLive);
     // A SPOC needs no Client One login, but one that was switched off stays off.
     if (rows.length && !access) continue;
-    if (access && resolveEffectiveFeatures(access).campTracker === false) continue;
-    if (master.clientId) allow(access || programmeKeysFromMaster(master), null);
+    const features = access ? resolveEffectiveFeatures(access) : {};
+    if (features.campTracker === false) continue;
+    if (master.clientId) allow(access || programmeKeysFromMaster(master), null, features);
   }
   if (!filters.length) return null;
-  return { name: text(mine[0]?.fullName || spocOf[0]?.spocName), filters, clientIds: [...clientIds] };
+  const clientNames = [...new Set(masters.filter((m) => clientIds.has(String(m.clientId))).map((m) => text(m.clientName)).filter(Boolean))];
+  return { name: text(mine[0]?.fullName || spocOf[0]?.spocName), filters, summaryFilters, clientIds: [...clientIds], clientNames };
 }
 
-async function campsFor(person, { back, ahead }, now) {
+const campsFor = (person, { back, ahead }, now) => {
   const today = istTodayIso(now);
+  return campsBetween(person.filters, { from: addDays(today, -back), to: addDays(today, ahead) }, SELECT);
+};
+
+async function campsBetween(filters, { from, to }, select) {
   const found = new Map();
-  for (const filter of person.filters) {
+  for (const filter of filters) {
     const rows = await CampOpsCamp.find({
-      ...filter, campDate: { $gte: addDays(today, -back), $lt: addDays(today, ahead + 1) },
-    }).select(SELECT).sort({ campDate: 1, startTime: 1 }).limit(MAX_CAMPS).maxTime(8000);
+      ...filter, campDate: { $gte: from, $lt: addDays(to, 1) },
+    }).select(select).sort({ campDate: 1, startTime: 1 }).limit(MAX_CAMPS).maxTime(8000);
     for (const row of rows) found.set(String(row._id), row.toObject ? row.toObject() : row);
   }
   const key = (c) => `${campDay(c)} ${c.startTime}`;
@@ -167,48 +184,108 @@ function dayLabel(iso, now) {
   return formatWeekdayDate(iso, { weekday: 'short' });
 }
 
-const FOOTER = 'Reply MENU for your camps, or 0 to reach your coordinator.';
+// Ids come back when a button or list line is tapped. A camp id only opens a camp this person may see.
+const TAP = { menu: 'zen:menu', person: 'zen:person', camp: 'zen:camp:', summary: 'zen:summary' };
+const MY_CAMPS = { id: TAP.menu, title: 'My camps' };
+const askCoordinator = (camp) => ({ id: camp ? `${TAP.person}:${camp._id}` : TAP.person, title: 'Ask coordinator' });
+const BOTH = { buttons: [MY_CAMPS, askCoordinator()] };
+const SUMMARY = { id: TAP.summary, title: 'This month' };
+const ONLY_MY_CAMPS = { buttons: [MY_CAMPS] };
+const ONLY_COORDINATOR = { buttons: [askCoordinator()] };
+const clip = (value, max) => (value.length > max ? `${value.slice(0, max - 1).trimEnd()}…` : value);
 
+/** Same labels and order as the approved camp messages, so every message about a camp reads alike. */
 export function campDetailsText(camp) {
+  const line = (label, value) => `*${label}:* ${value}`;
   const lines = [
     `*${doctorOf(camp)}*`,
-    `${formatWeekdayDate(campDay(camp))}, ${formatTime(camp.startTime)}`,
-    text(camp.campId) ? `Camp ID: ${text(camp.campId)}` : false,
-    `Address: ${text(camp.campAddress || camp.hospitalName || camp.clinicName || camp.city) || 'Not entered'}`,
-    '',
-    `Status: *${campStatusText(camp)}*`,
+    line('Status', campStatusText(camp)),
+    line('Clinic Date', formatWeekdayDate(campDay(camp))),
+    line('Clinic Timing', formatTime(camp.startTime)),
+    line('Clinic Address', clip(text(camp.campAddress || camp.hospitalName || camp.clinicName || camp.city), 300) || 'Not entered'),
   ];
   if (!isCancelled(camp)) {
-    lines.push(`Healthcare worker: ${hasWorker(camp) ? [toProperTitleCase(text(camp.hcwName)), text(camp.hcwContact)].filter(Boolean).join(', ') : 'Not assigned yet'}`);
+    lines.push(line('HCW Name', hasWorker(camp) ? toProperTitleCase(text(camp.hcwName)) : 'Not assigned yet'));
+    if (hasWorker(camp) && text(camp.hcwContact)) lines.push(line('HCW Number', text(camp.hcwContact)));
     const selfie = selfieTime(camp);
-    if (selfie) lines.push(`GPS selfie: Received${selfie === 'yes' ? '' : ` at ${formatTime(selfie)}`}`);
-    else if (hasWorker(camp)) lines.push('GPS selfie: Not received yet');
-    if (text(camp.inTime)) lines.push(`In time: ${formatTime(camp.inTime)}`);
-    if (text(camp.outTime)) lines.push(`Out time: ${formatTime(camp.outTime)}`);
-    if (Number(camp.actualPatients) > 0) lines.push(`Patients screened: ${Number(camp.actualPatients)}`);
+    if (selfie) lines.push(line('GPS Selfie', `Received${selfie === 'yes' ? '' : ` at ${formatTime(selfie)}`}`));
+    else if (hasWorker(camp)) lines.push(line('GPS Selfie', 'Not received yet'));
+    if (text(camp.inTime)) lines.push(line('In Time', formatTime(camp.inTime)));
+    if (text(camp.outTime)) lines.push(line('Out Time', formatTime(camp.outTime)));
+    if (Number(camp.actualPatients) > 0) lines.push(line('People Screened', Number(camp.actualPatients)));
   }
-  return [...lines.filter((line) => line !== false), '', FOOTER].join('\n');
+  if (text(camp.campId)) lines.push(line('Camp ID', text(camp.campId)));
+  return lines.join('\n');
 }
 
 function listText(heading, camps, now) {
   const shown = camps.slice(0, LIST_SIZE);
   return [
-    heading,
+    ...heading,
     ...shown.map((c, i) => `${i + 1}. ${dayLabel(campDay(c), now)}, ${formatTime(c.startTime)}, ${doctorOf(c)}${text(c.city) ? `, ${text(c.city)}` : ''}${isCancelled(c) ? ' (cancelled)' : ''}`),
     ...(camps.length > shown.length ? [`and ${camps.length - shown.length} more`] : []),
     '',
-    'Reply with a number to see the status, healthcare worker and GPS selfie.',
-    'Or type a doctor\'s name, a camp ID or a date like 15-01.',
-    'Reply 0 to reach your coordinator.',
+    `Tap *${CHOOSE}* to see its status, HCW and GPS selfie.`,
+    'You can also type a doctor\'s name, a camp ID or a date like 15-01.',
   ].join('\n');
 }
+
+const CHOOSE = 'Choose a camp';
+
+/** The same camps as a list to tap. Typing the number still works. */
+function listChoices(camps, now, { summary = false } = {}) {
+  const { ROW_TITLE, ROW_DETAIL } = CHOICE_LIMITS;
+  return {
+    list: {
+      label: CHOOSE,
+      sections: [
+        {
+          title: 'Camps',
+          rows: camps.slice(0, LIST_SIZE).map((c) => ({
+            id: `${TAP.camp}${c._id}`,
+            title: clip(doctorOf(c), ROW_TITLE),
+            description: clip([isCancelled(c) && 'Cancelled', dayLabel(campDay(c), now), formatTime(c.startTime), text(c.city)].filter(Boolean).join(', '), ROW_DETAIL),
+          })),
+        },
+        ...(summary ? [{ title: 'Results', rows: [{ ...SUMMARY, description: 'Camps completed, and what we need from you' }] }] : []),
+        { title: 'Need help?', rows: [{ ...askCoordinator(), description: 'We will tell your coordinator to reply here' }] },
+      ],
+    },
+  };
+}
+
+/** Results for a month next to the month before, and the requests waiting for the client's own details. */
+async function summaryText(person, input, now) {
+  const { current, previous } = insightPeriods(/\b(?:last|pichl[ae]|previous)\b/i.test(input) ? 'last month' : 'this month', now);
+  const today = istTodayIso(now);
+  const [camps, before, coming] = await Promise.all([
+    ...[current, previous].map((range) => campsBetween(person.summaryFilters, range, CAMP_PERIOD_FIELDS)),
+    campsBetween(person.summaryFilters, { from: today, to: addDays(today, LIST_DAYS.ahead) }, CAMP_LIST_FIELDS),
+  ]);
+  const { lines, figures, before: earlier } = insightLines({ camps, now }, { camps: before }, { audience: 'client' });
+  const waiting = listAttention(coming, { now, audience: 'client', codes: ['details_needed'], liveFor: () => null });
+  return [
+    '*Your Camp Results*',
+    rangeLabel(current),
+    ...(earlier.due ? [`Compared with ${rangeLabel(previous)}`] : []),
+    '',
+    ...(figures.due || earlier.due ? lines.map((l) => l.replace(/^([^:]+:)/, '*$1*')) : ['No camps have taken place in this period yet.']),
+    ...(waiting.length
+      ? ['', '*We Need Details From You*', ...waiting.slice(0, 3).map(({ camp }) => `- ${dayLabel(campDay(camp), now)}, ${doctorOf(camp)}`), ...(waiting.length > 3 ? [`and ${waiting.length - 3} more`] : [])]
+      : []),
+  ].join('\n');
+}
+
+/** "summary", "this month", "last month ka total", "mahine ka report" */
+const wantsSummary = (list) => list.some((w) => ['summary', 'monthly', 'total', 'mahina', 'mahine', 'results'].includes(w))
+  || (list.includes('month') && list.some((w) => ['this', 'last', 'is', 'iss', 'pichle', 'previous'].includes(w)));
 
 /** A healthcare worker or field person who says hello sees their own coming camps, nothing else. */
 function workerGreeting({ name, camps }, now) {
   const coming = camps.filter((c) => c.status === 'approved' && campDay(c) >= istTodayIso(now)).slice(0, LIST_SIZE);
   return [
     `Hello${name ? ` ${name}` : ''}, I am Zen, the Tylo assistant.`,
-    ...(coming.length ? ['Your coming camps:', ...coming.map((c) => `- ${dayLabel(campDay(c), now)}, ${formatTime(c.startTime)}, ${doctorOf(c)}${text(c.city) ? `, ${text(c.city)}` : ''}`)] : []),
+    ...(coming.length ? ['', '*Your Coming Camps*', ...coming.map((c) => `- ${dayLabel(campDay(c), now)}, ${formatTime(c.startTime)}, ${doctorOf(c)}${text(c.city) ? `, ${text(c.city)}` : ''}`)] : []),
     '',
     'Type your message here, for example if you cannot attend, and I will pass it to your coordinator.',
   ].join('\n');
@@ -280,7 +357,7 @@ async function teamIsWriting(conversation, state, now) {
 }
 
 /** Works out the reply. Returns { reply, state }; reply null means stay silent, and the team is alerted instead. */
-async function respond({ input, phoneE164, conversation, camp: quoted, now }) {
+async function respond({ input, choice, pressed, phoneE164, person, contact, conversation, camp: quoted, now }) {
   const word = plain(input);
   const list = wordsOf(input);
   const greeting = isGreeting(list);
@@ -288,7 +365,8 @@ async function respond({ input, phoneE164, conversation, camp: quoted, now }) {
   const state = conversation.zen || {};
   const active = state.at && now.getTime() - Date.parse(state.at) < SESSION_MS ? state : {};
   const waiting = state.handedOffAt && now.getTime() - Date.parse(state.handedOffAt) < HUMAN_MS;
-  if (!word || isOnly(list, ACKS)) return { reply: null };
+  const tappedCamp = choice.startsWith(TAP.camp) ? choice.slice(TAP.camp.length) : '';
+  if (!tappedCamp && (!word || isOnly(list, ACKS))) return { reply: null };
   const at = now.toISOString();
 
   if (!phoneE164) {
@@ -299,9 +377,7 @@ async function respond({ input, phoneE164, conversation, camp: quoted, now }) {
       askNumber: true,
     };
   }
-  const person = await findClientPerson(phoneE164);
   if (!person) {
-    const contact = await findCampContact(phoneE164, now);
     if (greeting) {
       return {
         reply: contact
@@ -310,7 +386,8 @@ async function respond({ input, phoneE164, conversation, camp: quoted, now }) {
       };
     }
     // Told once that the message was passed on; the team is alerted about every message.
-    if (!contact || waiting || await teamIsWriting(conversation, state, now)) return { reply: null };
+    // Someone who pressed a button is always answered, or it looks broken.
+    if (!contact || (!pressed && (waiting || await teamIsWriting(conversation, state, now)))) return { reply: null };
     await alertTeam({
       conversationId: conversation._id, name: contact.name, role: contact.role, phone: `+${phoneE164}`, message: input, camp: quoted || contact.camps[0], now,
     });
@@ -319,44 +396,60 @@ async function respond({ input, phoneE164, conversation, camp: quoted, now }) {
       state: { ...active, at, handedOffAt: at },
     };
   }
-  if (!greeting && word !== '0') {
+  const pressedPerson = word === '0' || (pressed && wantsPerson);
+  const tappedSummary = choice === TAP.summary;
+  if (!greeting && !tappedCamp && !pressedPerson && !tappedSummary) {
     if (waiting) return { reply: null };
     if (await teamIsWriting(conversation, state, now)) return { reply: null };
   }
 
   const all = await campsFor(person, SEARCH_DAYS, now);
   const byId = new Map(all.map((camp) => [String(camp._id), camp]));
-  const showCamp = (camp) => ({ reply: campDetailsText(camp), state: { ...active, campId: String(camp._id), at } });
+  const showCamp = (camp) => ({ reply: campDetailsText(camp), choices: { buttons: [MY_CAMPS, askCoordinator(camp)] }, state: { ...active, campId: String(camp._id), at } });
   const showList = (heading, camps) => ({
-    reply: listText(heading, camps, now), state: { list: camps.slice(0, LIST_SIZE).map((c) => String(c._id)), at },
+    reply: listText(heading, camps, now), choices: listChoices(camps, now, { summary: person.summaryFilters?.length > 0 }), state: { list: camps.slice(0, LIST_SIZE).map((c) => String(c._id)), at },
   });
 
+  if (tappedCamp) {
+    const camp = byId.get(tappedCamp);
+    return camp ? showCamp(camp) : { reply: 'That camp is no longer in your list.', choices: BOTH, state: { ...active, at } };
+  }
+
+  if (person.summaryFilters?.length && (tappedSummary || (!wantsPerson && wantsSummary(list)))) {
+    return { reply: await summaryText(person, input, now), choices: BOTH, state: { ...active, at } };
+  }
+
   if (wantsPerson) {
-    if (waiting) return { reply: 'Your coordinator already has your request. Reply MENU to check your camps meanwhile.', state };
-    const named = searchCamps(all, input, now);
-    const camp = named?.length === 1 ? named[0] : (quoted && byId.get(String(quoted._id))) || byId.get(active.campId);
+    const about = choice.startsWith(`${TAP.person}:`) ? byId.get(choice.slice(TAP.person.length + 1)) : null;
+    const named = pressed ? null : searchCamps(all, input, now);
+    const camp = about || (named?.length === 1 ? named[0] : (quoted && byId.get(String(quoted._id))) || byId.get(active.campId));
+    // Asked again about the same thing. A different camp is a new request.
+    if (waiting && (!camp || String(camp._id) === state.askedCampId)) {
+      return { reply: 'Your coordinator already has your request and will reply here during working hours.', choices: ONLY_MY_CAMPS, state };
+    }
     const told = await alertTeam({
-      conversationId: conversation._id, name: person.name, role: 'client', phone: `+${phoneE164}`, message: word === '0' ? '' : input, camp, clientIds: person.clientIds, now,
+      conversationId: conversation._id, name: person.name, role: 'client', phone: `+${phoneE164}`, message: word === '0' || pressed ? '' : input, camp, clientIds: person.clientIds, now,
     });
     return {
       reply: told
         ? 'I have told your Tylo coordinator. They will reply here during working hours. You can type your question now, and they will see it.'
         : 'Your message is with the Tylo team, who will reply here during working hours. You can type your question now.',
-      state: { ...active, at, handedOffAt: at },
+      choices: ONLY_MY_CAMPS,
+      state: { ...active, at, handedOffAt: at, askedCampId: camp ? String(camp._id) : '' },
     };
   }
 
   if (/^\d{1,2}$/.test(word) && active.list) {
     const camp = byId.get(active.list[Number(word) - 1]);
     if (camp) return showCamp(camp);
-    return { reply: `Please reply with a number from 1 to ${active.list.length}.\n${FOOTER}`, state: { ...active, at } };
+    return { reply: `Please reply with a number from 1 to ${active.list.length}.`, choices: BOTH, state: { ...active, at } };
   }
 
   if (!greeting) {
     const found = searchCamps(all, input, now);
     if (found?.length === 1) return showCamp(found[0]);
-    if (found?.length) return showList('I found these camps:', found);
-    if (found) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.\n${FOOTER}`, state: { ...active, at } };
+    if (found?.length) return showList(['*Camps Found*'], found);
+    if (found) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.`, choices: BOTH, state: { ...active, at } };
     // "Has the selfie come?" means the camp just viewed, or else today's only camp.
     if (list.some((w) => FOLLOW_UPS.has(w))) {
       const todays = all.filter((c) => campDay(c) === istTodayIso(now));
@@ -369,10 +462,12 @@ async function respond({ input, phoneE164, conversation, camp: quoted, now }) {
   const near = all.filter((c) => campDay(c) >= addDays(today, -LIST_DAYS.back) && campDay(c) <= addDays(today, LIST_DAYS.ahead));
   // Today and later first, so yesterday never pushes today's camps off the list.
   const ordered = [...near.filter((c) => campDay(c) >= today), ...near.filter((c) => campDay(c) < today)];
-  const hello = greeting ? `Hello${person.name ? ` ${toProperTitleCase(person.name)}` : ''}, I am Zen, the Tylo assistant.\n` : '';
-  if (ordered.length) return showList(`${hello}Your camps:`, ordered);
+  // "Menu" is asked mid-conversation, so no second introduction.
+  const hello = greeting && word !== 'menu' ? `Hello${person.name ? ` ${toProperTitleCase(person.name)}` : ''}, I am Zen, the Tylo assistant.` : '';
+  if (ordered.length) return showList([...(hello ? [hello, ''] : []), '*Your Camps*'], ordered);
   return {
-    reply: `${hello}You have no camps from yesterday to the next ${LIST_DAYS.ahead} days.\nType a doctor's name, a camp ID or a date like 15-01 to find another camp, or reply 0 to reach your coordinator.`,
+    reply: `${hello ? `${hello}\n\n` : ''}You have no camps from yesterday to the next ${LIST_DAYS.ahead} days.\n\nTo find another camp, type a doctor's name, a camp ID or a date like 15-01.`,
+    choices: ONLY_COORDINATOR,
     state: { at },
   };
 }
@@ -383,16 +478,20 @@ export async function handleWhatsAppReply({ sendingOn, contextWamid, senderName,
   const list = wordsOf(input);
   if (type === 'reaction' || (WRITTEN.has(type) && (!list.length || isOnly(list, THANKS)))) return 'no_answer_needed';
   const camp = await quotedCamp(contextWamid);
+  const person = await findClientPerson(phoneE164);
+  const contact = person ? null : await findCampContact(phoneE164, now);
+  const knownAs = person
+    ? { name: toProperTitleCase(person.name), role: ['Client', person.clientNames.slice(0, 3).join(', ')].filter(Boolean).join(', ') }
+    : contact && { name: contact.name, role: contact.role.replace(/^./, (c) => c.toUpperCase()) };
+  if (knownAs && (knownAs.name !== conversation.knownAs?.name || knownAs.role !== conversation.knownAs?.role)) await whatsapp.saveKnownAs(conversation._id, knownAs);
   let outcome = 'ignored';
   try {
-    if (sendingOn) outcome = await answerOnWhatsApp({ ...message, camp }, { now, ...options });
+    if (sendingOn) outcome = await answerOnWhatsApp({ ...message, camp, person, contact }, { now, ...options });
   } catch (err) {
     console.error('[zen-whatsapp] no reply sent:', err?.code || err?.message);
   }
   if (outcome === 'replied') return outcome;
 
-  const person = await findClientPerson(phoneE164);
-  const contact = person ? null : await findCampContact(phoneE164, now);
   const { campId, at } = conversation.zen || {};
   const viewed = person && now.getTime() - Date.parse(at) < HUMAN_MS ? await findCamp(campId) : null;
   await alertTeam({
@@ -408,13 +507,14 @@ export async function handleWhatsAppReply({ sendingOn, contextWamid, senderName,
   return 'team_alerted';
 }
 
-async function answerOnWhatsApp({ wamid, at, type, input, phoneE164, waContactId, conversation, camp }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
+async function answerOnWhatsApp({ wamid, at, type, input: typed, choice = '', phoneE164, person, contact, waContactId, conversation, camp }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
   if (!enabled || !WRITTEN.has(type) || now.getTime() - Date.parse(at) > LATE_MS) return 'ignored';
   const recent = await whatsapp.countOutbound({
     conversationId: conversation._id, sourceModule: SOURCE_MODULE, since: new Date(now.getTime() - 60 * MINUTE).toISOString(),
   });
   if (recent >= MAX_REPLIES_PER_HOUR) return 'limited';
-  const { reply, state, askNumber = false } = await respond({ input, phoneE164, conversation, camp, now });
+  const input = choice === TAP.menu ? 'menu' : typed;
+  const { reply, state, choices, askNumber = false } = await respond({ input, choice, pressed: type !== 'text', phoneE164, person, contact, conversation, camp, now });
   if (!reply) return 'silent';
   await whatsapp.sendMessage({
     actor: { type: 'system' },
@@ -424,6 +524,7 @@ async function answerOnWhatsApp({ wamid, at, type, input, phoneE164, waContactId
     purpose: 'service',
     text: reply,
     askNumber,
+    choices,
     sourceModule: SOURCE_MODULE,
     sourceRef: conversation._id,
   });

@@ -12,6 +12,7 @@
  */
 
 import { defineCollection } from '../../store/filedb.js';
+import { aggregateCollection } from '../../store/persistence.js';
 import { env } from '../../config/env.js';
 import { istTodayIso } from '../campOps/istTime.js';
 import { fetchForecast, WeatherApiError } from './weatherApi.client.js';
@@ -157,6 +158,42 @@ export async function getCachedForecast(location, { fetchImpl, now = Date.now(),
   const job = fetchAndStore(location, { fetchImpl, now }).finally(() => inFlight.delete(key));
   inFlight.set(key, job);
   return job;
+}
+
+/** A saved forecast up to this old is still good enough to warn with. */
+const USABLE_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Forecasts already saved for these locations, by key. Reads only: nothing is fetched.
+ * Only the asked days and hours are read, because a saved forecast holds two weeks hour by hour.
+ * @param {{ dates: string[], fromHour: number, toHour: number }} span
+ */
+export async function readSavedForecasts(keys, { dates, fromHour, toHour }, now = Date.now()) {
+  const found = new Map();
+  const use = (key, row) => {
+    if (!row?.forecast || now - new Date(row.fetchedAt || 0).getTime() >= USABLE_MS) return false;
+    found.set(key, row.forecast);
+    return true;
+  };
+  const wanted = [...new Set(keys)].filter((key) => !use(key, memory.get(key)));
+  if (!wanted.length) return found;
+  const days = {
+    $map: {
+      input: { $filter: { input: { $ifNull: ['$forecast.days', []] }, as: 'day', cond: { $in: ['$$day.date', [...new Set(dates)]] } } },
+      as: 'day',
+      in: {
+        $mergeObjects: ['$$day', {
+          hours: { $filter: { input: { $ifNull: ['$$day.hours', []] }, as: 'h', cond: { $and: [{ $gte: ['$$h.hour', fromHour] }, { $lte: ['$$h.hour', toHour] }] } } },
+        }],
+      },
+    },
+  };
+  const rows = (await aggregateCollection('weather_forecasts', [
+    { $match: { _id: { $in: wanted }, forecast: { $ne: null } } },
+    { $project: { fetchedAt: 1, forecast: { alerts: '$forecast.alerts', days } } },
+  ])) ?? (await WeatherForecast.find({ _id: { $in: wanted } }).limit(wanted.length)).map(plain);
+  for (const row of rows) use(String(row._id), row);
+  return found;
 }
 
 /** Remove saved forecasts nobody has refreshed for two days. */

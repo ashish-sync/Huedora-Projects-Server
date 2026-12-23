@@ -31,19 +31,36 @@ Healthcare workers and field persons are recognised by their number on a camp fr
 
 ## What they can do
 
-- "Hi" or "Menu": camps from yesterday to the next 7 days, numbered
-- A number: status, healthcare worker and number, GPS selfie, in and out time, patients screened
+- "Hi" or "Menu": camps from yesterday to the next 7 days, numbered, with a **Choose a camp** list to tap
+- Tap a camp, or type its number: status, healthcare worker and number, GPS selfie, in and out time, patients screened
 - A doctor's name, camp ID or date (15-01, 15 jan, today, aaj, kal): finds camps from 45 days back to 90 days ahead
 - "Selfie aaya kya", "HCW kaun hai": answers for the camp just viewed, or today's only camp
-- "0", "coordinator", or any request to cancel, reschedule or change a camp: alerts the client's coordinators in Tylo One, with a link to the conversation
+- **This month** (or "summary", "total", "last month"): camps completed and cancelled, people screened and HCWs on time, compared with the same days of the month before, plus camps waiting for details from the client. Only for logins that have the Client One Dashboard, and only their own camps
+- **Ask coordinator** (or "0", "coordinator"), or any request to cancel, reschedule or change a camp: alerts the client's coordinators in Tylo One, with a link to the conversation
+
+Every answer ends with buttons (**My camps**, **Ask coordinator**), so nobody has to remember what to type. Typing always works too.
 
 Zen only reads. It never sends the selfie photo or any patient details. It uses fixed replies in English, not AI, and understands common Hindi and Hinglish words.
+
+## Needs reply
+
+When Zen passes a message to the team, the conversation is marked **Needs reply** in WhatsApp Centre with the waiting time. The mark goes away when a colleague writes back, or presses **Mark as answered** after a phone call. The number on the Conversations tab counts these.
+
+## STOP and START
+
+STOP (or a word from the list in Settings) gets one confirmation and ends updates. The person can still write to us. START switches updates on again, also with a confirmation. Zen does not add anything.
+
+## Photos and files
+
+Colleagues open a photo, voice note or PDF inside the conversation. It comes from Meta each time, is not stored in Tylo One, and each view is in the Activity Log. Meta deletes files after some weeks.
 
 ## When Zen stays silent
 
 - For 2 hours after a colleague writes in the conversation or the coordinator is asked for, unless the person sends "Hi" or "Menu"
-- For "ok" and "thanks", photos and voice notes, and STOP
+- For "ok" and "thanks", photos and voice notes
 - After 40 replies to one person in an hour
+
+A tapped button is always answered, even in those 2 hours.
 
 ## Switching on
 

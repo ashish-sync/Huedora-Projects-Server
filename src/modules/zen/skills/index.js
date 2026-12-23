@@ -35,6 +35,7 @@ import { movementSummary, stockLookup } from './movement.js';
 import { documentCounts, documentLookup } from './documents.js';
 import { verificationCounts, verificationList } from './verification.js';
 import campSearch from './campSearch.js';
+import { campAttention, campInsights, campLive } from './campIntelligence.js';
 import financeList from './financeList.js';
 import clientSummary from './clientSummary.js';
 import { createWorkspaceSummary } from './workspaceSummary.js';
@@ -61,6 +62,9 @@ export const ZEN_SKILLS = Object.freeze([
   assetLookup,
   financeLookup,
   campLookup,
+  campAttention,
+  campLive,
+  campInsights,
   requestLookup,
   documentLookup,
   verificationList,

@@ -44,6 +44,7 @@ import { waAudit } from '../whatsapp.audit.js';
 import {
   PolicyViolation,
   buildProviderPayload,
+  checkChoices,
   evaluateSendPolicy,
   renderOutboundBody,
   validateTemplateParams,
@@ -122,6 +123,7 @@ export function normalizeSendRequest(req = {}) {
     template,
     // Adds WhatsApp's own "share number" button to a text, for people who hide their number.
     askNumber: actor.type === 'system' && type === MESSAGE_TYPE.TEXT && req.askNumber === true,
+    choices: actor.type === 'system' && type === MESSAGE_TYPE.TEXT ? checkChoices(req.choices, text) : null,
     attestation,
     contextWamid: req.contextWamid ? String(req.contextWamid) : null,
     sourceModule: String(req.sourceModule || 'whatsapp').slice(0, 40),
@@ -140,6 +142,7 @@ function payloadHash(input) {
       text: input.text,
       template: input.template,
       ...(input.askNumber ? { askNumber: true } : {}),
+      ...(input.choices ? { choices: input.choices } : {}),
     }),
   );
 }
@@ -253,6 +256,13 @@ export async function previewRecipient({ to, actor, purpose = PURPOSE.TRANSACTIO
   };
 }
 
+/** Labels of the buttons the person sees, for the conversation screen. */
+function buttonLabels(input, templateDoc) {
+  if (input.askNumber) return ['Share mobile number'];
+  if (input.choices) return input.choices.list ? [input.choices.list.label] : input.choices.buttons.map((b) => b.title);
+  return (templateDoc?.analysis?.buttons || []).map((b) => b.text);
+}
+
 export async function sendMessage(request) {
   const input = normalizeSendRequest(request);
   const actorScope = input.actor.type === 'system' ? 'system' : `user:${input.actor.id}`;
@@ -329,6 +339,7 @@ export async function sendMessage(request) {
     text: input.type === MESSAGE_TYPE.TEXT ? { body: input.text } : null,
     template,
     renderedBody,
+    buttons: buttonLabels(input, templateDoc),
     contextWamid: input.contextWamid,
     purpose: input.purpose,
     sourceModule: input.sourceModule,
@@ -354,6 +365,7 @@ export async function sendMessage(request) {
       toPhone: recipient.phoneE164,
       toUserId: recipient.userId,
       askNumber: input.askNumber,
+      choices: input.choices,
       type: input.type,
       text: input.text,
       template,
@@ -376,7 +388,11 @@ export async function sendMessage(request) {
         actor: input.actor,
       });
     }
-    await touchOutbound(conversation._id, { at: nowIso, previewText: renderedBody });
+    await touchOutbound(conversation._id, {
+      at: nowIso,
+      previewText: renderedBody,
+      sentBy: input.actor.type === 'user' ? 'team' : input.sourceModule === 'zen' ? 'zen' : 'auto',
+    });
     kickDispatcher();
   }
 

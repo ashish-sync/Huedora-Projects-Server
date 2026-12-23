@@ -2,7 +2,7 @@
  * Normalise a Meta webhook payload into flat events. Pure — no I/O.
  *
  * Output:
- *   { inbound: [...], statuses: [...], templateUpdates: [...], userIdChanges: [...], errors: [...], ignored: n }
+ *   { inbound: [...], statuses: [...], templateUpdates: [...], userIdChanges: [...], templatesChanged, errors: [...], ignored: n }
  */
 
 function tsToIso(ts) {
@@ -90,7 +90,7 @@ export function extractInboundContent(msg = {}) {
 }
 
 export function parseWebhookPayload(payload) {
-  const result = { inbound: [], statuses: [], templateUpdates: [], userIdChanges: [], errors: [], ignored: 0 };
+  const result = { inbound: [], statuses: [], templateUpdates: [], userIdChanges: [], templatesChanged: false, errors: [], ignored: 0 };
   if (!payload || payload.object !== 'whatsapp_business_account') {
     result.ignored += 1;
     return result;
@@ -102,6 +102,11 @@ export function parseWebhookPayload(payload) {
       const value = change.value || {};
       if (field === 'message_template_status_update') {
         result.templateUpdates.push({ wabaId, value });
+        continue;
+      }
+      // Meta moved a template to another category, or changed its quality or wording.
+      if (/^(template_category_update|message_template_)/.test(field)) {
+        result.templatesChanged = true;
         continue;
       }
       if (field !== 'messages') {

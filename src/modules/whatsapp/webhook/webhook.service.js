@@ -35,6 +35,9 @@ import { ensureConversation, touchInbound } from '../conversations.service.js';
 import { applyTemplateStatusUpdate } from '../templates.service.js';
 import { inboundMessageId } from '../messages.service.js';
 import { waAudit } from '../whatsapp.audit.js';
+import { sendMessage } from '../engine/messagingEngine.js';
+import { refreshTemplatesSoon } from '../engine/upkeep.js';
+import { getWhatsAppProvider } from '../provider/index.js';
 import { parseWebhookPayload } from './parse.js';
 
 const SYSTEM = { type: 'system' };
@@ -188,6 +191,18 @@ async function forwardToCampIngest(ev) {
   return 'camp_ingest';
 }
 
+/** STOP and START are always confirmed, so nobody has to wonder whether it worked. */
+async function confirmConsent(ev, settings, waContact, text) {
+  if (!settings.enabled) return;
+  try {
+    await sendMessage({
+      actor: SYSTEM, idempotencyKey: `consent:${ev.wamid}`, to: { waContactId: waContact._id }, type: 'text', purpose: PURPOSE.SERVICE, text, sourceRef: 'consent',
+    });
+  } catch (err) {
+    console.error('[whatsapp] STOP/START not confirmed:', err?.code || err?.message);
+  }
+}
+
 export async function handleInbound(ev, settings) {
   const cfg = getWhatsAppConfig();
   if (cfg.campIngestPhoneNumberId && ev.phoneNumberId === cfg.campIngestPhoneNumberId) {
@@ -261,6 +276,7 @@ export async function handleInbound(ev, settings) {
         message: `Opted out by keyword from ${phoneMasked}`,
         source: 'API',
       });
+      await confirmConsent(ev, settings, waContact, 'You will not get any more updates from Tylo Care on WhatsApp. You can still write to us here.\n\nSend *START* if you want updates again.');
     } else if (optIn.includes(keyword) && waContact.optedOut) {
       await recordOptIn({ waContactId: waContact._id, source: 'inbound_keyword', reason: `Keyword "${keyword}"` });
       await waAudit({
@@ -271,13 +287,14 @@ export async function handleInbound(ev, settings) {
         message: `Opted back in by keyword from ${phoneMasked}`,
         source: 'API',
       });
+      await confirmConsent(ev, settings, waContact, 'You will now get updates from Tylo Care on WhatsApp again.\n\nSend *STOP* at any time to stop them.');
     }
   }
   if (!consentKeyword) {
     // The message is already stored for the team, so a failed answer must not fail the webhook.
     try {
       const { handleWhatsAppReply } = await import('../../zen/zen.whatsapp.js');
-      await handleWhatsAppReply({
+      const outcome = await handleWhatsAppReply({
         sendingOn: Boolean(settings.enabled),
         contextWamid: ev.contextWamid,
         senderName: waContact.displayName || waContact.profileName || phoneMasked,
@@ -286,10 +303,15 @@ export async function handleInbound(ev, settings) {
         // Sharing their number answers Zen's question, so Zen greets them as if they had just said hello.
         type: ev.numberShared ? 'text' : ev.content.type,
         input: ev.numberShared ? 'hi' : ev.content.text,
+        choice: ev.content.interactive?.id || '',
         phoneE164,
         waContactId: waContact._id,
         conversation,
       });
+      if (outcome === 'replied') {
+        // Blue ticks: they can see it was read. Unread for the team stays as it is.
+        getWhatsAppProvider().markRead(ev.wamid).catch((err) => console.warn('[whatsapp] markRead failed:', err?.message || err));
+      }
     } catch (err) {
       console.error('[zen-whatsapp] reply not handled:', err?.code || err?.message);
     }
@@ -316,6 +338,7 @@ export async function processPayload(payload) {
     await applyTemplateStatusUpdate(t.value);
     summary.templates += 1;
   }
+  if (parsed.templatesChanged || parsed.templateUpdates.length) refreshTemplatesSoon();
   for (const e of parsed.errors) {
     console.warn(`[whatsapp] webhook error code=${e.code} ${e.title}`);
   }

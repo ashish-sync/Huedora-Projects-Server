@@ -112,11 +112,13 @@ test('simple questions skip planning; comparisons, several parts and follow-ups 
     'How many camps were cancelled last month?',
     'What is the payout status of camp C-1001?',
     'How do I compare two camps?',
+    // Camp insights compares two periods by itself
+    'Compare camps this month and last month',
     'hello',
     'What is outstanding across payouts, client invoices and vendor bills?',
   ]) assert.equal(gate(q), false, q);
   for (const q of [
-    'Compare camps this month and last month',
+    'Compare camps in Pune and Nagpur this month',
     'How many repair requests are pending and how many devices are under repair?',
     'For Sunrise, show unassigned camps and unpaid invoices',
     'How many payouts in Pune are pending?',

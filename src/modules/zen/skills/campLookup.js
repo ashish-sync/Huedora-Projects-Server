@@ -4,7 +4,10 @@
  * and is never sent to the AI. HCW phone numbers, selfies and GPS points are never included.
  * Access: Camp One read (camp system roles), limited to the programmes the user may see.
  */
+import { formatDate } from '../../../utils/dateFormat.js';
+import { toProperTitleCase } from '../../../utils/textFormat.js';
 import { escapeRegex } from '../../../utils/escapeRegex.js';
+import { campNote } from './campAnswers.js';
 import { zenAccess, zenData, zenLoaders } from './readOnlyData.js';
 import { PIPELINE_STATUS_LABELS, STAGE_LABELS } from './campPipeline.js';
 import { PAYOUT_STATUS_LABELS } from './financeShared.js';
@@ -47,12 +50,12 @@ export function campItem(camp, now) {
     campId: String(camp.campId || ''),
     client: String(camp.clientName || '').trim(),
     program: String(camp.programName || camp.campaignName || '').trim(),
-    date: String(camp.campDate || '').trim(),
+    date: formatDate(camp.campDate) || String(camp.campDate || '').trim(),
     time: timeRange(camp),
     city: String(camp.city || '').trim(),
     stage: STAGE_LABELS[stage] || '',
     status: PIPELINE_STATUS_LABELS[status] || '',
-    hcwName: String(camp.hcwName || '').trim(),
+    hcwName: toProperTitleCase(String(camp.hcwName || '').trim()),
     payout,
   };
 }
@@ -83,6 +86,9 @@ export default {
       const c = items[0];
       const where = c.stage && c.status ? `${c.stage}: ${c.status}` : c.stage || 'not classified yet';
       text = `Camp ${c.campId}${c.client ? ` (${c.client})` : ''} is at ${where}${c.date ? `, camp date ${c.date}` : ''}.`;
+      const camp = rows[0]?.toObject ? rows[0].toObject() : rows[0];
+      const note = campNote(camp, { now, weatherFor: await zenLoaders.savedCampWeather([camp], now) });
+      if (note) text += `\n${note}`;
     } else {
       text = `I found ${items.length}${rows.length > MAX_ITEMS ? '+' : ''} camps with ID “${params.identifier}”.`;
     }

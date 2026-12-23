@@ -48,7 +48,8 @@ export function needsPlanning({ question, rewritten = false, hasHistory = false,
   const t = String(question || '').trim();
   if (!t || CHAT_RE.test(t) || (isHowTo(t) && !(namesSomeone && isComparison(t)))) return false;
   const lead = plan.serverOnly?.skill?.id || plan.aiContext[0]?.skill?.id || '';
-  if (lead === 'workspace_summary' || lead === 'my_inbox') return false;
+  // These already cover the whole question; camp insights compares two periods by itself
+  if (lead === 'workspace_summary' || lead === 'my_inbox' || plan.serverOnly?.skill?.compares) return false;
   if (isComparison(t)) return true;
   const firstRange = parseDateRange(t);
   if (firstRange && parseDateRange(t.replace(firstRange.phrase, ' '))) return true;

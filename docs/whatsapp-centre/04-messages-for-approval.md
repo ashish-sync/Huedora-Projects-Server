@@ -1,6 +1,6 @@
 # WhatsApp messages ready for Meta approval
 
-For every message choose category **Utility**, language **English** (`en`), no header and no footer. Paste the name and body exactly. Samples go in the order of the blanks. Where a message has a **Button** (type: Visit website; dynamic when the address ends in `{{1}}`, with `abc123` as its sample) or a **Quick reply**, add it with the same label.
+For every message choose category **Utility**, language **English** (`en`), no header and no footer. Paste the name and body exactly. Samples go in the order of the blanks. Where a message has a **Button** (type: Visit website; dynamic when the address ends in `{{1}}`, with `abc123` as its sample) or a **Quick reply**, add it with the same label. Where a message has both, the website button comes first.
 
 Before you start: replace `https://YOUR-TYLO-ONE-ADDRESS` with the live Tylo One address.
 
@@ -27,10 +27,11 @@ To: HCW. Automatic sending: built, switched off.
 *Contact Person:* {{6}}
 *Contact Number:* {{7}}
 
-Tell your coordinator if you cannot attend.
+If you cannot attend, tap *Cannot attend* and your coordinator will be told.
 ```
 
 Button: `Open camp` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
+Quick reply: `Cannot attend`
 
 Samples:
 
@@ -54,10 +55,11 @@ To: HCW. Automatic sending: built, switched off.
 *Clinic Address:* {{4}}
 *Contact Number:* {{5}}
 
-Please arrive on time.
+Please arrive on time. If you cannot attend, tap *Cannot attend* and your coordinator will be told.
 ```
 
 Button: `Open camp` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
+Quick reply: `Cannot attend`
 
 Samples:
 
@@ -511,8 +513,9 @@ To: Coordinator. Automatic sending: not built.
 *HCW Arrival Selfie Missing*
 *Doctor Name:* Dr. {{1}}
 *Clinic Date:* {{2}}
-*Clinic Time:* {{3}}
+*Clinic Timing:* {{3}}
 *HCW Name:* {{4}}
+*HCW Number:* {{5}}
 
 Please call the healthcare worker now.
 ```
@@ -525,6 +528,7 @@ Samples:
 2. Friday, 15-01-2027
 3. 10:30 AM
 4. Asha Patil
+5. 98765 43210
 
 ### 26. `camp_worker_needed`
 
@@ -534,7 +538,7 @@ To: Coordinator. Automatic sending: not built.
 *HCW Needed for Camp*
 *Doctor Name:* Dr. {{1}}
 *Clinic Date:* {{2}}
-*Clinic Time:* {{3}}
+*Clinic Timing:* {{3}}
 
 Please assign a healthcare worker now.
 ```
@@ -789,7 +793,7 @@ Please speak to your coordinator about the renewal before this date.
 
 Samples:
 
-1. registration certificate
+1. Registration certificate
 2. Friday, 15-01-2027
 
 ## Asset One, devices and logistics

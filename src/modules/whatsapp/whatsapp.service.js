@@ -2,6 +2,7 @@
  * Read models and operator actions behind the WhatsApp Centre REST API.
  * Sending itself lives in engine/messagingEngine.js.
  */
+import { env } from '../../config/env.js';
 import { Contact } from '../contacts/contact.model.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
 import { MESSAGE_STATUS, WA_COLLECTIONS, WA_ERROR } from './whatsapp.constants.js';
@@ -18,6 +19,7 @@ import {
   waContactIdForHash,
 } from './contacts.service.js';
 import {
+  clearWaiting,
   getConversation,
   isServiceWindowOpen,
   listConversationRows,
@@ -35,13 +37,14 @@ function notFound(what) {
 }
 
 export async function getOverview() {
-  const [settings, outbound, webhooks, templates, conversations, unread] = await Promise.all([
+  const [settings, outbound, webhooks, templates, approved, conversations, waiting] = await Promise.all([
     getSettings(),
     countByStatus(),
     webhookStats(),
     countWhere(WA_COLLECTIONS.TEMPLATES, {}),
-    countWhere(WA_COLLECTIONS.CONVERSATIONS, {}),
-    countWhere(WA_COLLECTIONS.CONVERSATIONS, { unreadCount: { $gte: 1 } }),
+    countWhere(WA_COLLECTIONS.TEMPLATES, { status: 'APPROVED', remoteMissingAt: null }),
+    countWhere(WA_COLLECTIONS.CONVERSATIONS, { lastMessageAt: { $ne: null } }),
+    countWhere(WA_COLLECTIONS.CONVERSATIONS, { waitingSince: { $ne: null } }),
   ]);
   const cfg = getWhatsAppConfig();
   return {
@@ -54,8 +57,10 @@ export async function getOverview() {
     },
     config: describeWhatsAppConfig(cfg),
     readyToSend: Boolean(settings.enabled) && (cfg.provider === 'mock' || isMetaConfigured(cfg)),
+    /** Switched on in the server settings, separately from sending. */
+    features: { zen: Boolean(env.zenWhatsAppEnabled), campMessages: Boolean(env.campWhatsAppEnabled) },
     dispatcher: dispatcherStats(),
-    counts: { outbound, webhooks, templates, conversations, unreadConversations: unread },
+    counts: { outbound, webhooks, templates, approvedTemplates: approved, conversations, waitingConversations: waiting },
   };
 }
 
@@ -74,12 +79,11 @@ async function waContactIdsForSearch(q, settings) {
     return e164 ? [waContactIdForHash(phoneHash(e164))] : [];
   }
   const rx = { $regex: escapeRegex(query), $options: 'i' };
-  const { data } = await findMany(
-    WA_COLLECTIONS.CONTACTS,
-    { $or: [{ displayName: rx }, { profileName: rx }] },
-    { limit: 200, withTotal: false },
-  );
-  return data.map((c) => c._id);
+  const [contacts, known] = await Promise.all([
+    findMany(WA_COLLECTIONS.CONTACTS, { $or: [{ displayName: rx }, { profileName: rx }] }, { limit: 200, withTotal: false }),
+    findMany(WA_COLLECTIONS.CONVERSATIONS, { $or: [{ 'knownAs.name': rx }, { 'knownAs.role': rx }] }, { limit: 200, withTotal: false }),
+  ]);
+  return [...new Set([...contacts.data.map((c) => c._id), ...known.data.map((c) => c.waContactId)])];
 }
 
 function presentConversation(c, contact, { revealPii }) {
@@ -89,6 +93,9 @@ function presentConversation(c, contact, { revealPii }) {
     lastMessageAt: c.lastMessageAt,
     lastMessagePreview: c.lastMessagePreview,
     lastDirection: c.lastDirection,
+    lastSentBy: c.lastSentBy || null,
+    waitingSince: c.waitingSince || null,
+    knownAs: c.knownAs || null,
     unreadCount: c.unreadCount || 0,
     serviceWindowExpiresAt: c.serviceWindowExpiresAt || null,
     windowOpen: isServiceWindowOpen(c),
@@ -97,7 +104,7 @@ function presentConversation(c, contact, { revealPii }) {
   };
 }
 
-export async function listConversations({ q = '', unreadOnly = false, page = 1, limit = 30, updatedSince = null }, viewer) {
+export async function listConversations({ q = '', unreadOnly = false, waitingOnly = false, page = 1, limit = 30, updatedSince = null }, viewer) {
   const settings = await getSettings();
   const ids = await waContactIdsForSearch(q, settings);
   if (Array.isArray(ids) && !ids.length) return { data: [], total: 0, page, limit };
@@ -106,6 +113,7 @@ export async function listConversations({ q = '', unreadOnly = false, page = 1, 
   const { data, total } = await listConversationRows({
     updatedSince,
     unreadOnly,
+    waitingOnly,
     skip: (safePage - 1) * safeLimit,
     limit: safeLimit,
     waContactIds: ids,
@@ -148,6 +156,41 @@ export async function markConversationRead(conversationId, actor) {
   }
   await markConversationReadState(conversationId, actor?.id);
   return { ok: true };
+}
+
+export async function markConversationAnswered(conversationId, actor, { requestMeta = {} } = {}) {
+  const c = await getConversation(conversationId);
+  if (!c) throw notFound('Conversation');
+  if (c.waitingSince) {
+    await clearWaiting(conversationId);
+    await waAudit({
+      action: 'WHATSAPP.CONVERSATION.ANSWERED', actor, entityType: 'whatsapp_conversation', entityId: conversationId, message: 'Marked as answered', requestMeta,
+    });
+  }
+  return { ok: true };
+}
+
+/** Safe to show in the browser; anything else is offered as a download. */
+const VIEWABLE = /^(image\/(jpeg|png|webp)|audio\/(ogg|mpeg|mp4|aac|amr)|video\/mp4|application\/pdf)$/;
+
+/** A photo, voice note or file someone sent. Fetched from Meta when opened; Tylo One keeps no copy. */
+export async function getMessageMedia(messageId, actor, { requestMeta = {} } = {}) {
+  const msg = await getMessage(messageId);
+  const mediaId = msg?.direction === 'inbound' && msg.inbound?.media?.id;
+  if (!mediaId) throw notFound('File');
+  let file;
+  try {
+    file = await getWhatsAppProvider().downloadMedia(mediaId);
+  } catch (err) {
+    console.warn(`[whatsapp] media not fetched: ${err?.code || err?.message}`);
+    throw new PolicyViolation('MEDIA_UNAVAILABLE', 'WhatsApp no longer has this file. Ask the person to send it again.', { status: 404 });
+  }
+  await waAudit({
+    action: 'WHATSAPP.MEDIA.VIEW', actor, entityType: 'whatsapp_message', entityId: messageId, message: `Opened a received ${msg.type}`, requestMeta,
+  });
+  const mimeType = String(file.mimeType || msg.inbound.media.mimeType || '').split(';')[0].trim().toLowerCase();
+  const viewable = VIEWABLE.test(mimeType);
+  return { data: file.data, mimeType: viewable ? mimeType : 'application/octet-stream', viewable };
 }
 
 export async function revealConversationPhone(conversationId, actor, { reason = '', requestMeta = {} } = {}) {

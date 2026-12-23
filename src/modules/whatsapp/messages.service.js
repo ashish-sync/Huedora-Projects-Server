@@ -75,6 +75,10 @@ export function presentMessage(m) {
     template: m.template
       ? { name: m.template.name, language: m.template.language, category: m.template.category || '' }
       : null,
+    buttons: m.buttons || [],
+    /** Its text was deleted when the retention period in Settings ended. */
+    textDeleted: Boolean(m.textDeletedAt),
+    canRetry: ['failed', 'ambiguous'].includes(m.status) && Boolean(m.providerPayload),
     inbound: m.inbound || null,
     status: m.status,
     statusTimes: m.statusTimes || {},

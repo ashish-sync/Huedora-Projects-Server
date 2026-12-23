@@ -40,7 +40,7 @@ Tests: `node --test src/modules/whatsapp/*.test.js`; `vitest run src/features/wh
 - Billing: rate card, cost ledger from webhook pricing, monthly/campaign budgets with hard stop, Finance One export.
 
 ## Phase 4 — DPDP hardening and scale
-- Retention job (body redaction after `retentionDays`), erasure workflow (request → approve → crypto-shred/tombstone), data-principal access export, consent re-confirmation campaigns.
+- Erasure workflow (request → approve → crypto-shred/tombstone), data-principal access export, consent re-confirmation campaigns.
 - Optional field-level encryption of message bodies (AES-GCM, key from env/KMS).
 - BullMQ + Redis migration if ADR-003 thresholds are met; multi-number / multi-WABA; embedded signup.
 

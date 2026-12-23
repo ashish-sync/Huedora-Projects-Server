@@ -26,14 +26,14 @@ export const CAMP_WHATSAPP_TEMPLATES = Object.freeze({
     language: 'en',
     paramCount: 7,
     hasLinkButton: true,
-    body: '*New Camp Assigned*\n*Programme:* {{1}}\n*Doctor Name:* Dr. {{2}}\n*Clinic Date:* {{3}}\n*Clinic Timing:* {{4}}\n*Clinic Address:* {{5}}\n*Contact Person:* {{6}}\n*Contact Number:* {{7}}\n\nTell your coordinator if you cannot attend.',
+    body: '*New Camp Assigned*\n*Programme:* {{1}}\n*Doctor Name:* Dr. {{2}}\n*Clinic Date:* {{3}}\n*Clinic Timing:* {{4}}\n*Clinic Address:* {{5}}\n*Contact Person:* {{6}}\n*Contact Number:* {{7}}\n\nIf you cannot attend, tap *Cannot attend* and your coordinator will be told.',
   }),
   reminder: Object.freeze({
     name: 'camp_reminder',
     language: 'en',
     paramCount: 5,
     hasLinkButton: true,
-    body: '*Camp Reminder*\n*Doctor Name:* Dr. {{1}}\n*Clinic Date:* {{2}}\n*Clinic Timing:* {{3}}\n*Clinic Address:* {{4}}\n*Contact Number:* {{5}}\n\nPlease arrive on time.',
+    body: '*Camp Reminder*\n*Doctor Name:* Dr. {{1}}\n*Clinic Date:* {{2}}\n*Clinic Timing:* {{3}}\n*Clinic Address:* {{4}}\n*Contact Number:* {{5}}\n\nPlease arrive on time. If you cannot attend, tap *Cannot attend* and your coordinator will be told.',
   }),
   dayPlan: Object.freeze({
     name: 'camp_day_plan',
@@ -176,7 +176,7 @@ function lastTold(messages, camp, entry) {
   return messages
     .filter((m) => {
       const [kind, id, ...rest] = String(m.idempotencyKey).split('|');
-      return ['assigned', 'reminder', 'changed'].includes(kind) && id === String(camp._id) && rest.at(-1) === phone
+      return ['assigned', 'reminder', 'changed'].includes(kind) && !m.textDeletedAt && id === String(camp._id) && rest.at(-1) === phone
         && m.createdAt >= from && m.createdAt <= until;
     })
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0] || null;

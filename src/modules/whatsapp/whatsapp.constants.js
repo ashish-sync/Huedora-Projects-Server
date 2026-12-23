@@ -120,6 +120,12 @@ export const LIMITS = Object.freeze({
   MAX_SEND_ATTEMPTS: 5,
   WEBHOOK_MAX_ATTEMPTS: 8,
   LEASE_MS: 60_000,
+  MEDIA_MAX_BYTES: 20 * 1024 * 1024,
+});
+
+/** What WhatsApp allows on reply buttons and tap-to-choose lists. Longer ones are refused by Meta. */
+export const CHOICE_LIMITS = Object.freeze({
+  BUTTONS: 3, BUTTON: 20, BUTTON_BODY: 1024, ROWS: 10, ROW_TITLE: 24, ROW_DETAIL: 72, SECTION: 24, ID: 200,
 });
 
 /** Policy / validation error codes returned to callers. */

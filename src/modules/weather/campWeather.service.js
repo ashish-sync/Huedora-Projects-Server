@@ -15,9 +15,9 @@ import { isCampExecutedForPayout, isExecutionClosedOut } from '../campOps/campOp
 import { assertCampClientAccess, resolveCampClientScope } from '../campOps/campOps.clientAccess.js';
 import { applyAssignedUserAssignmentsToFilter } from '../campOps/clientMaster.programScope.js';
 import { isWeatherConfigured, WeatherApiError } from './weatherApi.client.js';
-import { getCachedForecast } from './weatherCache.js';
+import { getCachedForecast, readSavedForecasts } from './weatherCache.js';
 import { resolveCampWeatherLocation } from './weatherLocation.js';
-import { assessCampWeather } from './weatherRisk.js';
+import { assessCampWeather, campWindowHours } from './weatherRisk.js';
 
 export const MAX_WATCH_CAMPS = 1000;
 const FETCH_CONCURRENCY = 4;
@@ -249,6 +249,41 @@ export async function buildCampForecasts(user, opts = {}) {
     setupError: setupError ? setupError.message : '',
     truncated,
     rows,
+  };
+}
+
+/** Shown in red in Sab Theek above these; keep in step with weatherDisplay.js in the client. */
+const RAIN_CHANCE_LIMIT = 45;
+const RAINFALL_LIMIT_MM = 5;
+
+/**
+ * Weather worth warning about, for camps from today on, from forecasts already saved. It never calls
+ * WeatherAPI, so it is instant and costs nothing; a camp with no recent forecast simply has none.
+ * @returns {Promise<(camp: object) => { high: boolean, reason: string, advice: string } | null>}
+ */
+export async function savedCampWeather(camps, now = new Date()) {
+  const today = istTodayIso(now);
+  const dayOf = (camp) => String(camp.campDate || '').slice(0, 10);
+  const keyOf = (camp) => (dayOf(camp) >= today ? resolveCampWeatherLocation(camp)?.key : '') || '';
+  const coming = camps.filter(keyOf);
+  if (!coming.length) return () => null;
+  const windows = coming.map((camp) => campWindowHours(camp.startTime, camp.endTime));
+  const span = {
+    dates: coming.map(dayOf),
+    fromHour: Math.min(...windows.map((w) => w.fromHour)),
+    toHour: Math.max(...windows.map((w) => w.toHour)),
+  };
+  const forecasts = await readSavedForecasts(coming.map(keyOf), span, now.getTime()).catch(() => new Map());
+  return (camp) => {
+    const forecast = forecasts.get(keyOf(camp));
+    if (!forecast) return null;
+    const { risks, summary } = assessCampWeather(camp, forecast);
+    const worst = (risks || []).find((r) => r.level === 'high');
+    const rain = (risks || []).find((r) => r.type === 'rain' || r.type === 'heavy_rain');
+    const wet = Number(summary?.chanceOfRain) > RAIN_CHANCE_LIMIT || Number(summary?.precipMm) > RAINFALL_LIMIT_MM;
+    if (!worst && !wet) return null;
+    if (worst) return { high: true, reason: `${worst.label} expected`, advice: worst.advice };
+    return { high: false, reason: `${Math.round(Number(summary.chanceOfRain) || 0)}% chance of rain`, advice: rain?.advice || 'Confirm the venue is covered' };
   };
 }
 

@@ -50,6 +50,8 @@ export const GUEST_GUIDES = Object.freeze([
     'Client One shows your programme read-only. Overview has the summary and charts. Camps & Booking has the camp register (Camps) and, if switched on, Booking. User Base has your team’s camp request link. Incoming Docs has invoices and annexures from us; Outgoing Docs is where you upload purchase orders and other documents for us. Some sections appear only if your programme has them.'),
   guide('co-camps', 'client-one', 'See and export camps', 'camps register status export download period view filter report mis',
     'Open Camps & Booking, then Camps. Choose the period to see each camp and its status; press View for details. Use Export to download the camp data for that period.'),
+  guide('co-ask-zen', 'client-one', 'What you can ask Zen about your camps', 'zen ask live today status reached attention summary results month compare doctor city',
+    'Ask in your own words: “Show today’s camps live”, “Which camps need attention?”, “How are our camps doing this month?”, “Show my camps tomorrow in Pune”, or a doctor’s name or camp ID. Zen shows only the camps your login can see and cannot change anything.'),
   guide('co-booking', 'client-one', 'Book or rebook a camp', 'book booking rebook device schedule new camp',
     'If Booking is switched on, open Camps & Booking, then Booking, and press Book camp to choose a date and device slot. To move a camp, find it in Camps and press Rebook. Your team can also send new requests through the request link under User Base.'),
   guide('co-request-link', 'client-one', 'Camp request link for your team', 'request link user base share team form copy rotate',
@@ -96,7 +98,9 @@ export function buildGuestSystemPrompt(page, question = '') {
     `The person is outside the TYLO ONE team (${page === 'activity-form' ? 'a health worker at a camp' : 'a client'}). Help them use this page only.`,
     '',
     'Rules:',
-    '- You cannot see or look up any records, camps, invoices, people or statuses. If asked for one, say you cannot see records and name where on this page to look, or say to ask their TYLO ONE contact.',
+    page === 'client-one'
+      ? '- You were not given any records for this question. Zen answers camp questions itself when they are clear, so if asked about camps, suggest asking again with a date, city, doctor’s name or camp ID, for example “Show my camps tomorrow” or “Which camps need attention?”. For invoices, documents or people, name the section to open or say to ask their TYLO ONE contact.'
+      : '- You cannot see or look up any records, camps, invoices, people or statuses. If asked for one, say you cannot see records and name where on this page to look, or say to ask their TYLO ONE contact.',
     '- You cannot change anything. Explain the steps instead.',
     '- Follow the Guides below. Use the exact section and button names. Never invent screens, buttons, prices, dates or rules. If the guides do not cover it, say so and suggest asking their TYLO ONE contact.',
     '- Never describe TYLO ONE’s internal staff screens or how the team works internally.',
@@ -135,10 +139,11 @@ export async function verifyGuestPass(raw, resolvers) {
   if (!GUEST_PAGES[page] || !token || token.length > 2048) {
     throw new AppError('Open Zen from the page link you were sent.', 401, 'ZEN_GUEST_DENIED');
   }
+  let session;
   try {
-    await resolvers[page](token);
+    session = await resolvers[page](token);
   } catch {
     throw new AppError('This link is no longer active, so Zen is unavailable here.', 401, 'ZEN_GUEST_DENIED');
   }
-  return page;
+  return { page, session };
 }

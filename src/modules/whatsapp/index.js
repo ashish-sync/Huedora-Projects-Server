@@ -11,7 +11,7 @@ import { PURPOSE, MESSAGE_STATUS, WA_ERROR } from './whatsapp.constants.js';
 import {
   countOutbound, findMessageByWamid, getMessage, lastTeamSender, listDeliverableMessages, outboundMessageId,
 } from './messages.service.js';
-import { saveAssistantState } from './conversations.service.js';
+import { markWaiting, saveAssistantState, saveKnownAs } from './conversations.service.js';
 import { getSettings } from './whatsapp.model.js';
 import { findTemplate, presentTemplate } from './templates.service.js';
 
@@ -43,6 +43,8 @@ export const whatsapp = Object.freeze({
   findByWamid: findMessageByWamid,
   lastTeamSender,
   saveAssistantState,
+  markWaiting,
+  saveKnownAs,
 });
 
 export { PolicyViolation, PURPOSE, MESSAGE_STATUS, WA_ERROR };

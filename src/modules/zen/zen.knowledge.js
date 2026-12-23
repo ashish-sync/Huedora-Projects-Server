@@ -129,6 +129,14 @@ export const ZEN_GUIDES = Object.freeze([
     text: 'Sab Theek shows today’s camps that have an HCW: attendance (On Time, Late, Awaiting, Investigate), in-time selfie (uploaded, awaiting, missing) and exceptions (GPS Mismatch, GPS Unavailable, Irregular Punctuality, Missing In Selfie). Punctuality ratings are Consistent, Variable and Irregular. Filter by date range, open a camp from its row, and export the monitoring register to Excel for any range.',
   },
 
+  {
+    id: 'camp-ask-zen',
+    module: 'Sab Theek',
+    title: 'What you can ask Zen about camps',
+    words: 'zen camp intelligence attention risk live insights compare weather assistant ask brief glance',
+    text: 'When Zen opens it shows camps today, HCWs reached, camps needing attention and tomorrow’s camps with no HCW; tap a figure to see the camps. You can also ask:\n• Which camps need attention? (each with the reason and what to do next)\n• Show today’s camps live, or Which HCWs have not reached yet?\n• How are our camps doing this month? (compared with the same days last month)\n• Which camps have weather risk?\nAdd a client, city or dates to narrow it. You see only the camps you have access to, and Zen never changes anything. Clients can ask the same about their own camps in Client One and on WhatsApp.',
+  },
+
   // ---- Finance One
   {
     id: 'finance-billing',
@@ -258,6 +266,13 @@ export const ZEN_GUIDES = Object.freeze([
     title: 'Email Centre and Client MIS',
     words: 'email centre emails notification rules templates settings activity client mis report to client schedule pause send test',
     text: 'Email Centre (admins) has tabs: Overview, Activity (every email sent, with clear and delete), Client MIS, Notification rules (an on/off switch for every email), Templates (with preview and restore) and Settings. Client MIS sends each client a camp report on chosen days: choose the client, recipients and Excel rows, Preview, Send test to me, then Turn on; Pause stops it and Sending history shows what went. Routine reminders go by WhatsApp rather than email.',
+  },
+  {
+    id: 'zen-voice',
+    module: 'Zen Voice',
+    title: 'Turn text into speech with Zen Voice',
+    words: 'zen voice text to speech audio hinglish aditi arjun speed wav listen download',
+    text: 'Zen Voice reads text aloud in Hinglish or Indian English. Choose a voice, type or paste the text, set the speed and press play. It makes one audio at a time, on Tylo’s own server.',
   },
   {
     id: 'whatsapp-centre',

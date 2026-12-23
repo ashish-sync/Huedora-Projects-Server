@@ -29,10 +29,10 @@ export function readMessages(markdown) {
 }
 
 function buttonsOf({ link, quickReply }, site) {
-  if (quickReply) return [{ type: 'QUICK_REPLY', text: quickReply }];
-  if (!link) return [];
+  const replies = quickReply ? [{ type: 'QUICK_REPLY', text: quickReply }] : [];
+  if (!link) return replies;
   const url = link[1].replace(PLACEHOLDER, site);
-  return [{ type: 'URL', text: link[0], url, ...(url.includes('{{1}}') ? { example: [url.replace('{{1}}', 'abc123')] } : {}) }];
+  return [{ type: 'URL', text: link[0], url, ...(url.includes('{{1}}') ? { example: [url.replace('{{1}}', 'abc123')] } : {}) }, ...replies];
 }
 
 export function toMetaTemplate({ name, body, samples, ...rest }, site) {

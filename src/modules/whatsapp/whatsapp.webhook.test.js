@@ -120,8 +120,15 @@ test('webhook processing', async (t) => {
     await deliverWebhook(metaPayload({ messages: [inboundText({ id: 'wamid.S2', text: 'START' })] }));
     wa = await findWaContactByPhone('919876543210');
     assert.equal(wa.optedOut, false);
+    // Sent again by someone already opted out or in: no second confirmation.
+    await deliverWebhook(metaPayload({ messages: [inboundText({ id: 'wamid.S3', text: 'STOP' })] }));
+    await deliverWebhook(metaPayload({ messages: [inboundText({ id: 'wamid.S4', text: 'STOP' })] }));
     await dispatchDue();
-    assert.equal(world.provider.sent.length, 1);
+    const texts = world.provider.sent.map((s) => s.payload.text.body);
+    assert.equal(texts.length, 4);
+    assert.match(texts[0], /not get any more updates.*\n\nSend \*START\*/);
+    assert.match(texts[2], /now get updates.*\n\nSend \*STOP\*/);
+    assert.equal(texts[3], texts[0]);
   });
 
   await bothBackends(t, 'statuses only move forward; replays and lower ranks keep timestamps', async (backend) => {

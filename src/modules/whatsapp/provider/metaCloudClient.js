@@ -5,8 +5,10 @@
  *   sendMessage(payload) → { wamid, contactWaId, raw }
  *   listTemplates({ limit, after }) → { templates, nextCursor }
  *   markRead(wamid) → { ok }
+ *   downloadMedia(mediaId) → { data, mimeType }
  */
 import { getWhatsAppConfig } from '../whatsapp.config.js';
+import { LIMITS } from '../whatsapp.constants.js';
 import { ProviderError, classifyMetaError, classifyNetworkError } from './errors.js';
 
 export function createMetaCloudClient(overrides = {}) {
@@ -83,6 +85,24 @@ export function createMetaCloudClient(overrides = {}) {
       if (after) qs.set('after', after);
       const raw = await call('GET', `${cfg.wabaId}/message_templates?${qs}`);
       return { templates: raw?.data || [], nextCursor: raw?.paging?.next ? raw?.paging?.cursors?.after || '' : '' };
+    },
+    async downloadMedia(mediaId) {
+      assertConfigured();
+      const info = await call('GET', encodeURIComponent(mediaId));
+      const url = new URL(String(info?.url || ''));
+      // Our key goes with this request, so only ever to Meta's own file servers.
+      if (url.protocol !== 'https:' || !/(^|\.)(fbsbx\.com|facebook\.com|whatsapp\.net)$/.test(url.hostname)) {
+        throw new ProviderError('Unexpected media address', { kind: 'permanent', code: 'MEDIA_URL' });
+      }
+      const tooBig = () => new ProviderError('File is too large', { kind: 'permanent', code: 'MEDIA_SIZE' });
+      if (Number(info.file_size) > LIMITS.MEDIA_MAX_BYTES) throw tooBig();
+      const res = await fetchImpl(url.href, {
+        headers: { Authorization: `Bearer ${cfg.accessToken}` }, redirect: 'error', signal: AbortSignal.timeout(cfg.requestTimeoutMs),
+      });
+      if (!res.ok) throw new ProviderError(`Media download failed (HTTP ${res.status})`, { kind: 'permanent', code: String(res.status) });
+      const data = Buffer.from(await res.arrayBuffer());
+      if (data.length > LIMITS.MEDIA_MAX_BYTES) throw tooBig();
+      return { data, mimeType: String(info.mime_type || '') };
     },
     async markRead(wamid) {
       assertConfigured();

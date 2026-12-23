@@ -14,9 +14,11 @@ import {
   zenProvider,
 } from './zen.service.js';
 import { prepareZenAnswer } from './zen.answer.js';
-import { createStreamUnmasker } from './zen.mask.js';
+import { resolveQuestion } from './skills/index.js';
+import { createMasker, createStreamUnmasker, loadNameIndex } from './zen.mask.js';
 import { findGuides } from './zen.knowledge.js';
 import { buildGuestSystemPrompt, guestGuideAnswer, verifyGuestPass } from './zen.guest.js';
+import { staffCampBrief } from './zen.brief.js';
 
 /** The AI is busy, slow or unreachable (not a cancel, a bad question or a blocked prompt). */
 const AI_OUTAGE = new Set(['AI_RATE_LIMITED', 'AI_PROVIDER_ERROR', 'AI_TIMEOUT', 'AI_REQUEST_FAILED', 'AI_EMPTY_RESPONSE']);
@@ -58,6 +60,27 @@ router.get('/status', authenticate, (_req, res) => {
     },
   });
 });
+
+const zenBriefLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `zen-brief:${req.user?._id || req.ip || 'anon'}`,
+  message: { error: { code: 'RATE_LIMIT', message: 'Please wait a minute and try again.' } },
+});
+
+/** GET /api/v1/zen/brief: today's camps at a glance, for the screen Zen opens with. Null without camp access. */
+router.get(
+  '/brief',
+  authenticate,
+  requirePermission(...Object.values(PERMISSIONS)),
+  zenBriefLimiter,
+  asyncHandler(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data: await staffCampBrief({ user: req.user }) });
+  }),
+);
 
 /**
  * POST /api/v1/zen/chat
@@ -236,7 +259,7 @@ router.post(
 /* Client One. No staff sign-in; the page's own link or PIN session.   */
 /* ------------------------------------------------------------------ */
 
-/** Loaded only when a guest asks, so staff Zen stays light. */
+/** Loaded only when a guest asks, so staff Zen stays light. What a resolver returns is that page's session. */
 export const guestResolvers = {
   'request-form': async (token) => {
     const { resolveProgramByRequestToken } = await import('../campOps/campRequestForm.service.js');
@@ -250,15 +273,21 @@ export const guestResolvers = {
     const { verifyClientOneSessionToken, resolveClientOneSessionAccess } = await import('../clientOne/clientOne.service.js');
     const access = await resolveClientOneSessionAccess(verifyClientOneSessionToken(token));
     if (!access || access.isActive === false || access.revokedAt) throw new Error('inactive');
+    const member = access.sessionMember || null;
+    // Same rule as Client One itself: no camp data until a first password is changed. Help still works.
+    return member?.mustChangePassword && !access.isPreview ? null : { access, member };
   },
 };
 
+const isClientOnePass = (req) => String(req.get('x-zen-pass') || '').startsWith('client-one ');
+
 const zenGuestLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: env.isProd ? 8 : 60,
+  // A client's office shares one address and asks about camps, which costs no AI
+  max: (req) => (env.isProd ? (isClientOnePass(req) ? 30 : 8) : 60),
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => `zen-guest:${req.ip || 'anon'}`,
+  keyGenerator: (req) => `zen-guest:${isClientOnePass(req) ? 'client-one:' : ''}${req.ip || 'anon'}`,
   message: {
     error: { code: 'AI_RATE_LIMITED', message: 'You are sending messages too quickly. Wait a minute and try again.' },
   },
@@ -270,18 +299,32 @@ router.get('/guest/status', zenGuestLimiter, (_req, res) => {
   res.json({ data: { enabled, mode: enabled ? 'live' : 'preview', voiceInput: false } });
 });
 
+/** GET /api/v1/zen/guest/brief: a client's own camps at a glance. Null on the other outside pages. */
+router.get(
+  '/guest/brief',
+  zenBriefLimiter,
+  asyncHandler(async (req, res) => {
+    const { page, session } = await verifyGuestPass(req.get('x-zen-pass'), guestResolvers);
+    res.setHeader('Cache-Control', 'no-store');
+    if (page !== 'client-one' || !session?.access) return res.json({ data: null });
+    const { clientCampBrief } = await import('./zen.client.js');
+    return res.json({ data: await clientCampBrief({ session }) });
+  }),
+);
+
 /**
  * POST /api/v1/zen/guest/chat
  * Header X-Zen-Pass: "request-form <link token>" | "activity-form <link token>" | "client-one <session token>"
- * Body and response as /chat. Answers come only from the page's guides; nothing is looked up.
+ * Body and response as /chat. On Client One, questions about camps are answered from the client's own
+ * camps (zen.client.js), without AI. Everything else comes only from the page's guides.
  */
 router.post(
   '/guest/chat',
   zenGuestLimiter,
   asyncHandler(async (req, res) => {
-    const page = await verifyGuestPass(req.get('x-zen-pass'), guestResolvers);
-    const { messages } = parseZenChatRequest(req.body);
-    const question = messages[messages.length - 1].content;
+    const { page, session } = await verifyGuestPass(req.get('x-zen-pass'), guestResolvers);
+    const { messages: sent } = parseZenChatRequest(req.body);
+    const question = sent[sent.length - 1].content;
     const context = { module: page, pageId: page };
     const replyId = `zen-${randomUUID()}`;
     const startedAt = Date.now();
@@ -309,19 +352,41 @@ router.post(
 
     let result = 'SUCCESS';
     let source = 'ai';
-    if (!isZenAiEnabled()) {
+    let data = null;
+    // What the AI may see. Client One answers hold camp details, so there only the question goes, names hidden.
+    let messages = sent;
+    let masker = null;
+    if (page === 'client-one' && session?.access) {
+      try {
+        const { answerClientQuestion } = await import('./zen.client.js');
+        data = await answerClientQuestion({ question: resolveQuestion(sent), session });
+      } catch (err) {
+        console.warn(`[zen] client answer failed: ${err?.message || err}`);
+        data = { text: 'I couldn’t look that up right now. Please try again in a moment, or open Camps.', card: null, failed: true };
+      }
+      masker = data || !isZenAiEnabled() ? null : await loadNameIndex().then(createMasker).catch(() => null);
+      messages = masker ? [{ role: 'user', content: masker.mask(question) }] : null;
+    }
+    if (data) {
+      source = 'data';
+      if (data.failed) result = 'FAILURE';
+      writeLine({ type: 'done', id: replyId, text: data.text, card: data.card || null, source: 'data', createdAt: new Date().toISOString() });
+      res.end();
+    } else if (!isZenAiEnabled() || !messages) {
       source = 'guide';
       finishWithGuide(false);
     } else {
       try {
+        const names = masker ? createStreamUnmasker(masker, (text) => writeLine({ type: 'delta', text })) : null;
         const reply = await streamZenReply({
           messages,
           context,
           systemPrompt: (q) => buildGuestSystemPrompt(page, q),
           signal: controller.signal,
-          onDelta: (text) => writeLine({ type: 'delta', text }),
+          onDelta: names ? names.push : (text) => writeLine({ type: 'delta', text }),
         });
-        writeLine({ type: 'done', id: replyId, text: reply.text, createdAt: new Date().toISOString() });
+        names?.flush();
+        writeLine({ type: 'done', id: replyId, text: masker ? masker.unmask(reply.text) : reply.text, createdAt: new Date().toISOString() });
         res.end();
       } catch (err) {
         if (err?.cancelled) {

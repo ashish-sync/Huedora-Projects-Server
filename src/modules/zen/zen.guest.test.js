@@ -136,7 +136,7 @@ test('the guest prompt never carries staff modules or data', () => {
 });
 
 test('a pass must name a known page and a link that still works', async () => {
-  assert.equal(await verifyGuestPass(`client-one ${GOOD}`, guestResolvers), 'client-one');
+  assert.equal((await verifyGuestPass(`client-one ${GOOD}`, guestResolvers)).page, 'client-one');
   for (const bad of ['', 'client-one', `staff ${GOOD}`, 'request-form wrong', `activity-form ${'x'.repeat(3000)}`]) {
     await assert.rejects(verifyGuestPass(bad, guestResolvers), (err) => err.status === 401);
   }

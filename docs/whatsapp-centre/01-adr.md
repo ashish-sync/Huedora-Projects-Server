@@ -118,7 +118,7 @@ Index specs live in `whatsapp/whatsapp.indexes.js` (pure data, no imports) and a
 | Masking | APIs return masked numbers (`+91 98•••••210`) unless the caller has `whatsapp:pii`. Revealing a full number is an audited action. |
 | Single copy of the number | Only `whatsapp_contacts` holds the full number. Message rows store `phoneMasked`; the transient `providerPayload.to` is dropped once Meta accepts (or on a permanent failure). Raw webhook bodies are kept for replay and fall under the Phase 2 retention job. |
 | Pseudonymous lookup | `phoneHash` = HMAC-SHA256(`WHATSAPP_PII_PEPPER`, E.164) for joins and suppression; survives erasure. |
-| Retention | Message bodies older than `retentionDays` (default 180) are redacted by a job (Phase 4); metadata (status, cost) is kept for billing/audit. |
+| Retention | Message bodies older than `retentionDays` (default 180) are deleted by the upkeep job (`engine/upkeep.js`); metadata (status, cost) is kept for billing/audit. |
 | Erasure | Erasure request ⇒ redact bodies/media, null the phone, keep `phoneHash` tombstone + opt-out so the person is never messaged again (Phase 4 workflow; data model ready in Phase 1: `erasedAt`). |
 | Accountability | Every send, block, consent change, reveal, settings change → `audit_logs` (module `whatsapp`). |
 | Security | Secrets only in env; webhook signature fail-closed; no PII in URLs or logs (phones are masked in log lines). |

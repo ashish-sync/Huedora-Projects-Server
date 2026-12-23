@@ -211,7 +211,7 @@ test('messages submitted to Meta match what the code sends', () => {
     assert.equal(byName.get(name).body, consent.components[0].text);
   }
   const meta = toMetaTemplate(byName.get('camp_assigned'), 'https://live.example');
-  assert.deepEqual(meta.components[1].buttons, [{ type: 'URL', text: 'Open camp', url: 'https://live.example/e/{{1}}', example: ['https://live.example/e/abc123'] }]);
+  assert.deepEqual(meta.components[1].buttons, [{ type: 'URL', text: 'Open camp', url: 'https://live.example/e/{{1}}', example: ['https://live.example/e/abc123'] }, { type: 'QUICK_REPLY', text: 'Cannot attend' }]);
 });
 
 test('when a message is due', () => {
