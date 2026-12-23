@@ -8,12 +8,36 @@
 import { sendMessage, previewRecipient } from './engine/messagingEngine.js';
 import { PolicyViolation } from './engine/policy.js';
 import { PURPOSE, MESSAGE_STATUS, WA_ERROR } from './whatsapp.constants.js';
-import { getMessage } from './messages.service.js';
+import { countOutbound, getMessage, listDeliverableMessages, outboundMessageId } from './messages.service.js';
+import { saveAssistantState } from './conversations.service.js';
+import { getSettings } from './whatsapp.model.js';
+import { findTemplate, presentTemplate } from './templates.service.js';
+
+/** The message a system caller already created with this key, if any. */
+function findSystemMessage({ sourceModule, idempotencyKey }) {
+  return getMessage(outboundMessageId({ sourceModule, actorScope: 'system', idempotencyKey }));
+}
+
+/** True when sending is on and Meta has approved this template, not as marketing, with this many values. */
+async function isTemplateReady({ name, language, paramCount }) {
+  if (!(await getSettings())?.enabled) return false;
+  const row = await findTemplate(name, language);
+  return Boolean(row)
+    && presentTemplate(row).usable
+    && row.category !== 'MARKETING'
+    && row.analysis.bodyParamCount === paramCount
+    && !row.analysis.headerParamCount;
+}
 
 export const whatsapp = Object.freeze({
   sendMessage,
   previewRecipient,
   getMessage,
+  findSystemMessage,
+  listDeliverableMessages,
+  isTemplateReady,
+  countOutbound,
+  saveAssistantState,
 });
 
 export { PolicyViolation, PURPOSE, MESSAGE_STATUS, WA_ERROR };

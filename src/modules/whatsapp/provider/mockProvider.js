@@ -42,6 +42,17 @@ const DEFAULT_TEMPLATES = [
     category: 'MARKETING',
     components: [{ type: 'BODY', text: 'Hi {{1}}, our new health camp programme starts soon.' }],
   },
+  {
+    id: 'mock-tpl-4',
+    name: 'camp_consent_link',
+    language: 'en',
+    status: 'APPROVED',
+    category: 'UTILITY',
+    components: [{
+      type: 'BODY',
+      text: 'A health camp needs your consent: {{1}}. Please read the details and respond here: {{2}}. If you do not know about this camp, please ignore this message.',
+    }],
+  },
 ];
 
 export function createMockProvider({ templates = DEFAULT_TEMPLATES, latencyMs = 0 } = {}) {

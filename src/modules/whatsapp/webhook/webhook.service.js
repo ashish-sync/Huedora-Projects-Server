@@ -238,10 +238,12 @@ export async function handleInbound(ev, settings) {
 
   await touchInbound(conversation._id, { at: ev.at, wamid: ev.wamid, previewText: ev.content.text });
 
+  let consentKeyword = false;
   const keyword = normalizeKeyword(ev.content.text);
   if (keyword && ['text', 'button', 'interactive'].includes(ev.content.type)) {
     const optOut = (settings.optOutKeywords || []).map(normalizeKeyword);
     const optIn = (settings.optInKeywords || []).map(normalizeKeyword);
+    consentKeyword = optOut.includes(keyword) || (optIn.includes(keyword) && waContact.optedOut);
     if (optOut.includes(keyword) && !waContact.optedOut) {
       await recordOptOut({ waContactId: waContact._id, source: 'inbound_keyword', reason: `Keyword "${keyword}"` });
       await waAudit({
@@ -262,6 +264,17 @@ export async function handleInbound(ev, settings) {
         message: `Opted back in by keyword from ${maskPhone(phoneE164)}`,
         source: 'API',
       });
+    }
+  }
+  if (settings.enabled && !consentKeyword) {
+    // The message is already stored for the team, so a failed answer must not fail the webhook.
+    try {
+      const { answerOnWhatsApp } = await import('../../zen/zen.whatsapp.js');
+      await answerOnWhatsApp({
+        wamid: ev.wamid, at: ev.at, type: ev.content.type, input: ev.content.text, phoneE164, waContactId: waContact._id, conversation,
+      });
+    } catch (err) {
+      console.error('[zen-whatsapp] no reply sent:', err?.code || err?.message);
     }
   }
   return 'stored';

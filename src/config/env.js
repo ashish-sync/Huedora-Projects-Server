@@ -137,6 +137,10 @@ export const env = {
   weatherForecastDays: Math.min(14, Math.max(1, Number(process.env.WEATHER_FORECAST_DAYS || 3) || 3)),
   /** Weather-risk alerts to coordinators. Off until switched on at the server. */
   weatherAlertsEnabled: String(process.env.WEATHER_ALERTS_ENABLED || 'false').toLowerCase() === 'true',
+  /** WhatsApp camp details and reminders to the assigned HCW. Off until switched on at the server. */
+  campWhatsAppEnabled: String(process.env.CAMP_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
+  /** Zen answers clients' field persons on WhatsApp about their own camps. Off until switched on. */
+  zenWhatsAppEnabled: String(process.env.ZEN_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
   /** Safety cap on WeatherAPI calls per day (IST), across forecasts and sweeps. */
   weatherDailyCallLimit: Math.max(10, Number(process.env.WEATHER_DAILY_CALL_LIMIT || 2000) || 2000),
   /** When false, Manual Paste stays deterministic-only even if a key is present. */

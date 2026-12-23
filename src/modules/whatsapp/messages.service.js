@@ -2,7 +2,7 @@
  * Message read helpers and API projection (PII masked unless the viewer has whatsapp:pii).
  */
 import { WA_COLLECTIONS } from './whatsapp.constants.js';
-import { findById, findMany } from './whatsapp.atomic.js';
+import { countWhere, findById, findMany } from './whatsapp.atomic.js';
 import { sha256Hex } from './phone.js';
 
 export function outboundMessageId({ sourceModule, actorScope, idempotencyKey }) {
@@ -15,6 +15,26 @@ export function inboundMessageId(wamid) {
 
 export function getMessage(id) {
   return findById(WA_COLLECTIONS.MESSAGES, id);
+}
+
+/** Outbound messages about these records that were not refused, cancelled or failed. */
+export async function listDeliverableMessages({ sourceModule, sourceRefs = [] }) {
+  if (!sourceRefs.length) return [];
+  const { data } = await findMany(WA_COLLECTIONS.MESSAGES, {
+    sourceModule, sourceRef: { $in: sourceRefs }, status: { $nin: ['blocked', 'cancelled', 'failed'] },
+  }, { limit: null, withTotal: false });
+  return data;
+}
+
+/** Outbound messages in one conversation since a time, by one module or by people (not the system). */
+export function countOutbound({ conversationId, since, sourceModule = '', byTeam = false }) {
+  return countWhere(WA_COLLECTIONS.MESSAGES, {
+    conversationId,
+    direction: 'outbound',
+    createdAt: { $gte: since },
+    ...(sourceModule ? { sourceModule } : {}),
+    ...(byTeam ? { createdBy: { $ne: null } } : {}),
+  });
 }
 
 export function listThreadMessages(conversationId, { before = null, limit = 50 } = {}) {

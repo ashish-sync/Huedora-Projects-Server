@@ -1,0 +1,93 @@
+/**
+ * Submits the WhatsApp messages in docs/whatsapp-centre/04-messages-for-approval.md to Meta.
+ * Without --send it only shows what would be submitted. Messages already at Meta are skipped.
+ *
+ *   node scripts/submit-whatsapp-templates.mjs --site https://live-address           (check)
+ *   node scripts/submit-whatsapp-templates.mjs --site https://live-address --send    (submit)
+ *   add --all for the second group too
+ *
+ * Needs WHATSAPP_ACCESS_TOKEN and WHATSAPP_WABA_ID in the server .env to submit.
+ */
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+
+const PLACEHOLDER = 'https://YOUR-TYLO-ONE-ADDRESS';
+const root = new URL('../', import.meta.url);
+
+/** Reads name, wording and samples of each message; `first` marks the "Submit first" group. */
+export function readMessages(markdown) {
+  return markdown.replace(/\r\n/g, '\n').split(/^## /m).slice(1).flatMap((group) => group.split(/^### /m).slice(1).map((part) => ({
+    name: /`([a-z0-9_]+)`/.exec(part)[1],
+    body: /```text\n([\s\S]+?)\n```/.exec(part)[1],
+    samples: [...part.slice(part.indexOf('Samples:')).matchAll(/^\d+\. (.+)$/gm)].map((m) => m[1]),
+    first: group.startsWith('Submit first'),
+  })));
+}
+
+export function toMetaTemplate({ name, body, samples }, site) {
+  return {
+    name,
+    language: 'en',
+    category: 'UTILITY',
+    components: [{ type: 'BODY', text: body, example: { body_text: [samples.map((s) => s.replace(PLACEHOLDER, site))] } }],
+  };
+}
+
+async function main() {
+  dotenv.config({ path: fileURLToPath(new URL('.env', root)), quiet: true });
+  const args = process.argv.slice(2);
+  const site = (args.includes('--site') ? args[args.indexOf('--site') + 1] || '' : '').replace(/\/+$/, '');
+  if (!/^https:\/\/[^\s/]+\.[^\s/]+$/.test(site)) throw new Error('Give the live address, for example: --site https://app.example.com');
+  const markdown = fs.readFileSync(new URL('docs/whatsapp-centre/04-messages-for-approval.md', root), 'utf8');
+  const templates = readMessages(markdown).filter((m) => m.first || args.includes('--all')).map((m) => toMetaTemplate(m, site));
+
+  if (!args.includes('--send')) {
+    for (const t of templates) console.log(`${t.name}\n  ${t.components[0].text}\n  Samples: ${t.components[0].example.body_text[0].join(' | ')}\n`);
+    console.log(`${templates.length} messages ready. Nothing was submitted. Add --send to submit.`);
+    return;
+  }
+
+  const { WHATSAPP_ACCESS_TOKEN: token, WHATSAPP_WABA_ID: waba, WHATSAPP_GRAPH_VERSION: version = 'v23.0' } = process.env;
+  if (!token || !waba) throw new Error('Set WHATSAPP_ACCESS_TOKEN and WHATSAPP_WABA_ID in the server .env first');
+  const call = async (method, query = '', body) => {
+    const res = await fetch(`https://graph.facebook.com/${version}/${waba}/message_templates${query}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.error) throw new Error(json.error?.error_user_msg || json.error?.message || `Meta answered ${res.status}`);
+    return json;
+  };
+
+  const existing = new Map();
+  for (let after = ''; ;) {
+    const page = await call('GET', `?limit=100&fields=name,language,status,category${after ? `&after=${encodeURIComponent(after)}` : ''}`);
+    for (const t of page.data || []) if (t.language === 'en') existing.set(t.name, t);
+    after = page.paging?.next ? page.paging.cursors?.after : '';
+    if (!after) break;
+  }
+  for (const t of templates) {
+    const old = existing.get(t.name);
+    if (old) {
+      console.log(`${t.name}: already at Meta (${old.status}, ${old.category})`);
+      continue;
+    }
+    try {
+      const made = await call('POST', '', t);
+      console.log(`${t.name}: submitted (${made.status}, ${made.category})`);
+    } catch (err) {
+      process.exitCode = 1;
+      console.log(`${t.name}: not submitted. ${err.message}`);
+    }
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(err.message);
+    process.exitCode = 1;
+  });
+}

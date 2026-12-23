@@ -1,0 +1,32 @@
+# Zen on WhatsApp
+
+A client's field person sends "Hi" to the WhatsApp Centre number and checks their own camps. Code: `src/modules/zen/zen.whatsapp.js`. No Meta template is needed, because they write first.
+
+## Who can ask
+
+The sender's WhatsApp number must be in one of these:
+
+- **Client One User Base** (active member). They see the camps their Client One login shows, including the region and city limits and the Visibility Matrix.
+- **SPOC number in Client Master.** They see the whole programme.
+
+Anyone else who sends a greeting is told the number is not registered. If a programme's Client One access is switched off, Zen gives nothing for it.
+
+## What they can do
+
+- "Hi" or "Menu": camps from yesterday to the next 7 days, numbered
+- A number: status, healthcare worker and number, GPS selfie, in and out time, patients screened
+- A doctor's name, camp ID or date (15-01, 15 jan, today, aaj, kal): finds camps from 45 days back to 90 days ahead
+- "Selfie aaya kya", "HCW kaun hai": answers for the camp just viewed, or today's only camp
+- "0", "coordinator", or any request to cancel, reschedule or change a camp: alerts the client's coordinators in Tylo One, with a link to the conversation
+
+Zen only reads. It never sends the selfie photo or any patient details. It uses fixed replies in English, not AI, and understands common Hindi and Hinglish words.
+
+## When Zen stays silent
+
+- For 2 hours after a colleague writes in the conversation or the coordinator is asked for, unless the person sends "Hi" or "Menu"
+- For "ok" and "thanks", photos and voice notes, and STOP
+- After 40 replies to one person in an hour
+
+## Switching on
+
+Set the `WHATSAPP_*` keys, turn sending on in WhatsApp Centre, then set `ZEN_WHATSAPP_ENABLED=true` on the server and restart. Coordinators need WhatsApp Centre access to reply. Each number gets 1,000 free replies a month; after that Meta charges for them.

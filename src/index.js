@@ -633,6 +633,9 @@ async function main() {
     import('./modules/weather/weatherAlerts.js')
       .then(({ startWeatherSweep }) => startWeatherSweep())
       .catch((err) => console.warn('[weather] failed to start:', err?.message || err));
+    import('./modules/campOps/campWhatsAppAlerts.js')
+      .then(({ startCampWhatsAppAlerts }) => startCampWhatsAppAlerts())
+      .catch((err) => console.warn('[camp-whatsapp] failed to start:', err?.message || err));
     import('./modules/notifications/notificationArchive.js')
       .then(({ archiveExpiredNotifications }) => {
         const run = () =>

@@ -42,6 +42,11 @@ function preview(text) {
   return String(text || '').replace(/\s+/g, ' ').trim().slice(0, 140);
 }
 
+/** What Zen last showed this person, so "1" or "status" means the right camp. */
+export function saveAssistantState(conversationId, zen) {
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { zen } });
+}
+
 export function touchOutbound(conversationId, { at, previewText }) {
   return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, {
     set: { lastMessageAt: at, lastMessagePreview: preview(previewText), lastDirection: 'outbound' },

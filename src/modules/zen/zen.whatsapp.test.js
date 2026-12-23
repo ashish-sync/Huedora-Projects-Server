@@ -1,0 +1,170 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { env } from '../../config/env.js';
+import { CampOpsCamp, CampOpsClientMaster } from '../campOps/campOps.model.js';
+import { ClientOneAccess, ClientOneMember } from '../clientOne/clientOne.model.js';
+import { Notification } from '../notifications/notification.model.js';
+import { searchCamps } from './zen.whatsapp.js';
+import { User } from '../users/user.model.js';
+import { bothBackends, freshWorld, inboundText, metaPayload, stopBackends, userActor } from '../whatsapp/testing/harness.js';
+import { sendMessage } from '../whatsapp/engine/messagingEngine.js';
+import { persistWebhookEvent, processWebhookEventById } from '../whatsapp/webhook/webhook.service.js';
+import { findMany } from '../whatsapp/whatsapp.atomic.js';
+import { updateSettings } from '../whatsapp/whatsapp.model.js';
+
+const START = Date.parse('2027-01-12T10:30:00+05:30');
+mock.timers.enable({ apis: ['Date'], now: START });
+test.before(() => { env.zenWhatsAppEnabled = true; });
+test.after(async () => {
+  env.zenWhatsAppEnabled = false;
+  mock.timers.reset();
+  await stopBackends();
+});
+
+const TERRITORY = '9820000001';
+const SPOC = '9820000002';
+const STRANGER = '9820000009';
+let clock;
+let n = 0;
+
+/** Send Zen a message and return the reply, or null when Zen stays silent. */
+async function say(from, text, { minutes = 1, extra = {} } = {}) {
+  clock += minutes * 60_000;
+  mock.timers.setTime(clock);
+  n += 1;
+  const payload = metaPayload({ messages: [{ ...inboundText({ from: `91${from}`, id: `wamid.Z${n}`, text, ts: Math.floor(clock / 1000) }), ...extra }] });
+  const { id } = await persistWebhookEvent(Buffer.from(JSON.stringify(payload)), payload);
+  await processWebhookEventById(id);
+  const { data } = await findMany('whatsapp_messages', { sourceModule: 'zen', idempotencyKey: `reply:wamid.Z${n}` }, { limit: 5 });
+  assert.ok(data.length <= 1);
+  return data[0]?.renderedBody || null;
+}
+
+const camp = (over) => CampOpsCamp.create({
+  clientId: 'c1', clientName: 'Demo Pharma', campaignType: 'Bone Health', campaignName: 'BMD', city: 'Pune', state: 'Maharashtra',
+  campDate: '2027-01-12', startTime: '10:00', status: 'approved', lifecycleStage: 'execution', assignmentStatus: 'Assigned',
+  assignmentDecision: 'assign', isDeleted: false, campAddress: '12 MG Road', ...over,
+});
+
+async function world(backend = 'file') {
+  clock = START;
+  mock.timers.setTime(clock);
+  await freshWorld(backend);
+  await User.create({ email: 'coord@tylo.test', fullName: 'Coord', isActive: true, isDeleted: false });
+  const master = await CampOpsClientMaster.create({
+    clientId: 'c1', clientName: 'Demo Pharma', programName: 'Bone Health', campName: 'BMD', isActive: true, isDeleted: false,
+    spocName: 'Meera Nair', spocNumber: '+91 98200 00002', assignedUserEmails: ['coord@tylo.test'],
+  });
+  const access = await ClientOneAccess.create({
+    clientMasterId: master._id, clientId: 'c1', clientName: 'Demo Pharma', programName: 'Bone Health', campName: 'BMD', accessId: 'A1', isActive: true,
+  });
+  const member = await ClientOneMember.create({
+    clientMasterId: master._id, clientId: 'c1', accessId: 'A1', fullName: 'vikram shah', mobile: TERRITORY, level: 'territory', locations: ['Pune'], status: 'active',
+  });
+  await camp({ campId: 'BMD-0101', doctorName: 'Rao', hcwName: 'asha patil', hcwContact: '9876543210', inTime: '10:02',
+    selfieReceipts: [{ type: 'in', receivedAt: '2027-01-12T04:32:00.000Z' }] });
+  await camp({ campId: 'BMD-0102', doctorName: 'Dr. Mehta', campDate: '2027-01-13', hcwName: '', assignmentStatus: 'Pending', assignmentDecision: '' });
+  await camp({ campId: 'BMD-0103', doctorName: 'Iyer', campDate: '2027-02-20', hcwName: 'Neha', hcwContact: '9876500000' });
+  await camp({ campId: 'BMD-0104', doctorName: 'Kulkarni', city: 'Nagpur' });
+  await camp({ campId: 'OTH-0001', doctorName: 'Secret', clientId: 'c2', clientName: 'Other Pharma' });
+  return { master, access, member };
+}
+
+test('a field person says Hi, picks a camp and asks about others', (t) => bothBackends(t, 'conversation', async (backend) => {
+  await world(backend);
+  const list = await say(TERRITORY, 'Hi');
+  assert.match(list, /^Hello Vikram Shah, I am Zen, the Tylo assistant\.\nYour camps:\n1\. Today, 10:00 AM, Dr\. Rao, Pune\n2\. Tomorrow, 10:00 AM, Dr\. Mehta, Pune\n\n/);
+  assert.doesNotMatch(list, /Kulkarni|Secret/);
+
+  const rao = await say(TERRITORY, '1');
+  assert.match(rao, /Camp ID: BMD-0101\nAddress: 12 MG Road\n\nStatus: \*Healthcare worker has reached\*\nHealthcare worker: Asha Patil, 9876543210\nGPS selfie: Received at 10:02 AM/);
+  assert.match(await say(TERRITORY, '2'), /being arranged\*\nHealthcare worker: Not assigned yet\n/);
+  assert.match(await say(TERRITORY, 'has selfie come?'), /BMD-0102/, 'the camp just viewed');
+  assert.match(await say(TERRITORY, 'What is the status for Dr Iyer?'), /BMD-0103[\s\S]*GPS selfie: Not received yet/);
+  assert.match(await say(TERRITORY, 'bmd 0101'), /BMD-0101/);
+  assert.match(await say(TERRITORY, '20-02'), /BMD-0103/);
+  assert.match(await say(TERRITORY, 'dr kulkarni'), /could not find that camp/, 'another city');
+  assert.match(await say(TERRITORY, 'OTH-0001'), /Your camps:/, 'another client');
+  assert.equal(await say(TERRITORY, 'Thanks!'), null);
+  assert.match(await say(TERRITORY, '9'), /number from 1 to 2/);
+}));
+
+test('finds camps the way people type', () => {
+  const now = new Date(START);
+  const camps = [['A-0101', 'Rao', 12], ['A-0102', 'Dr. Anil Mehta', 13], ['A-0103', 'Sunita Rao', 14], ['A-0104', 'Raj Kumar', 11], ['A-0105', 'Om', 15]]
+    .map(([campId, doctorName, day]) => ({ campId, doctorName, campDate: `2027-01-${day}` }));
+  const ids = (q) => searchCamps(camps, q, now)?.map((c) => c.campId.slice(-1)).join('') ?? null;
+  for (const [q, want] of [
+    ['aaj ka camp', '1'], ['kal kaun aa raha hai', '24'], ['कल', '24'], ['tomorrow?', '2'], ['15 jan', '5'], ['15th January camp', '5'],
+    ['jan 15', '5'], ['15.01.2027', '5'], ['15/1', '5'], ['14 jan rao', '3'], ['dr rao', '13'], ['Mehta sir ka camp', '2'], ['dr om', '5'],
+    ['0102', '2'], ['a0103', '3'], ['Dr Verma', ''], ['15-01-2026', ''], ['dr rao 15 jan', ''], ['camp status', null], ['at 10.30', null], ['bolo', null],
+  ]) assert.equal(ids(q), want, q);
+});
+
+test('greetings, thanks, questions and change requests in everyday words', async () => {
+  await world();
+  assert.match(await say(TERRITORY, 'selfie aaya kya'), /BMD-0101/, 'the only camp today');
+  for (const hello of ['Hello sir', 'Good morning', 'hii zen', 'नमस्ते']) assert.match(await say(TERRITORY, hello), /I am Zen/, hello);
+  for (const ack of ['ok sir', 'Thank you Zen', 'theek hai', '👍']) assert.equal(await say(TERRITORY, ack), null, ack);
+  assert.match(await say(TERRITORY, 'is my camp cancelled'), /Your camps|BMD-/);
+  assert.match(await say(TERRITORY, 'please cancel dr mehta camp'), /I have told your Tylo coordinator/);
+  const [note] = await Notification.find({ type: 'WHATSAPP_CLIENT_WAITING' });
+  assert.match(note.body, /Dr\. Mehta/);
+  assert.equal(await say(TERRITORY, 'time change karna hai'), null, 'the coordinator is already on it');
+});
+
+test('SPOC sees the whole programme; unknown numbers see nothing', async () => {
+  const { access, master, member } = await world();
+  assert.match(await say(SPOC, 'hello'), /^Hello Meera Nair[\s\S]*Dr\. Kulkarni, Nagpur/);
+  assert.match(await say(STRANGER, 'Hi'), /I am Zen.*not registered/);
+  assert.equal(await say(STRANGER, 'Dr Rao'), null);
+
+  access.moduleVisibility = { territory: { campTracker: false } };
+  await access.save();
+  assert.match(await say(TERRITORY, 'Hi'), /not registered/, 'Camps hidden for this level in Client One');
+  assert.match(await say(SPOC, 'Hi'), /Your camps/);
+  access.moduleVisibility = null;
+  access.isActive = false;
+  await access.save();
+  assert.match(await say(SPOC, 'Hi'), /not registered/, 'access switched off');
+  await ClientOneAccess.deleteOne({ _id: access._id });
+  assert.match(await say(SPOC, 'Hi'), /Your camps/, 'SPOC without a Client One login');
+  assert.match(await say(TERRITORY, 'Hi'), /not registered/);
+  void master; void member;
+});
+
+test('asking for the coordinator alerts them once and Zen steps back', async () => {
+  await world();
+  await say(TERRITORY, 'Hi');
+  await say(TERRITORY, '1');
+  assert.match(await say(TERRITORY, '0'), /I have told your Tylo coordinator/);
+  assert.match(await say(TERRITORY, '0'), /already has your request/);
+  assert.equal(await say(TERRITORY, 'The clinic has moved, please call'), null);
+  const notes = await Notification.find({ type: 'WHATSAPP_CLIENT_WAITING' });
+  assert.equal(notes.length, 1);
+  assert.match(`${notes[0].title} ${notes[0].body}`, /vikram shah.*About Dr\. Rao/i);
+  assert.match(await say(TERRITORY, 'menu'), /Your camps/);
+  assert.match(await say(TERRITORY, '1'), /BMD-0101/);
+});
+
+test('Zen is silent while a colleague is replying, after STOP, for media, and when switched off', async () => {
+  await world();
+  await say(TERRITORY, 'Hi');
+  const { data: [contact] } = await findMany('whatsapp_contacts', {}, { limit: 1 });
+  clock += 60_000;
+  mock.timers.setTime(clock);
+  await sendMessage({
+    actor: userActor(), idempotencyKey: 'k1', to: { waContactId: contact._id }, type: 'text', purpose: 'service', text: 'Hello, Coord here',
+  });
+  assert.equal(await say(TERRITORY, 'Dr Rao'), null);
+  assert.match(await say(TERRITORY, 'Hi'), /Your camps/);
+  assert.match(await say(TERRITORY, '1'), /BMD-0101/, 'asked for Zen again');
+
+  assert.equal(await say(TERRITORY, 'hi', { extra: { type: 'image', image: { id: 'm1', caption: 'hi' } } }), null);
+  assert.equal(await say(TERRITORY, 'STOP'), null);
+  env.zenWhatsAppEnabled = false;
+  assert.equal(await say(TERRITORY, 'Hi'), null);
+  env.zenWhatsAppEnabled = true;
+  await updateSettings({ enabled: false });
+  assert.equal(await say(TERRITORY, 'Hi'), null);
+});
