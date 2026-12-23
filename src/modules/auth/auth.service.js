@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../../config/env.js';
 import { User } from '../users/user.model.js';
 import { RefreshToken } from './refreshToken.model.js';
+import { hasRetiredHash, isRetiredPassword } from './blockedPassword.js';
 import { AppError } from '../../utils/helpers.js';
 import { writeAudit } from '../../utils/audit.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
@@ -116,6 +117,43 @@ async function findUserByLoginEmail(email) {
   return { user, normalizedEmail };
 }
 
+/** Every place that sets a staff password checks it here. */
+export async function assertPasswordAllowed(password) {
+  if (await isRetiredPassword(password)) {
+    throw new AppError('That is the old starting password. Please choose a different one.', 400, 'VALIDATION_ERROR');
+  }
+}
+
+/**
+ * Knowing the retired password proves nothing, so it cannot sign in or set a new password.
+ * The owner gets a link in their own mailbox instead.
+ */
+async function refuseRetiredPassword({ user, password, action, ip, userAgent, requestId }) {
+  if (!(await isRetiredPassword(password))) return;
+  await writeAudit({
+    actorId: user._id,
+    actorEmail: user.email,
+    action,
+    ip,
+    userAgent,
+    requestId,
+    result: 'FAILURE',
+    message: 'Old shared starting password refused',
+  });
+  const canEmail = isEmailTransportConfigured() && Boolean(primaryClientOrigin()) && canReceiveEmail(user);
+  if (canEmail) {
+    void sendPasswordResetLink({ email: user.email, ip, userAgent, requestId })
+      .catch((err) => console.error('[auth] reset link failed:', err?.message || err));
+  }
+  throw new AppError(
+    canEmail
+      ? 'The old starting password no longer works. Open the link in the email we just sent you to set your own. If it does not arrive, ask your administrator.'
+      : 'The old starting password no longer works. Please ask your administrator to set a new one.',
+    403,
+    'STARTING_PASSWORD_BLOCKED',
+  );
+}
+
 export async function login({ email, password, ip, userAgent, requestId }) {
   const { user, normalizedEmail } = await findUserByLoginEmail(email);
 
@@ -157,6 +195,8 @@ export async function login({ email, password, ip, userAgent, requestId }) {
     });
     throw new AppError('Invalid email or password', 401, 'INVALID_CREDENTIALS');
   }
+
+  await refuseRetiredPassword({ user, password, action: 'USER.LOGIN_FAILURE', ip, userAgent, requestId });
 
   user.failedLoginAttempts = 0;
   user.lockUntil = null;
@@ -234,7 +274,7 @@ export async function refresh({ refreshToken, ip, userAgent, requestId }) {
   const user = await User.findOne({ _id: payload.sub, isDeleted: false, isActive: true })
     .populate('roleIds')
     .populate('reportingManagerId', 'fullName email designation');
-  if (!user || payload.tv !== user.tokenVersion) {
+  if (!user || payload.tv !== user.tokenVersion || hasRetiredHash(user)) {
     throw new AppError('Session invalidated', 401, 'UNAUTHORIZED');
   }
 
@@ -325,9 +365,13 @@ export async function changePassword({ user, currentPassword, newPassword, reque
   const fresh = await User.findById(user._id);
   const ok = await bcrypt.compare(currentPassword, fresh.passwordHash);
   if (!ok) throw new AppError('Current password is incorrect', 400, 'VALIDATION_ERROR');
+  await refuseRetiredPassword({
+    user: fresh, password: currentPassword, action: 'USER.PASSWORD_CHANGE_FAILURE', ip, requestId,
+  });
   if (!newPassword || newPassword.length < 12) {
     throw new AppError('Password must be at least 12 characters', 400, 'VALIDATION_ERROR');
   }
+  await assertPasswordAllowed(newPassword);
   fresh.passwordHash = await bcrypt.hash(newPassword, 12);
   fresh.passwordChangedAt = new Date();
   fresh.tokenVersion += 1;
@@ -393,9 +437,14 @@ export async function resetPasswordWithCurrent({
     throw new AppError('Invalid email or current password', 401, 'INVALID_CREDENTIALS');
   }
 
+  await refuseRetiredPassword({
+    user, password: currentPassword, action: 'USER.PASSWORD_RESET_FAILURE', ip, userAgent, requestId,
+  });
+
   if (!newPassword || newPassword.length < 12) {
     throw new AppError('New password must be at least 12 characters', 400, 'VALIDATION_ERROR');
   }
+  await assertPasswordAllowed(newPassword);
   if (newPassword === currentPassword) {
     throw new AppError('New password must be different from the current password', 400, 'VALIDATION_ERROR');
   }
@@ -492,6 +541,7 @@ export async function resetPasswordWithLink({ token, newPassword, ip, userAgent,
   if (typeof newPassword !== 'string' || newPassword.length < 12) {
     throw new AppError('New password must be at least 12 characters', 400, 'VALIDATION_ERROR');
   }
+  await assertPasswordAllowed(newPassword);
 
   user.passwordHash = await bcrypt.hash(newPassword, 12);
   user.passwordChangedAt = new Date();

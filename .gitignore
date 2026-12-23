@@ -19,6 +19,9 @@ uploads/
 tmp/
 tmp-*.json
 scripts/out/
+# Staff lists hold real names and emails; only the blank template is shared
+scripts/data/*.csv
+!scripts/data/team-users.template.csv
 
 # OS / IDE
 .DS_Store

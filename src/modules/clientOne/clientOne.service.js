@@ -68,15 +68,14 @@ export function mintClientOnePin(length = PIN_LENGTH) {
 /** Client One member password — lighter than staff (12) but still usable. */
 export const CLIENT_ONE_PASSWORD_MIN_LENGTH = 8;
 
-/** Shared starting password for SPOC and User Base members. Never returned in API payloads. */
-export const CLIENT_ONE_DEFAULT_PASSWORD = '87654321';
+/**
+ * Every client user once started with this same password. It is retired and kept only to
+ * refuse it. New users start with their own random PIN and then choose a password.
+ */
+export const CLIENT_ONE_RETIRED_PASSWORD = '87654321';
 
-export function isClientOneDefaultPassword(raw) {
-  return normalizeClientOnePassword(raw) === CLIENT_ONE_DEFAULT_PASSWORD;
-}
-
-export async function clientOneDefaultPasswordHash() {
-  return hashClientOnePassword(CLIENT_ONE_DEFAULT_PASSWORD);
+export function isRetiredClientOnePassword(raw) {
+  return normalizeClientOnePassword(raw) === CLIENT_ONE_RETIRED_PASSWORD;
 }
 
 export function normalizeClientOnePassword(raw) {
@@ -451,27 +450,35 @@ export async function changeClientOnePin(access, { currentPin, newPin, member = 
   return { accessId: row.accessId, pin };
 }
 
-/** Fill empty passwordHash with the default and require a reset on next login. */
-export async function applyClientOneDefaultPassword(member) {
-  if (!member || trimStr(member.passwordHash)) return member;
-  member.passwordHash = await clientOneDefaultPasswordHash();
+/** A member with no password of their own, or still on the retired one, must choose one after signing in. */
+async function requireOwnPassword(member) {
+  if (trimStr(member.passwordHash)
+    && !(await verifyClientOnePassword(CLIENT_ONE_RETIRED_PASSWORD, member.passwordHash))) return;
+  member.passwordHash = '';
+  // Without this a blank is ignored on save and the old password would stay.
+  member.__clearKeys = ['passwordHash'];
   member.mustChangePassword = true;
-  if (typeof member.save === 'function') await member.save();
-  return member;
 }
 
-/** Authenticated member self-service password change (clears mustChangePassword). */
-export async function changeClientOnePassword(member, { currentPassword, newPassword } = {}) {
+/**
+ * Authenticated member self-service password change (clears mustChangePassword).
+ * A member without a password sets the first one here, but only in a session opened with their PIN.
+ */
+export async function changeClientOnePassword(member, { currentPassword, newPassword, signedInWithPin = false } = {}) {
   if (!member?._id) {
     throw new AppError('Sign in required', 401, 'UNAUTHORIZED');
   }
   const current = normalizeClientOnePassword(currentPassword);
   const next = assertClientOnePasswordShape(newPassword);
-  if (!(await verifyClientOnePassword(current, member.passwordHash))) {
+  const firstPassword = !trimStr(member.passwordHash);
+  if (firstPassword ? !signedInWithPin : isRetiredClientOnePassword(current)) {
+    throw new AppError('Sign out, then sign in with your 6-digit PIN to set your password', 403, 'PIN_REQUIRED');
+  }
+  if (!firstPassword && !(await verifyClientOnePassword(current, member.passwordHash))) {
     throw new AppError('Current password is incorrect', 401, 'INVALID_PASSWORD');
   }
-  if (isClientOneDefaultPassword(next)) {
-    throw new AppError('Choose a password other than the default temporary password', 400, 'VALIDATION_ERROR');
+  if (isRetiredClientOnePassword(next)) {
+    throw new AppError('That is the old starting password. Please choose a different one.', 400, 'VALIDATION_ERROR');
   }
   if (await verifyClientOnePassword(next, member.passwordHash)) {
     throw new AppError('New password must be different from the current password', 400, 'VALIDATION_ERROR');
@@ -530,6 +537,14 @@ export async function verifyClientOnePin({
   if (!usingPin && !usingPassword) {
     throw new AppError('Enter your 6-digit PIN or password', 400, 'VALIDATION_ERROR');
   }
+  // Same answer for everyone, so it does not reveal who has an account.
+  if (usingPassword && isRetiredClientOnePassword(rawPassword)) {
+    throw new AppError(
+      'The old starting password no longer works. Sign in with your 6-digit PIN, then set your own password. If you do not have a PIN, ask your administrator for a new one.',
+      403,
+      'STARTING_PASSWORD_BLOCKED',
+    );
+  }
 
   let member = await findActiveMemberByLoginIdentifier(rawIdentifier, { accessId });
 
@@ -584,7 +599,7 @@ export async function verifyClientOnePin({
     await registerFailedMemberPin(member);
     throw new AppError('Invalid mobile/email or credentials', 401, 'INVALID_CREDENTIALS');
   }
-  await applyClientOneDefaultPassword(member);
+  await requireOwnPassword(member);
   if (!access || access.isActive === false || access.revokedAt) {
     throw new AppError('Programme access is not active', 403, 'ACCESS_INACTIVE');
   }
@@ -596,10 +611,12 @@ export async function verifyClientOnePin({
   member.lockedUntil = null;
   member.lastLoginAt = new Date().toISOString();
   await member.save();
-  return { access, member };
+  return { access, member, signedInWithPin: usingPin };
 }
 
-export function signClientOneSession(access, { preview = false, actor = null, master = null, member = null } = {}) {
+export function signClientOneSession(access, {
+  preview = false, actor = null, master = null, member = null, signedInWithPin = false,
+} = {}) {
   const programmeFeatures = normalizeClientOneFeatures(access.features);
   const features = preview
     ? programmeFeatures
@@ -633,6 +650,7 @@ export function signClientOneSession(access, { preview = false, actor = null, ma
     payload.memberId = String(member._id);
     payload.memberLevel = member.level;
     payload.memberName = trimStr(member.fullName);
+    if (signedInWithPin) payload.signedInWithPin = true;
   }
   if (isPreview && (actor?.email || actor?.id)) {
     payload.previewBy = actor.email || String(actor.id);
@@ -651,6 +669,7 @@ export function signClientOneSession(access, { preview = false, actor = null, ma
       clientHqIds: Array.isArray(member.clientHqIds) ? member.clientHqIds.map(String) : [],
       status: member.status === 'inactive' ? 'inactive' : 'active',
       mustChangePassword: member.mustChangePassword === true,
+      hasPassword: Boolean(trimStr(member.passwordHash)),
     }
     : null;
   return {

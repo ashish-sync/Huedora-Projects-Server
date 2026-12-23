@@ -19,7 +19,7 @@ import { PERMISSION_CATALOG, MODULE_ACCESS_CATALOG, ALL_PERMISSION_KEYS, ACCESS_
 import { writeAudit } from '../../utils/audit.js';
 import { notifyEmailChanged, notifyPasswordChanged } from '../emailCenter/accountEmails.js';
 import { assertEmailMayChange, saveWithNewEmail } from './userEmailChange.js';
-import { publicUser } from '../auth/auth.service.js';
+import { assertPasswordAllowed, publicUser } from '../auth/auth.service.js';
 import { isEnabled as isBreakMonitoringOn } from '../breaks/breaks.access.js';
 import { SHIFT_IDS, shiftLabel } from '../breaks/breaks.rules.js';
 import { applyUsualShift } from '../breaks/breaks.store.js';
@@ -690,6 +690,7 @@ router.post(
       throw new AppError('Missing required fields', 400, 'VALIDATION_ERROR');
     }
     if (password.length < 12) throw new AppError('Password must be at least 12 characters', 400, 'VALIDATION_ERROR');
+    await assertPasswordAllowed(password);
     const systemRoleCheck = assertValidSystemRole(systemRole, { required: true });
     if (!systemRoleCheck.ok) {
       throw new AppError(systemRoleCheck.message, 400, 'VALIDATION_ERROR');
@@ -935,6 +936,7 @@ router.patch(
       if (String(req.body.password).length < 12) {
         throw new AppError('Password must be at least 12 characters', 400, 'VALIDATION_ERROR');
       }
+      await assertPasswordAllowed(String(req.body.password));
       user.passwordHash = await bcrypt.hash(String(req.body.password), 12);
       user.passwordChangedAt = new Date().toISOString();
       user.tokenVersion = (user.tokenVersion || 0) + 1;

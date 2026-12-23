@@ -3,7 +3,7 @@
  *
  * Usage (from server/):
  *   $env:BULK_USERS_DEFAULT_PASSWORD="<strong-temp-password>"
- *   node scripts/bulk-import-users.js --file scripts/data/team-users-tylocare.csv
+ *   node scripts/bulk-import-users.js --file scripts/data/my-team.csv   (CSV files here stay out of Git)
  *
  * Options:
  *   --file <path>          CSV input (required unless --generate-template)

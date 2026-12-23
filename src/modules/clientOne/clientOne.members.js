@@ -1,10 +1,9 @@
 import { AppError } from '../../utils/helpers.js';
 import { ClientOneAccess, ClientOneMember } from './clientOne.model.js';
 import {
-  clientOneDefaultPasswordHash,
   hashClientOnePassword,
   hashClientOnePin,
-  isClientOneDefaultPassword,
+  isRetiredClientOnePassword,
   mintClientOnePin,
   normalizeClientOnePin,
   resolveClientOnePinInput,
@@ -371,6 +370,12 @@ function assertActorMayWrite(caps, { level, designation, parentId, target } = {}
   void parentId;
 }
 
+function assertNotRetired(password) {
+  if (isRetiredClientOnePassword(password)) {
+    throw new AppError('That is the old starting password. Please choose a different one.', 400, 'VALIDATION_ERROR');
+  }
+}
+
 export async function createMember(access, session, body = {}) {
   const caps = actorCapabilities(session);
   const designationRaw = trimStr(body.designation);
@@ -402,11 +407,10 @@ export async function createMember(access, session, body = {}) {
     excludeAccessId: access._id,
   });
   const rawPassword = trimStr(body.password);
-  const useDefault = !rawPassword || isClientOneDefaultPassword(rawPassword);
-  const passwordHash = useDefault
-    ? await clientOneDefaultPasswordHash()
-    : await hashClientOnePassword(rawPassword);
-  const mustChangePassword = useDefault;
+  assertNotRetired(rawPassword);
+  // Without a password they sign in with their own PIN first, then choose one.
+  const passwordHash = rawPassword ? await hashClientOnePassword(rawPassword) : '';
+  const mustChangePassword = !rawPassword;
 
   const now = new Date().toISOString();
   const clientHqIds = await resolveClientHqIdsForClient(
@@ -549,9 +553,11 @@ export async function updateMember(access, session, memberId, body = {}) {
   if (body.email != null) row.email = trimStr(body.email).toLowerCase();
   if (body.password != null) {
     const raw = trimStr(body.password);
+    assertNotRetired(raw);
     row.passwordHash = raw ? await hashClientOnePassword(raw) : '';
   }
   if (body.clearPassword === true) row.passwordHash = '';
+  if (!row.passwordHash) row.__clearKeys = ['passwordHash'];
   if (body.designation != null) row.designation = nextDesignation;
   if (body.status != null) {
     row.status = body.status === 'inactive' ? 'inactive' : 'active';
@@ -697,10 +703,7 @@ export async function ensureSpocMemberForAccess(access, master, { pinHash = '' }
       row.failedAttempts = 0;
       row.lockedUntil = null;
     }
-    if (!String(row.passwordHash || '').trim()) {
-      row.passwordHash = await clientOneDefaultPasswordHash();
-      row.mustChangePassword = true;
-    }
+    if (!String(row.passwordHash || '').trim()) row.mustChangePassword = true;
     row.updatedAt = now;
     await row.save();
     return row;
@@ -739,7 +742,7 @@ export async function ensureSpocMemberForAccess(access, master, { pinHash = '' }
     regions: [],
     locations: [],
     pinHash,
-    passwordHash: await clientOneDefaultPasswordHash(),
+    passwordHash: '',
     mustChangePassword: true,
     status: 'active',
     failedAttempts: 0,

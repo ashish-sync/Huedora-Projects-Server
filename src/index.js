@@ -465,12 +465,6 @@ async function main() {
   } catch (err) {
     console.error('[camp-ops] boot promote/repair failed:', err.message);
   }
-  try {
-    const { ensureTeamUsersInDatabase } = await import('./boot/ensureTeamUsers.js');
-    await ensureTeamUsersInDatabase();
-  } catch (err) {
-    console.error('[team-users] Boot import failed:', err.message);
-  }
   await maybeReseedGeoOnBoot();
   try {
     const pinHeal = await healOrphanPinDistrictLinks();

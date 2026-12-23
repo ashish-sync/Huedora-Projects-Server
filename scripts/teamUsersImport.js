@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import bcrypt from 'bcryptjs';
 import { connectDb, disconnectDb } from '../src/config/db.js';
 import { ensureSeed } from '../src/seed.js';
+import { hasRetiredHash, isRetiredPassword } from '../src/modules/auth/blockedPassword.js';
 import { User } from '../src/modules/users/user.model.js';
 import { Role } from '../src/modules/users/role.model.js';
 import {
@@ -203,7 +204,7 @@ async function applyReportingManagers(records, allUsers, dryRunMode) {
 
 /**
  * Import TYLO One team users from a CSV file.
- * Used by the CLI script and production boot recovery.
+ * Used by scripts/bulk-import-users.js.
  */
 export async function runTeamUsersImport({
   csvPath,
@@ -240,6 +241,10 @@ export async function runTeamUsersImport({
         'Set BULK_USERS_DEFAULT_PASSWORD (min 12 characters) or TEAM_USERS_PASSWORD_HASH before running.',
       );
     }
+  }
+
+  if (hasRetiredHash({ passwordHash }) || (await isRetiredPassword(defaultPassword))) {
+    throw new Error('That starting password is retired. Choose a new one.');
   }
 
   const defaultRole = String(process.env.BULK_USERS_DEFAULT_ROLE || 'Viewer').trim();

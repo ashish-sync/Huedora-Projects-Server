@@ -175,9 +175,9 @@ router.post(
       throw err;
     }
 
-    const { access, member } = verified;
+    const { access, member, signedInWithPin } = verified;
     const master = await masterForAccess(access);
-    const session = signClientOneSession(access, { master, member });
+    const session = signClientOneSession(access, { master, member, signedInWithPin });
     await writeAudit({
       action: 'CLIENT_ONE.LOGIN_SUCCESS',
       entityType: member?._id ? 'client_one_member' : 'client_one_access',
@@ -281,6 +281,7 @@ router.post(
     const member = await changeClientOnePassword(req.clientOne.member, {
       currentPassword: req.body?.currentPassword,
       newPassword: req.body?.newPassword || req.body?.password,
+      signedInWithPin: req.clientOne.decoded?.signedInWithPin === true,
     });
     await writeAudit({
       action: 'CLIENT_ONE.PASSWORD_SELF_UPDATE',
