@@ -2,7 +2,7 @@
  * Normalise a Meta webhook payload into flat events. Pure — no I/O.
  *
  * Output:
- *   { inbound: [...], statuses: [...], templateUpdates: [...], errors: [...], ignored: n }
+ *   { inbound: [...], statuses: [...], templateUpdates: [...], userIdChanges: [...], errors: [...], ignored: n }
  */
 
 function tsToIso(ts) {
@@ -12,6 +12,16 @@ function tsToIso(ts) {
 }
 
 const MEDIA_TYPES = new Set(['image', 'document', 'audio', 'video', 'sticker']);
+
+/**
+ * The sender's own number, given by tapping WhatsApp's "share number" button. A contact card
+ * shared any other way can be somebody else's, so it never tells us who is writing.
+ */
+function sharedOwnNumber(msg) {
+  const card = msg.type === 'contacts' && (msg.contacts || []).find((c) => c.origin === 'contact_request');
+  const phone = card?.phones?.[0];
+  return String(phone?.wa_id || phone?.phone || '').replace(/\D/g, '');
+}
 
 /** Extract display text + structured content from one inbound message. */
 export function extractInboundContent(msg = {}) {
@@ -53,6 +63,10 @@ export function extractInboundContent(msg = {}) {
       out.text = out.reaction.emoji ? `Reacted ${out.reaction.emoji}` : 'Removed a reaction';
       break;
     case 'contacts':
+      if (sharedOwnNumber(msg)) {
+        out.text = 'Shared their mobile number';
+        break;
+      }
       out.contacts = (msg.contacts || []).map((c) => ({ name: c.name?.formatted_name || '' }));
       out.text = `Shared ${out.contacts.length} contact(s)`;
       break;
@@ -76,7 +90,7 @@ export function extractInboundContent(msg = {}) {
 }
 
 export function parseWebhookPayload(payload) {
-  const result = { inbound: [], statuses: [], templateUpdates: [], errors: [], ignored: 0 };
+  const result = { inbound: [], statuses: [], templateUpdates: [], userIdChanges: [], errors: [], ignored: 0 };
   if (!payload || payload.object !== 'whatsapp_business_account') {
     result.ignored += 1;
     return result;
@@ -96,18 +110,30 @@ export function parseWebhookPayload(payload) {
       }
       const phoneNumberId = String(value.metadata?.phone_number_id || '');
       const displayPhone = String(value.metadata?.display_phone_number || '');
-      const profiles = new Map(
-        (value.contacts || []).map((c) => [String(c.wa_id || ''), String(c.profile?.name || '')]),
-      );
+      // People with a WhatsApp username can hide their number; Meta then sends only its user ID.
+      const profiles = new Map();
+      for (const c of value.contacts || []) {
+        const name = String(c.profile?.name || '') || (c.profile?.username ? `@${c.profile.username}` : '');
+        for (const id of [c.wa_id, c.user_id]) if (id) profiles.set(String(id), name);
+      }
       for (const msg of value.messages || []) {
-        if (!msg?.id || !msg?.from) continue;
+        const system = msg?.type === 'system' ? msg.system || {} : null;
+        if (system?.previous_user_id && system.user_id) {
+          result.userIdChanges.push({ from: String(system.previous_user_id), to: String(system.user_id) });
+        }
+        const shared = msg ? sharedOwnNumber(msg) : '';
+        const from = String(msg?.from || shared);
+        const fromUserId = system ? '' : String(msg?.from_user_id || '');
+        if (!msg?.id || (!from && !fromUserId)) continue;
         result.inbound.push({
           wabaId,
           phoneNumberId,
           displayPhone,
           wamid: String(msg.id),
-          from: String(msg.from),
-          profileName: profiles.get(String(msg.from)) || '',
+          from,
+          fromUserId,
+          numberShared: Boolean(shared),
+          profileName: profiles.get(from) || profiles.get(fromUserId) || '',
           at: tsToIso(msg.timestamp),
           contextWamid: msg.context?.id ? String(msg.context.id) : null,
           content: extractInboundContent(msg),
@@ -123,6 +149,7 @@ export function parseWebhookPayload(payload) {
           status: String(st.status),
           at: tsToIso(st.timestamp),
           recipientId: String(st.recipient_id || ''),
+          recipientUserId: String(st.recipient_user_id || ''),
           pricing: st.pricing
             ? {
               billable: st.pricing.billable !== false,

@@ -27,8 +27,10 @@ import {
 } from '../whatsapp.atomic.js';
 import { getWhatsAppConfig } from '../whatsapp.config.js';
 import { getSettings } from '../whatsapp.model.js';
-import { maskPhone, normalizePhone, sha256Hex } from '../phone.js';
-import { recordOptIn, recordOptOut, resolveWaContact } from '../contacts.service.js';
+import { normalizePhone, sha256Hex } from '../phone.js';
+import {
+  changeUserId, contactPhoneLabel, getWaContact, linkUserId, recordOptIn, recordOptOut, resolveInboundContact,
+} from '../contacts.service.js';
 import { ensureConversation, touchInbound } from '../conversations.service.js';
 import { applyTemplateStatusUpdate } from '../templates.service.js';
 import { inboundMessageId } from '../messages.service.js';
@@ -84,6 +86,7 @@ function statusEventId(ev) {
 export async function applyStatusEvent(ev) {
   const msg = await findOneWhere(WA_COLLECTIONS.MESSAGES, { wamid: ev.wamid });
   if (!msg) return false;
+  if (ev.recipientUserId && msg.waContactId) await linkUserId(await getWaContact(msg.waContactId), ev.recipientUserId);
   if (msg.direction === DIRECTION.OUTBOUND && ALLOWED_FROM[ev.status]) {
     const timeKey = `statusTimes.${ev.status}`;
     const set = { status: ev.status, [timeKey]: ev.at };
@@ -123,6 +126,7 @@ export async function handleStatus(st) {
     wamid: st.wamid,
     status: st.status,
     at: st.at,
+    recipientUserId: st.recipientUserId,
     pricing: st.pricing,
     conversation: st.conversation,
     errors: st.errors,
@@ -190,8 +194,11 @@ export async function handleInbound(ev, settings) {
     return forwardToCampIngest(ev);
   }
 
-  const phoneE164 = normalizePhone(`+${ev.from}`) || String(ev.from).replace(/\D/g, '');
-  let waContact = await resolveWaContact({ phoneE164, source: 'inbound' });
+  let waContact = await resolveInboundContact({
+    phoneE164: normalizePhone(`+${ev.from}`) || String(ev.from).replace(/\D/g, ''), userId: ev.fromUserId,
+  });
+  const phoneE164 = waContact.phoneE164 || '';
+  const phoneMasked = contactPhoneLabel(waContact);
   const conversation = await ensureConversation({ phoneNumberId: ev.phoneNumberId, waContactId: waContact._id });
 
   // Thread order: Meta timestamps have 1-second precision while outbound rows use server ms,
@@ -209,7 +216,7 @@ export async function handleInbound(ev, settings) {
       conversationId: conversation._id,
       waContactId: waContact._id,
       phoneNumberId: ev.phoneNumberId,
-      phoneMasked: maskPhone(phoneE164),
+      phoneMasked,
       type: ev.content.type,
       renderedBody: ev.content.text,
       inbound: {
@@ -251,7 +258,7 @@ export async function handleInbound(ev, settings) {
         actor: SYSTEM,
         entityType: 'whatsapp_contact',
         entityId: waContact._id,
-        message: `Opted out by keyword from ${maskPhone(phoneE164)}`,
+        message: `Opted out by keyword from ${phoneMasked}`,
         source: 'API',
       });
     } else if (optIn.includes(keyword) && waContact.optedOut) {
@@ -261,7 +268,7 @@ export async function handleInbound(ev, settings) {
         actor: SYSTEM,
         entityType: 'whatsapp_contact',
         entityId: waContact._id,
-        message: `Opted back in by keyword from ${maskPhone(phoneE164)}`,
+        message: `Opted back in by keyword from ${phoneMasked}`,
         source: 'API',
       });
     }
@@ -271,7 +278,14 @@ export async function handleInbound(ev, settings) {
     try {
       const { answerOnWhatsApp } = await import('../../zen/zen.whatsapp.js');
       await answerOnWhatsApp({
-        wamid: ev.wamid, at: ev.at, type: ev.content.type, input: ev.content.text, phoneE164, waContactId: waContact._id, conversation,
+        wamid: ev.wamid,
+        at: ev.at,
+        // Sharing their number answers Zen's question, so Zen greets them as if they had just said hello.
+        type: ev.numberShared ? 'text' : ev.content.type,
+        input: ev.numberShared ? 'hi' : ev.content.text,
+        phoneE164,
+        waContactId: waContact._id,
+        conversation,
       });
     } catch (err) {
       console.error('[zen-whatsapp] no reply sent:', err?.code || err?.message);
@@ -286,6 +300,7 @@ export async function processPayload(payload) {
   const parsed = parseWebhookPayload(payload);
   const settings = await getSettings();
   const summary = { inbound: {}, statuses: {}, templates: 0, errors: parsed.errors.length, ignored: parsed.ignored };
+  for (const change of parsed.userIdChanges) await changeUserId(change);
   for (const ev of parsed.inbound) {
     const r = await handleInbound(ev, settings);
     summary.inbound[r] = (summary.inbound[r] || 0) + 1;

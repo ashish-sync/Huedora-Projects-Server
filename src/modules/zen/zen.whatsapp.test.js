@@ -168,3 +168,17 @@ test('Zen is silent while a colleague is replying, after STOP, for media, and wh
   await updateSettings({ enabled: false });
   assert.equal(await say(TERRITORY, 'Hi'), null);
 });
+
+test('Zen asks someone who hides their number to share it, then shows their camps', async () => {
+  await world();
+  const hidden = { from: undefined, from_user_id: 'IN.123' };
+  assert.equal(await say(TERRITORY, 'Thanks for yesterday', { extra: hidden }), null);
+  assert.match(await say(TERRITORY, 'Hi', { extra: hidden }), /share it/);
+  const { data } = await findMany('whatsapp_messages', { sourceModule: 'zen' }, { limit: 5 });
+  assert.deepEqual([data[0].providerPayload.recipient, data[0].providerPayload.interactive.type], ['IN.123', 'request_contact_info']);
+
+  const card = (origin) => ({ ...hidden, type: 'contacts', contacts: [{ origin, phones: [{ wa_id: `91${TERRITORY}` }] }] });
+  assert.equal(await say(TERRITORY, '', { extra: card('other') }), null, 'a card anyone could forward proves nothing');
+  assert.match(await say(TERRITORY, '', { extra: card('contact_request') }), /Vikram Shah[\s\S]*Your camps/);
+  assert.match(await say(TERRITORY, '1', { extra: hidden }), /BMD-0101/, 'remembered without the number');
+});

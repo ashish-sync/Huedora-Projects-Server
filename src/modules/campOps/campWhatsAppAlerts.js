@@ -14,7 +14,7 @@ import { formatTime, formatWeekdayDate } from '../../utils/dateFormat.js';
 import { formatDoctorName } from '../../utils/textFormat.js';
 import { whatsapp } from '../whatsapp/index.js';
 import { normalizePhone, sha256Hex } from '../whatsapp/phone.js';
-import { CampOpsCamp } from './campOps.model.js';
+import { CampOpsCamp, CampOpsClientMaster } from './campOps.model.js';
 import { parseTimeToMinutes, resolveCampSchedule } from './campOps.helpers.js';
 import { isCampExecutedForPayout, isExecutionClosedOut } from './campOps.lifecycle.js';
 import { canMintExecutionActivityLink, createOrRefreshExecutionInvite } from './campExecute.service.js';
@@ -24,32 +24,42 @@ export const CAMP_WHATSAPP_TEMPLATES = Object.freeze({
   assigned: Object.freeze({
     name: 'camp_assigned',
     language: 'en',
-    paramCount: 6,
-    body: 'Hello {{1}}, you have been assigned a camp with Dr. {{2}} on {{3}} at {{4}}. Address: {{5}}. Activity form: {{6}}. Please contact your coordinator if you cannot attend.',
+    paramCount: 7,
+    hasLinkButton: true,
+    body: '*New Camp Assigned*\n*Programme:* {{1}}\n*Doctor Name:* Dr. {{2}}\n*Clinic Date:* {{3}}\n*Clinic Timing:* {{4}}\n*Clinic Address:* {{5}}\n*Contact Person:* {{6}}\n*Contact Number:* {{7}}\n\nTell your coordinator if you cannot attend.',
   }),
   reminder: Object.freeze({
     name: 'camp_reminder',
     language: 'en',
     paramCount: 5,
-    body: 'Hello {{1}}, this is a reminder of your camp with Dr. {{2}} on {{3}} at {{4}}. Address: {{5}}. Please arrive on time and contact your coordinator if you cannot attend.',
+    hasLinkButton: true,
+    body: '*Camp Reminder*\n*Doctor Name:* Dr. {{1}}\n*Clinic Date:* {{2}}\n*Clinic Timing:* {{3}}\n*Clinic Address:* {{4}}\n*Contact Number:* {{5}}\n\nPlease arrive on time.',
+  }),
+  dayPlan: Object.freeze({
+    name: 'camp_day_plan',
+    language: 'en',
+    paramCount: 3,
+    body: '*Your Camp Schedule*\n*Date:* {{1}}\n*Camps:* {{2}}\n*Schedule:* {{3}}\n\nPlease arrive on time. Tell your coordinator if you cannot attend any of them.',
   }),
   changed: Object.freeze({
     name: 'camp_changed',
     language: 'en',
-    paramCount: 5,
-    body: 'Hello {{1}}, your camp with Dr. {{2}} has been updated. The camp is now on {{3}} at {{4}}. Address: {{5}}. Please note the change and contact your coordinator if you have any questions.',
+    paramCount: 4,
+    hasLinkButton: true,
+    body: '*Camp Details Changed*\n*Doctor Name:* Dr. {{1}}\n*Clinic Date:* {{2}}\n*Clinic Timing:* {{3}}\n*Clinic Address:* {{4}}\n\nPlease follow these new details.',
   }),
   cancelled: Object.freeze({
     name: 'camp_cancelled',
     language: 'en',
-    paramCount: 3,
-    body: 'Hello {{1}}, your camp with Dr. {{2}} on {{3}} has been cancelled. Please do not travel for this camp. Contact your coordinator if you have any questions.',
+    paramCount: 2,
+    body: '*Camp Cancelled*\n*Doctor Name:* Dr. {{1}}\n*Clinic Date:* {{2}}\n\nPlease do not travel for this camp.',
   }),
   report: Object.freeze({
     name: 'camp_report_pending',
     language: 'en',
-    paramCount: 4,
-    body: 'Hello {{1}}, the activity form for your camp with Dr. {{2}} on {{3}} is still pending. Please complete it here: {{4}}. Contact your coordinator if you need help.',
+    paramCount: 2,
+    hasLinkButton: true,
+    body: '*Activity Form Pending*\n*Doctor Name:* Dr. {{1}}\n*Clinic Date:* {{2}}\n\nPlease fill in the form today.',
   }),
 });
 
@@ -74,7 +84,7 @@ const REMINDER_FROM = 17 * 60;
 const MAX_CAMPS = 2000;
 
 const SELECT = [
-  'campId', 'clientId', 'doctorName', 'clinicName', 'hospitalName', 'campAddress', 'city', 'campDate', 'startTime', 'endTime',
+  'campId', 'clientId', 'clientName', 'campaignType', 'campaignName', 'fieldPersonName', 'fieldPersonPhone', 'contactPersons', 'doctorName', 'clinicName', 'hospitalName', 'campAddress', 'city', 'campDate', 'startTime', 'endTime',
   'durationHours', 'status', 'lifecycleStage', 'executionStatus', 'inTime', 'executorFormStatus', 'assignmentDecision',
   'assignmentStatus', 'hcwContactId', 'hcwName', 'hcwContact', 'hcwAssignmentHistory', 'hcwGapOverridePendingApproval', 'updatedAt',
 ].join(' ');
@@ -129,11 +139,15 @@ export function isReportDue(camp, now = new Date()) {
   return late >= 0 && late <= MAX_AGE_MS;
 }
 
+const NOT_GIVEN = 'Not given';
 const DETAILS = {
-  name: (camp) => camp.hcwName,
   doctor: (camp) => formatDoctorName(camp.doctorName),
   date: (camp) => formatWeekdayDate(campDay(camp)),
-  time: (camp) => formatTime(camp.startTime),
+  time: (camp) => [camp.startTime, camp.endTime].map((t) => (text(t) ? formatTime(t) : '')).filter(Boolean).join(' – '),
+  start: (camp) => formatTime(camp.startTime),
+  programme: (camp) => camp.programme || [camp.clientName, camp.campaignType].map(text).filter(Boolean).join(' ') || NOT_GIVEN,
+  contactName: (camp) => text(camp.fieldPersonName || camp.contactPersons?.[0]?.name) || NOT_GIVEN,
+  contactNumber: (camp) => text(camp.fieldPersonPhone || camp.contactPersons?.[0]?.phone) || NOT_GIVEN,
   address: (camp) => text(camp.campAddress || camp.hospitalName || camp.clinicName || camp.city).replace(/\.+$/, '').slice(0, 400),
 };
 
@@ -142,11 +156,17 @@ function paramsFor(camp, fields) {
   const params = fields.map((field) => text(DETAILS[field](camp)));
   return params.every(Boolean) ? params : null;
 }
-const ALL_FIELDS = ['name', 'doctor', 'date', 'time', 'address'];
+const ALL_FIELDS = ['doctor', 'date', 'time', 'address'];
+const FIELDS = {
+  assigned: ['programme', ...ALL_FIELDS, 'contactName', 'contactNumber'],
+  reminder: [...ALL_FIELDS, 'contactNumber'],
+  report: ['doctor', 'date'],
+};
+/** Doctor, date, time and address in a message already sent. */
+const detailsTold = (message) => message.template.params.slice(message.template.name === CAMP_WHATSAPP_TEMPLATES.assigned.name ? 1 : 0).slice(0, 4);
 
 /**
- * The last camp details this worker was sent for this assignment. Assigned, reminder and changed
- * templates all carry the date, time and address as values 3 to 5.
+ * The last camp details this worker was sent for this assignment. See detailsTold.
  */
 function lastTold(messages, camp, entry) {
   if (!entry) return null;
@@ -169,10 +189,10 @@ function changedMessage(camp, messages, now) {
   if (!hasActiveWorker(camp) || text(camp.inTime) || !isCampUpcoming(camp, now) || ageOf(camp.updatedAt, now) < SETTLE_MS) return null;
   const told = lastTold(messages, camp, openAssignment(camp));
   const params = told && paramsFor(camp, ALL_FIELDS);
-  if (!params || [2, 3, 4].every((i) => sameDetail(params[i], told.template.params[i]))) return null;
+  if (!params || [1, 2, 3].every((i) => sameDetail(params[i], detailsTold(told)[i]))) return null;
   // Tied to the previous message, so changing something back is also sent.
   return {
-    kind: 'changed', params, phone: camp.hcwContact, ref: `${told._id}|${sha256Hex(params.slice(2).join('|')).slice(0, 16)}`,
+    kind: 'changed', params, phone: camp.hcwContact, ref: `${told._id}|${sha256Hex(params.slice(1).join('|')).slice(0, 16)}`,
   };
 }
 
@@ -188,33 +208,43 @@ function cancelledMessages(camp, messages, now) {
     if (['cancelled', 'rejected'].includes(camp.status)) {
       const lasted = entry.assignedAt ? Date.parse(entry.endedAt) - Date.parse(entry.assignedAt) : Infinity;
       if (/^(cancelled_by_|refused$)/.test(entry.endReason) && isCampUpcoming(camp, now) && (told || lasted >= SETTLE_MS)) {
-        send(paramsFor({ ...camp, hcwName: entry.hcwName }, ['name', 'doctor', 'date']));
+        send(paramsFor(camp, ['doctor', 'date']));
       }
     } else if (entry.endReason === 'rescheduled' && told && age >= RESCHEDULE_WAIT_MS
       && normalizePhone(camp.hcwContact) !== normalizePhone(entry.hcwContact)) {
       // The camp now has its new date; the old one is only in what the worker was told.
-      const [name, doctor, date, time] = told.template.params;
+      const [doctor, date, time] = detailsTold(told);
       const [, dd, mm, yyyy] = /(\d{2})-(\d{2})-(\d{4})/.exec(date) || [];
-      if (yyyy && isUpcoming(`${yyyy}-${mm}-${dd}`, parseTimeToMinutes(time), now)) send([name, doctor, date]);
+      if (yyyy && isUpcoming(`${yyyy}-${mm}-${dd}`, parseTimeToMinutes(time.split(' – ')[0]), now)) send([doctor, date]);
     }
   }
   return out;
 }
 
-async function sendCampMessage(camp, { kind, params, phone, ref, needsLink = false }) {
-  const { name, language } = CAMP_WHATSAPP_TEMPLATES[kind];
+/** The programme name coordinators already use when they share a camp, from Client Master. */
+async function withProgramme(camp) {
+  const key = (value) => text(value).toLowerCase();
+  const masters = await CampOpsClientMaster.find({ isDeleted: false }).select('programName campName displayName isActive');
+  const master = masters.find((m) => m.isActive !== false && text(m.displayName)
+    && key(m.programName) === key(camp.campaignType) && key(m.campName) === key(camp.campaignName));
+  return { ...camp, programme: text(master?.displayName) };
+}
+
+async function sendCampMessage(camp, { kind, params, phone, ref }) {
+  const { name, language, hasLinkButton } = CAMP_WHATSAPP_TEMPLATES[kind];
   // Kind, camp, what makes it a new message, and the worker's number (read back by lastTold).
-  const idempotencyKey = [kind, camp._id, ref, normalizePhone(phone)].join('|');
+  // A day plan covers several camps, so its key has no camp: one per worker and day.
+  const idempotencyKey = [kind, kind === 'dayPlan' ? '' : camp._id, ref, normalizePhone(phone)].join('|');
   if (await whatsapp.findSystemMessage({ sourceModule: SOURCE_MODULE, idempotencyKey })) return 'already';
   if (!params) return 'incomplete';
-  const values = needsLink ? [...params, (await createOrRefreshExecutionInvite(camp)).url] : params;
+  const buttonUrl = hasLinkButton ? (await createOrRefreshExecutionInvite(camp)).url : undefined;
   const { created, blocked } = await whatsapp.sendMessage({
     actor: { type: 'system' },
     idempotencyKey,
     to: { phone },
     type: 'template',
     purpose: 'transactional',
-    template: { name, language, params: values },
+    template: { name, language, params, buttonUrl },
     attestation: { basis: 'contractual_engagement', evidence: 'Healthcare worker assigned to this camp in Camp One' },
     allowExternal: true,
     sourceModule: SOURCE_MODULE,
@@ -227,10 +257,31 @@ async function sendCampMessage(camp, { kind, params, phone, ref, needsLink = fal
 function scheduledMessage(kind, camp) {
   const phone = camp.hcwContact;
   if (kind === 'assigned') {
-    return { kind, phone, params: paramsFor(camp, ALL_FIELDS), ref: openAssignment(camp).assignedAt, needsLink: true };
+    return { kind, phone, params: paramsFor(camp, FIELDS.assigned), ref: openAssignment(camp).assignedAt };
   }
-  if (kind === 'reminder') return { kind, phone, params: paramsFor(camp, ALL_FIELDS), ref: `${campDay(camp)}|${camp.startTime}` };
-  return { kind, phone, params: paramsFor(camp, ['name', 'doctor', 'date']), ref: campDay(camp), needsLink: true };
+  if (kind === 'reminder') return { kind, phone, params: paramsFor(camp, FIELDS.reminder), ref: `${campDay(camp)}|${camp.startTime}` };
+  return { kind, phone, params: paramsFor(camp, FIELDS.report), ref: campDay(camp) };
+}
+
+const PLAN_MAX_CAMPS = 8;
+
+/** One message for a worker with several camps on one day, instead of a reminder for each. */
+function dayPlanMessage(camps) {
+  const sorted = [...camps].sort((a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime));
+  const lines = sorted.map((camp) => {
+    const params = paramsFor(camp, ['start', 'doctor']);
+    const place = text(camp.city || camp.clinicName || camp.hospitalName).slice(0, 40);
+    return params && `${params[0]} Dr. ${params[1].slice(0, 40)}${place ? ` (${place})` : ''}`;
+  });
+  const shown = lines.slice(0, PLAN_MAX_CAMPS).join('; ');
+  return {
+    kind: 'dayPlan',
+    phone: sorted[0].hcwContact,
+    params: lines.every(Boolean)
+      ? [DETAILS.date(sorted[0]), String(lines.length), lines.length > PLAN_MAX_CAMPS ? `${shown}; and ${lines.length - PLAN_MAX_CAMPS} more` : shown]
+      : null,
+    ref: campDay(sorted[0]),
+  };
 }
 
 let running = false;
@@ -253,7 +304,7 @@ export async function runCampWhatsAppSweep({ now = new Date(), enabled = env.cam
 
     const send = async (camp, message) => {
       try {
-        const outcome = await sendCampMessage(camp, message);
+        const outcome = await sendCampMessage(camp, message.kind === 'assigned' ? scheduledMessage('assigned', await withProgramme(camp)) : message);
         if (outcome in result) result[outcome] += 1;
         return outcome;
       } catch (err) {
@@ -273,7 +324,7 @@ export async function runCampWhatsAppSweep({ now = new Date(), enabled = env.cam
       campDate: { $gte: today },
       updatedAt: { $gte: new Date(now.getTime() - MAX_AGE_MS).toISOString() },
     });
-    const forReminder = ready.reminder && minutes >= REMINDER_FROM
+    const forReminder = (ready.reminder || ready.dayPlan) && minutes >= REMINDER_FROM
       ? await find({ status: 'approved', campDate: { $gte: tomorrow, $lt: addDays(tomorrow, 1) } }) : [];
     const upcoming = [...new Map([...recent, ...forReminder].map((camp) => [String(camp._id), camp])).values()];
 
@@ -283,12 +334,29 @@ export async function runCampWhatsAppSweep({ now = new Date(), enabled = env.cam
       for (const row of rows) messagesByCamp.set(row.sourceRef, [...(messagesByCamp.get(row.sourceRef) || []), row]);
     }
 
+    // Workers with two or more camps tomorrow get one plan. Once it is sent, no single reminders follow.
+    const inDayPlan = new Set();
+    if (ready.dayPlan && forReminder.length) {
+      const byWorker = new Map();
+      for (const camp of forReminder.filter((c) => dueCampMessage(c, now) === 'reminder')) {
+        const phone = normalizePhone(camp.hcwContact);
+        if (phone) byWorker.set(phone, [...(byWorker.get(phone) || []), camp]);
+      }
+      for (const [phone, camps] of byWorker) {
+        const planned = camps.length > 1
+          ? ['queued', 'already', 'blocked'].includes(await send(camps[0], dayPlanMessage(camps)))
+          : await whatsapp.findSystemMessage({ sourceModule: SOURCE_MODULE, idempotencyKey: ['dayPlan', '', tomorrow, phone].join('|') });
+        if (planned) camps.forEach((camp) => inDayPlan.add(String(camp._id)));
+      }
+    }
+
     for (const camp of upcoming) {
       const messages = messagesByCamp.get(String(camp._id)) || [];
       if (ready.cancelled) {
         for (const message of cancelledMessages(camp, messages, now)) await send(camp, message);
       }
-      const kind = dueCampMessage(camp, now);
+      const due = dueCampMessage(camp, now);
+      const kind = due === 'reminder' && inDayPlan.has(String(camp._id)) ? null : due;
       if (kind && ready[kind] && (await send(camp, scheduledMessage(kind, camp))) !== 'already') continue;
       const changed = ready.changed && changedMessage(camp, messages, now);
       if (changed) await send(camp, changed);

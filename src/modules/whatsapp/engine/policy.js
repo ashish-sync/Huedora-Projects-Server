@@ -117,12 +117,12 @@ export function evaluateSendPolicy({
 }
 
 /** Validate and normalise template params against the cached template. Throws PolicyViolation. */
-export function validateTemplateParams(template, { params = [], headerParams = [] } = {}) {
+export function validateTemplateParams(template, { params = [], headerParams = [], buttonUrl = '' } = {}) {
   const analysis = template?.analysis || {};
   if (!analysis.supportedInPhase1) {
     throw new PolicyViolation(
       WA_ERROR.VALIDATION,
-      'This template uses media headers, named variables or dynamic buttons, which are not supported yet',
+      'This template uses media headers, named variables or several changing buttons, which are not supported yet',
     );
   }
   const clean = (list) => (Array.isArray(list) ? list : []).map((v) => String(v ?? '').trim());
@@ -150,13 +150,32 @@ export function validateTemplateParams(template, { params = [], headerParams = [
       );
     }
   }
-  return { params: body, headerParams: header };
+  const link = analysis.linkButton;
+  if (!link) return { params: body, headerParams: header };
+  // The address is part of the approved template, so a link to any other site cannot be sent with it.
+  const url = String(buttonUrl || '');
+  const end = url.startsWith(link.base) ? url.slice(link.base.length) : '';
+  if (!end || /\s/.test(end)) {
+    throw new PolicyViolation(
+      WA_ERROR.TEMPLATE_PARAMS_MISMATCH,
+      `Template "${template.name}" has a link button that must open ${link.base}…`,
+      { field: 'template.buttonUrl' },
+    );
+  }
+  return { params: body, headerParams: header, linkButton: { index: link.index, value: end } };
 }
 
 /** Build the Cloud API request body (without messaging_product/recipient_type). */
-export function buildProviderPayload({ toPhone, type, text, template, contextWamid = null }) {
-  const base = { to: toPhone };
+export function buildProviderPayload({ toPhone, toUserId = null, type, text, template, contextWamid = null, askNumber = false }) {
+  const base = toPhone ? { to: toPhone } : { recipient: toUserId };
   if (contextWamid) base.context = { message_id: contextWamid };
+  if (askNumber) {
+    return {
+      ...base,
+      type: 'interactive',
+      interactive: { type: 'request_contact_info', body: { text }, action: { name: 'request_contact_info' } },
+    };
+  }
   if (type === MESSAGE_TYPE.TEXT) {
     return { ...base, type: 'text', text: { body: text, preview_url: /https?:\/\//i.test(text) } };
   }
@@ -166,6 +185,11 @@ export function buildProviderPayload({ toPhone, type, text, template, contextWam
   }
   if (template.params?.length) {
     components.push({ type: 'body', parameters: template.params.map((v) => ({ type: 'text', text: v })) });
+  }
+  if (template.linkButton) {
+    components.push({
+      type: 'button', sub_type: 'url', index: String(template.linkButton.index), parameters: [{ type: 'text', text: template.linkButton.value }],
+    });
   }
   return {
     ...base,

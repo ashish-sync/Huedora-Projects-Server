@@ -1,13 +1,15 @@
 # WhatsApp messages ready for Meta approval
 
-For every message choose category **Utility**, language **English** (`en`), no header, no footer, no buttons. Paste the name and body exactly. Samples go in the order of the blanks.
+For every message choose category **Utility**, language **English** (`en`), no header and no footer. Paste the name and body exactly. Samples go in the order of the blanks. Where a message has a **Button** (type: Visit website; dynamic when the address ends in `{{1}}`, with `abc123` as its sample) or a **Quick reply**, add it with the same label.
 
-Before you start: replace `https://YOUR-TYLO-ONE-ADDRESS` in the samples with the live Tylo One address.
+Before you start: replace `https://YOUR-TYLO-ONE-ADDRESS` with the live Tylo One address.
 
 - Meta reviews within about 24 hours. If one is approved as **Marketing**, do not use it; ask for a review.
 - Meta archives templates unused for 12 months and then deletes them. Any that are deleted must be submitted again before use.
 - To submit them together, use `scripts/submit-whatsapp-templates.mjs` instead of pasting (see below).
 - Never put test results, a patient's name or a medical condition in a blank.
+- Never ask for an ID card, PAN, Aadhaar or bank document in a message or a blank. Meta does not allow it.
+- Report what happened and stop there. Lines that invite a new booking, a renewal or a visit to the app make Meta treat the message as Marketing.
 
 ## Submit first
 
@@ -16,33 +18,54 @@ Before you start: replace `https://YOUR-TYLO-ONE-ADDRESS` in the samples with th
 To: HCW. Automatic sending: built, switched off.
 
 ```text
-Hello {{1}}, you have been assigned a camp with Dr. {{2}} on {{3}} at {{4}}. Address: {{5}}. Activity form: {{6}}. Please contact your coordinator if you cannot attend.
+*New Camp Assigned*
+*Programme:* {{1}}
+*Doctor Name:* Dr. {{2}}
+*Clinic Date:* {{3}}
+*Clinic Timing:* {{4}}
+*Clinic Address:* {{5}}
+*Contact Person:* {{6}}
+*Contact Number:* {{7}}
+
+Tell your coordinator if you cannot attend.
 ```
+
+Button: `Open camp` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
 
 Samples:
 
-1. Asha Patil
+1. INTAS Aleron
 2. Rao
 3. Friday, 15-01-2027
-4. 10:30 AM
+4. 10:30 AM – 1:30 PM
 5. 12 MG Road, Pune
-6. https://YOUR-TYLO-ONE-ADDRESS/e/abc123
+6. Vikram Shah
+7. 98765 43210
 
 ### 2. `camp_reminder`
 
 To: HCW. Automatic sending: built, switched off.
 
 ```text
-Hello {{1}}, this is a reminder of your camp with Dr. {{2}} on {{3}} at {{4}}. Address: {{5}}. Please arrive on time and contact your coordinator if you cannot attend.
+*Camp Reminder*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Clinic Timing:* {{3}}
+*Clinic Address:* {{4}}
+*Contact Number:* {{5}}
+
+Please arrive on time.
 ```
+
+Button: `Open camp` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
 
 Samples:
 
-1. Asha Patil
-2. Rao
-3. Friday, 15-01-2027
-4. 10:30 AM
-5. 12 MG Road, Pune
+1. Rao
+2. Friday, 15-01-2027
+3. 10:30 AM – 1:30 PM
+4. 12 MG Road, Pune
+5. 98765 43210
 
 ### 3. `camp_consent_link`
 
@@ -62,91 +85,122 @@ Samples:
 To: HCW. Automatic sending: built, switched off.
 
 ```text
-Hello {{1}}, your camp with Dr. {{2}} has been updated. The camp is now on {{3}} at {{4}}. Address: {{5}}. Please note the change and contact your coordinator if you have any questions.
+*Camp Details Changed*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Clinic Timing:* {{3}}
+*Clinic Address:* {{4}}
+
+Please follow these new details.
 ```
+
+Button: `Open camp` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
 
 Samples:
 
-1. Asha Patil
-2. Rao
-3. Friday, 15-01-2027
-4. 11:00 AM
-5. 12 MG Road, Pune
+1. Rao
+2. Friday, 15-01-2027
+3. 11:00 AM – 2:00 PM
+4. 12 MG Road, Pune
 
 ### 5. `camp_cancelled`
 
 To: HCW. Automatic sending: built, switched off.
 
 ```text
-Hello {{1}}, your camp with Dr. {{2}} on {{3}} has been cancelled. Please do not travel for this camp. Contact your coordinator if you have any questions.
+*Camp Cancelled*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+
+Please do not travel for this camp.
 ```
 
 Samples:
 
-1. Asha Patil
-2. Rao
-3. Friday, 15-01-2027
+1. Rao
+2. Friday, 15-01-2027
 
 ### 6. `camp_report_pending`
 
 To: HCW. Automatic sending: built, switched off.
 
 ```text
-Hello {{1}}, the activity form for your camp with Dr. {{2}} on {{3}} is still pending. Please complete it here: {{4}}. Contact your coordinator if you need help.
+*Activity Form Pending*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+
+Please fill in the form today.
 ```
+
+Button: `Fill form` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
 
 Samples:
 
-1. Asha Patil
-2. Rao
-3. Friday, 15-01-2027
-4. https://YOUR-TYLO-ONE-ADDRESS/e/abc123
+1. Rao
+2. Friday, 15-01-2027
 
 ### 7. `camp_hcw_confirmed`
 
 To: FMR, doctor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, a healthcare worker has been assigned to your camp with Dr. {{2}} on {{3}} at {{4}}. Name: {{5}}. Contact number: {{6}}. Please contact your Tylo coordinator if you have any questions.
+*Camp Confirmed*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Clinic Timing:* {{3}}
+*HCW Name:* {{4}}
+*HCW Number:* {{5}}
+
+Please save these details for the camp day.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. Rao
-3. Friday, 15-01-2027
-4. 10:30 AM
-5. Asha Patil
-6. 98765 43210
+1. Rao
+2. Friday, 15-01-2027
+3. 10:30 AM
+4. Asha Patil
+5. 98765 43210
 
 ### 8. `payment_processed`
 
 To: HCW. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your payment of Rs {{2}} for the camp on {{3}} has been processed. Reference number: {{4}}. Contact your coordinator if you have any questions.
+*Payment Processed*
+*Amount:* Rs {{1}}
+*Camp Date:* {{2}}
+*Reference Number:* {{3}}
+
+Tell your coordinator if the amount is not correct.
 ```
 
 Samples:
 
-1. Asha Patil
-2. 1,500
-3. Friday, 15-01-2027
-4. PAY-000123
+1. 1,500
+2. Friday, 15-01-2027
+3. PAY-000123
 
 ### 9. `approval_pending`
 
 To: Manager. Automatic sending: not built.
 
 ```text
-Hello {{1}}, request {{2}} from {{3}} is waiting for your approval. Please open Tylo One to review it.
+*Approval Needed*
+*Request:* {{1}}
+*Raised By:* {{2}}
+
+Please review it today.
 ```
+
+Button: `Review request` opens https://YOUR-TYLO-ONE-ADDRESS/request-one
 
 Samples:
 
-1. Neha Joshi
-2. REQ-000123
-3. Rahul Verma
+1. REQ-000123
+2. Rahul Verma
 
 ## Requests, agreements, devices, weather and vendor bills
 
@@ -155,131 +209,169 @@ Samples:
 To: Requester. Automatic sending: not built.
 
 ```text
-Hello {{1}}, we have received your camp request {{2}} for Dr. {{3}} on {{4}}. We will update you once it has been reviewed.
+*Camp Request Received*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Request:* {{3}}
+
+We will update you after the review.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. CMP-000123
-3. Rao
-4. Friday, 15-01-2027
+1. Rao
+2. Friday, 15-01-2027
+3. CMP-000123
 
 ### 11. `camp_request_approved`
 
 To: Requester. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your camp request {{2}} for Dr. {{3}} on {{4}} has been approved. We will share the healthcare worker details once assigned.
+*Camp Request Approved*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Request:* {{3}}
+
+We will send the HCW details next.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. CMP-000123
-3. Rao
-4. Friday, 15-01-2027
+1. Rao
+2. Friday, 15-01-2027
+3. CMP-000123
 
 ### 12. `camp_request_info_needed`
 
 To: Requester. Automatic sending: not built.
 
 ```text
-Hello {{1}}, we need more information to process your camp request {{2}}. Details needed: {{3}}. Please contact your Tylo coordinator to complete the request.
+*Camp Request: Details Needed*
+*Request:* {{1}}
+*Missing Details:* {{2}}
+
+Please reply here with these details.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. CMP-000123
-3. Clinic address
+1. CMP-000123
+2. Clinic address
 
 ### 13. `agreement_pending`
 
 To: HCW, vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your agreement {{2}} with Tylo Care is waiting for your signature. Please review and sign it here: {{3}}. Contact us if you have any questions.
+*Agreement Ready to Sign*
+*Agreement:* {{1}}
+
+Please read and sign your agreement with Tylo Care.
 ```
+
+Button: `Read and sign` opens https://YOUR-TYLO-ONE-ADDRESS/s/{{1}}
 
 Samples:
 
-1. Asha Patil
-2. AGR-000123
-3. https://YOUR-TYLO-ONE-ADDRESS/sign/abc123
+1. AGR-000123
 
 ### 14. `verification_pending`
 
 To: Person being verified. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your verification with Tylo Care is pending. Please complete it here: {{2}}. This link is valid until {{3}}. Contact us if you need help.
+*Please Confirm Your Equipment*
+*Complete By:* {{1}}
+
+Tell us about the Tylo Care equipment that is with you. It takes only a few minutes.
 ```
+
+Button: `Confirm equipment` opens https://YOUR-TYLO-ONE-ADDRESS/v/{{1}}
 
 Samples:
 
-1. Asha Patil
-2. https://YOUR-TYLO-ONE-ADDRESS/verify/abc123
-3. Friday, 15-01-2027
+1. Friday, 15-01-2027
 
 ### 15. `device_dispatched`
 
 To: HCW, device holder. Automatic sending: not built.
 
 ```text
-Hello {{1}}, device {{2}} has been dispatched to you. Tracking number: {{3}}. Expected delivery date: {{4}}. Please check the device when it arrives and report any damage to your coordinator.
+*Device on the Way*
+*Device:* {{1}}
+*Expected On:* {{2}}
+*Tracking Number:* {{3}}
+
+Please check it on arrival and report any damage to your coordinator.
 ```
 
 Samples:
 
-1. Asha Patil
-2. BMD-0012
+1. BMD-0012
+2. Friday, 15-01-2027
 3. TRK123456
-4. Friday, 15-01-2027
 
 ### 16. `device_return_due`
 
 To: Device holder. Automatic sending: not built.
 
 ```text
-Hello {{1}}, device {{2}} issued to you is due for return on {{3}}. Please contact your coordinator to arrange the return.
+*Device Return Due*
+*Device:* {{1}}
+*Return By:* {{2}}
+
+Please contact your coordinator to arrange the return.
 ```
 
 Samples:
 
-1. Asha Patil
-2. BMD-0012
-3. Friday, 15-01-2027
+1. BMD-0012
+2. Friday, 15-01-2027
 
 ### 17. `camp_weather_alert`
 
 To: Coordinator, HCW. Automatic sending: not built.
 
 ```text
-Hello {{1}}, severe weather is forecast for your camp with Dr. {{2}} on {{3}}. Forecast: {{4}}. Please plan your travel safely and contact your coordinator if you cannot attend.
+*Bad Weather Expected*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Forecast:* {{3}}
+
+Please plan your travel safely. Tell your coordinator if you cannot attend.
 ```
 
 Samples:
 
-1. Asha Patil
-2. Rao
-3. Friday, 15-01-2027
-4. Heavy rain
+1. Rao
+2. Friday, 15-01-2027
+3. Heavy rain
 
 ### 18. `vendor_bill_update`
 
 To: Vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the status of your bill {{2}} dated {{3}} has changed to {{4}}. Please contact the Tylo Care finance team if you have any questions.
+*Bill Status Changed*
+*Bill:* {{1}}
+*Bill Date:* {{2}}
+*New Status:* {{3}}
+
+Contact the Tylo Care finance team if you have any questions.
 ```
 
 Samples:
 
-1. Shree Traders
-2. INV-0045
-3. Friday, 15-01-2027
-4. Verified
+1. INV-0045
+2. Friday, 15-01-2027
+3. Verified
 
 ## Camp One and Sab Theek
 
@@ -288,139 +380,195 @@ Samples:
 To: HCW replaced on a camp. Automatic sending: not built.
 
 ```text
-Hello {{1}}, you are no longer assigned to the camp with Dr. {{2}} on {{3}}. Please do not travel for this camp. Contact your coordinator if you have any questions.
+*Camp Removed from Your List*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+
+You are no longer assigned to this camp. Please do not travel for it.
 ```
 
 Samples:
 
-1. Asha Patil
-2. Rao
-3. Friday, 15-01-2027
+1. Rao
+2. Friday, 15-01-2027
 
 ### 20. `camp_worker_changed`
 
 To: FMR, doctor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the healthcare worker for your camp with Dr. {{2}} on {{3}} has changed. New healthcare worker: {{4}}. Contact number: {{5}}. Please contact your Tylo coordinator if you have any questions.
+*HCW Changed for Your Camp*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*New HCW Name:* {{3}}
+*HCW Number:* {{4}}
+
+The camp date and time stay the same.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. Rao
-3. Friday, 15-01-2027
-4. Neha More
-5. 98765 43210
+1. Rao
+2. Friday, 15-01-2027
+3. Neha More
+4. 98765 43210
 
 ### 21. `camp_updated_client`
 
 To: FMR, doctor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the details of your camp with Dr. {{2}} have been updated. The camp is now on {{3}} at {{4}}. Address: {{5}}. Please contact your Tylo coordinator if this is not correct.
+*Camp Details Changed*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Clinic Timing:* {{3}}
+*Clinic Address:* {{4}}
+
+Please tell us if anything is not correct.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. Rao
-3. Friday, 15-01-2027
-4. 11:00 AM
-5. 12 MG Road, Pune
+1. Rao
+2. Friday, 15-01-2027
+3. 11:00 AM
+4. 12 MG Road, Pune
 
 ### 22. `camp_cancelled_client`
 
 To: FMR, doctor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the camp with Dr. {{2}} on {{3}} has been cancelled. Reason: {{4}}. Please contact your Tylo coordinator to arrange another date.
+*Camp Cancelled*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Reason:* {{3}}
+
+Reply here if you have a question about this camp.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. Rao
-3. Friday, 15-01-2027
-4. Doctor not available
+1. Rao
+2. Friday, 15-01-2027
+3. Doctor not available
 
 ### 23. `camp_request_declined`
 
 To: Requester. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your camp request {{2}} for Dr. {{3}} on {{4}} could not be accepted. Reason: {{5}}. Please contact your Tylo coordinator for help with this request.
+*Camp Request Not Accepted*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Request:* {{3}}
+*Reason:* {{4}}
+
+Reply here if you have a question about this request.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. CMP-000123
-3. Rao
-4. Friday, 15-01-2027
-5. Short notice
+1. Rao
+2. Friday, 15-01-2027
+3. CMP-000123
+4. Short notice
 
 ### 24. `camp_completed_client`
 
 To: FMR. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your camp with Dr. {{2}} on {{3}} is complete. Number of people screened: {{4}}. Please contact your Tylo coordinator if you need any further details.
+*Camp Completed*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*People Screened:* {{3}}
+
+Tell us if you need any further details.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. Rao
-3. Friday, 15-01-2027
-4. 42
+1. Rao
+2. Friday, 15-01-2027
+3. 42
 
 ### 25. `camp_worker_not_arrived`
 
 To: Coordinator. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the arrival selfie has not been received for the camp with Dr. {{2}} on {{3}} at {{4}}. Healthcare worker: {{5}}. Please check with the healthcare worker now.
+*HCW Arrival Selfie Missing*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Clinic Time:* {{3}}
+*HCW Name:* {{4}}
+
+Please call the healthcare worker now.
 ```
+
+Button: `Open Sab Theek` opens https://YOUR-TYLO-ONE-ADDRESS/sab-theek
 
 Samples:
 
-1. Neha Joshi
-2. Rao
-3. Friday, 15-01-2027
-4. 10:30 AM
-5. Asha Patil
+1. Rao
+2. Friday, 15-01-2027
+3. 10:30 AM
+4. Asha Patil
 
 ### 26. `camp_worker_needed`
 
 To: Coordinator. Automatic sending: not built.
 
 ```text
-Hello {{1}}, no healthcare worker is assigned yet for the camp with Dr. {{2}} on {{3}} at {{4}}. Please open Camp One in Tylo One to assign a healthcare worker.
+*HCW Needed for Camp*
+*Doctor Name:* Dr. {{1}}
+*Clinic Date:* {{2}}
+*Clinic Time:* {{3}}
+
+Please assign a healthcare worker now.
 ```
+
+Button: `Assign worker` opens https://YOUR-TYLO-ONE-ADDRESS/camp-one
 
 Samples:
 
-1. Neha Joshi
-2. Rao
-3. Friday, 15-01-2027
-4. 10:30 AM
+1. Rao
+2. Friday, 15-01-2027
+3. 10:30 AM
 
 ### 27. `camp_day_summary`
 
 To: Manager. Automatic sending: not built.
 
 ```text
-Hello {{1}}, here is the camp summary for {{2}}. Camps planned: {{3}}. Camps without a healthcare worker: {{4}}. Requests waiting for review: {{5}}. Please open Tylo One to see the details.
+*Camp Summary*
+*Date:* {{1}}
+*Camps Planned:* {{2}}
+*Without HCW:* {{3}}
+*Requests to Review:* {{4}}
+
+Please check the open items today.
 ```
+
+Button: `Open Camp One` opens https://YOUR-TYLO-ONE-ADDRESS/camp-one
 
 Samples:
 
-1. Neha Joshi
-2. Friday, 15-01-2027
-3. 24
-4. 2
-5. 5
+1. Friday, 15-01-2027
+2. 24
+3. 2
+4. 5
 
 ## Request One and approvals
 
@@ -429,72 +577,99 @@ Samples:
 To: Staff. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your request {{2}} for {{3}} has been approved. Please open Tylo One to follow its progress.
+*Request Approved*
+*Request:* {{1}}
+*For:* {{2}}
+
+You can follow its progress in Tylo One.
 ```
+
+Button: `View request` opens https://YOUR-TYLO-ONE-ADDRESS/request-one
 
 Samples:
 
-1. Rahul Verma
-2. REQ-000123
-3. BMD device
+1. REQ-000123
+2. BMD device
 
 ### 29. `request_declined`
 
 To: Staff. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your request {{2}} for {{3}} was not approved. Reason: {{4}}. Please open Tylo One to see the details or raise it again.
+*Request Not Approved*
+*Request:* {{1}}
+*For:* {{2}}
+*Reason:* {{3}}
+
+You can see the details or raise it again in Tylo One.
 ```
+
+Button: `View request` opens https://YOUR-TYLO-ONE-ADDRESS/request-one
 
 Samples:
 
-1. Rahul Verma
-2. REQ-000123
-3. BMD device
-4. Stock available at branch
+1. REQ-000123
+2. BMD device
+3. Stock available at branch
 
 ### 30. `request_assigned`
 
 To: Staff. Automatic sending: not built.
 
 ```text
-Hello {{1}}, request {{2}} for {{3}} has been assigned to you. Please open Tylo One to see the details and start work on it.
+*Request Assigned to You*
+*Request:* {{1}}
+*For:* {{2}}
+
+Please open it and start work.
 ```
+
+Button: `Open request` opens https://YOUR-TYLO-ONE-ADDRESS/request-one
 
 Samples:
 
-1. Rahul Verma
-2. REQ-000123
-3. BMD device
+1. REQ-000123
+2. BMD device
 
 ### 31. `request_status_update`
 
 To: Staff. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the status of your request {{2}} for {{3}} is now {{4}}. Please open Tylo One to see the details.
+*Request Status Changed*
+*Request:* {{1}}
+*For:* {{2}}
+*New Status:* {{3}}
+
+You can see the details in Tylo One.
 ```
+
+Button: `View request` opens https://YOUR-TYLO-ONE-ADDRESS/request-one
 
 Samples:
 
-1. Rahul Verma
-2. REQ-000123
-3. BMD device
-4. Completed
+1. REQ-000123
+2. BMD device
+3. Completed
 
 ### 32. `approvals_summary`
 
 To: Manager. Automatic sending: not built.
 
 ```text
-Hello {{1}}, you have {{2}} approvals waiting in Tylo One. The oldest one has been waiting since {{3}}. Please open Tylo One to review them.
+*Approvals Waiting for You*
+*Waiting:* {{1}}
+*Oldest Since:* {{2}}
+
+Please review them today.
 ```
+
+Button: `Review approvals` opens https://YOUR-TYLO-ONE-ADDRESS/notifications
 
 Samples:
 
-1. Neha Joshi
-2. 3
-3. Friday, 15-01-2027
+1. 3
+2. Friday, 15-01-2027
 
 ## Document One
 
@@ -503,43 +678,53 @@ Samples:
 To: HCW, vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, this is a reminder that your agreement {{2}} with Tylo Care is still not signed. Please sign it before {{3}} using this link: {{4}}. Contact us if you have any questions.
+*Agreement Not Signed Yet*
+*Agreement:* {{1}}
+*Sign Before:* {{2}}
+
+Please read and sign your agreement with Tylo Care.
 ```
+
+Button: `Read and sign` opens https://YOUR-TYLO-ONE-ADDRESS/s/{{1}}
 
 Samples:
 
-1. Asha Patil
-2. AGR-000123
-3. Friday, 15-01-2027
-4. https://YOUR-TYLO-ONE-ADDRESS/sign/abc123
+1. AGR-000123
+2. Friday, 15-01-2027
 
 ### 34. `agreement_signed`
 
 To: HCW, vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your agreement {{2}} with Tylo Care has been signed by all parties and is active from {{3}}. A signed copy will be sent to your email address.
+*Agreement Signed*
+*Agreement:* {{1}}
+*Active From:* {{2}}
+
+We will email you a signed copy.
 ```
 
 Samples:
 
-1. Asha Patil
-2. AGR-000123
-3. Friday, 15-01-2027
+1. AGR-000123
+2. Friday, 15-01-2027
 
 ### 35. `agreement_expiring`
 
 To: HCW, vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your agreement {{2}} with Tylo Care ends on {{3}}. Please contact your Tylo coordinator to discuss the next steps before this date.
+*Agreement Ending Soon*
+*Agreement:* {{1}}
+*Ends On:* {{2}}
+
+It stays active until this date. Your coordinator can answer any question about it.
 ```
 
 Samples:
 
-1. Asha Patil
-2. AGR-000123
-3. Friday, 15-01-2027
+1. AGR-000123
+2. Friday, 15-01-2027
 
 ## Verification One and HCW profile
 
@@ -548,54 +733,64 @@ Samples:
 To: Person being verified. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your earlier verification link has expired. Please use this new link to complete your verification with Tylo Care: {{2}}. The link is valid until {{3}}. Contact us if you need help.
+*New Link to Confirm Your Equipment*
+*Complete By:* {{1}}
+
+Tell us about the Tylo Care equipment that is with you. The earlier link no longer works.
 ```
+
+Button: `Confirm equipment` opens https://YOUR-TYLO-ONE-ADDRESS/v/{{1}}
 
 Samples:
 
-1. Asha Patil
-2. https://YOUR-TYLO-ONE-ADDRESS/verify/abc123
-3. Friday, 15-01-2027
+1. Friday, 15-01-2027
 
 ### 37. `verification_completed`
 
 To: Person being verified. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your verification with Tylo Care was completed on {{2}}. No further action is needed from you. Contact us if you have any questions.
+*Equipment Details Received*
+*Received On:* {{1}}
+
+Thank you. You do not need to do anything more.
 ```
 
 Samples:
 
-1. Asha Patil
-2. Friday, 15-01-2027
+1. Friday, 15-01-2027
 
 ### 38. `profile_documents_pending`
 
 To: HCW, vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your Tylo Care profile is not complete. Pending items: {{2}}. Please contact your coordinator to complete your profile and avoid any delay in your payment.
+*Your Profile Is Not Complete*
+*Pending:* {{1}}
+
+Please speak to your coordinator to complete it, so that your payment is not delayed.
 ```
 
 Samples:
 
-1. Asha Patil
-2. Registration certificate
+1. Registration certificate
 
 ### 39. `document_expiring`
 
 To: HCW, vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your {{2}} in our records expires on {{3}}. Please share the renewed document with your Tylo coordinator before this date.
+*Document Expiring Soon*
+*Document:* {{1}}
+*Expires On:* {{2}}
+
+Please speak to your coordinator about the renewal before this date.
 ```
 
 Samples:
 
-1. Asha Patil
-2. registration certificate
-3. Friday, 15-01-2027
+1. registration certificate
+2. Friday, 15-01-2027
 
 ## Asset One, devices and logistics
 
@@ -604,101 +799,129 @@ Samples:
 To: Device holder. Automatic sending: not built.
 
 ```text
-Hello {{1}}, device {{2}} has been issued to you on {{3}}. Please check that it is working and contact your coordinator today if you find any problem.
+*Device Issued to You*
+*Device:* {{1}}
+*Issued On:* {{2}}
+
+Please check it today and tell your coordinator about any problem.
 ```
 
 Samples:
 
-1. Asha Patil
-2. BMD-0012
-3. Friday, 15-01-2027
+1. BMD-0012
+2. Friday, 15-01-2027
 
 ### 41. `device_returned`
 
 To: Device holder. Automatic sending: not built.
 
 ```text
-Hello {{1}}, we have received device {{2}} from you on {{3}}. It is no longer in your custody. Contact your coordinator if you have any questions.
+*Device Received Back*
+*Device:* {{1}}
+*Received On:* {{2}}
+
+It is no longer in your name.
 ```
 
 Samples:
 
-1. Asha Patil
-2. BMD-0012
-3. Friday, 15-01-2027
+1. BMD-0012
+2. Friday, 15-01-2027
 
 ### 42. `device_overdue`
 
 To: Device holder. Automatic sending: not built.
 
 ```text
-Hello {{1}}, device {{2}} was due for return on {{3}} and has not been received yet. Please contact your coordinator today to arrange the return.
+*Device Return Overdue*
+*Device:* {{1}}
+*Was Due On:* {{2}}
+
+Please contact your coordinator today to return it.
 ```
 
 Samples:
 
-1. Asha Patil
-2. BMD-0012
-3. Friday, 15-01-2027
+1. BMD-0012
+2. Friday, 15-01-2027
 
 ### 43. `device_repair_update`
 
 To: Device holder. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the repair status of device {{2}} is now {{3}}. Please contact your coordinator if you need a replacement device for an upcoming camp.
+*Device Repair Update*
+*Device:* {{1}}
+*Repair Status:* {{2}}
+
+Tell your coordinator if you need another device for a camp.
 ```
 
 Samples:
 
-1. Asha Patil
-2. BMD-0012
-3. Under repair
+1. BMD-0012
+2. Under repair
 
 ### 44. `device_booking_confirmed`
 
 To: Client One user. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your device booking {{2}} for {{3}} in {{4}} is confirmed. Please contact your Tylo coordinator if you need to make a change.
+*Device Booking Confirmed*
+*City:* {{1}}
+*Date:* {{2}}
+*Booking:* {{3}}
+
+Tell us if you need to change it.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. BKG-000123
-3. Friday, 15-01-2027
-4. Pune
+1. Pune
+2. Friday, 15-01-2027
+3. BKG-000123
 
 ### 45. `device_booking_cancelled`
 
 To: Client One user. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your device booking {{2}} for {{3}} in {{4}} has been cancelled. Please contact your Tylo coordinator to arrange another date.
+*Device Booking Cancelled*
+*City:* {{1}}
+*Date:* {{2}}
+*Booking:* {{3}}
+
+Reply here if you have a question about this booking.
 ```
+
+Quick reply: `Ask coordinator`
 
 Samples:
 
-1. Vikram Shah
-2. BKG-000123
-3. Friday, 15-01-2027
-4. Pune
+1. Pune
+2. Friday, 15-01-2027
+3. BKG-000123
 
 ### 46. `supplies_dispatched`
 
 To: HCW, branch. Automatic sending: not built.
 
 ```text
-Hello {{1}}, supplies for your camps have been dispatched. Items: {{2}}. Tracking number: {{3}}. Expected delivery date: {{4}}. Please confirm to your coordinator when they arrive.
+*Camp Supplies on the Way*
+*Items:* {{1}}
+*Expected On:* {{2}}
+*Tracking Number:* {{3}}
+
+Please tell your coordinator when they arrive.
 ```
 
 Samples:
 
-1. Asha Patil
-2. Gel, tissue rolls
+1. Gel, tissue rolls
+2. Friday, 15-01-2027
 3. TRK123456
-4. Friday, 15-01-2027
 
 ## Finance One
 
@@ -707,60 +930,76 @@ Samples:
 To: HCW, vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your payment for {{2}} is on hold. Reason: {{3}}. Please contact your coordinator to resolve this so that we can process your payment.
+*Payment on Hold*
+*Payment For:* {{1}}
+*Reason:* {{2}}
+
+Please contact your coordinator so that we can release it.
 ```
 
 Samples:
 
-1. Asha Patil
-2. the camp on Friday, 15-01-2027
-3. Bill not received
+1. the camp on Friday, 15-01-2027
+2. Bill not received
 
 ### 48. `vendor_payment_processed`
 
 To: Vendor. Automatic sending: not built.
 
 ```text
-Hello {{1}}, a payment of Rs {{2}} against your bill {{3}} has been processed on {{4}}. Reference number: {{5}}. Contact the Tylo Care finance team if you have any questions.
+*Payment Processed*
+*Amount:* Rs {{1}}
+*Bill:* {{2}}
+*Paid On:* {{3}}
+*Reference Number:* {{4}}
+
+Contact the Tylo Care finance team if the amount is not correct.
 ```
 
 Samples:
 
-1. Shree Traders
-2. 12,500
-3. INV-0045
-4. Friday, 15-01-2027
-5. PAY-000123
+1. 12,500
+2. INV-0045
+3. Friday, 15-01-2027
+4. PAY-000123
 
 ### 49. `invoice_due_reminder`
 
 To: Client accounts contact. Automatic sending: not built.
 
 ```text
-Hello {{1}}, this is a reminder that invoice {{2}} from Tylo Care for Rs {{3}} is due on {{4}}. Please ignore this message if the payment has already been made.
+*Invoice Due*
+*Invoice:* {{1}}
+*Amount:* Rs {{2}}
+*Due On:* {{3}}
+
+This invoice is from Tylo Care. Please ignore this message if you have already paid.
 ```
 
 Samples:
 
-1. Meera Nair
-2. TC-000123
-3. 1,25,000
-4. Friday, 15-01-2027
+1. TC-000123
+2. 1,25,000
+3. Friday, 15-01-2027
 
 ### 50. `invoice_payment_received`
 
 To: Client accounts contact. Automatic sending: not built.
 
 ```text
-Hello {{1}}, we have received your payment of Rs {{2}} against invoice {{3}} on {{4}}. Contact the Tylo Care finance team if you have any questions.
+*Payment Received, Thank You*
+*Amount:* Rs {{1}}
+*Invoice:* {{2}}
+*Received On:* {{3}}
+
+Contact the Tylo Care finance team if you have any questions.
 ```
 
 Samples:
 
-1. Meera Nair
-2. 1,25,000
-3. TC-000123
-4. Friday, 15-01-2027
+1. 1,25,000
+2. TC-000123
+3. Friday, 15-01-2027
 
 ## Calendar, support and Client One
 
@@ -769,59 +1008,134 @@ Samples:
 To: Staff. Automatic sending: not built.
 
 ```text
-Hello {{1}}, you are invited by {{2}} to {{3}} on {{4}} at {{5}}. Please open your calendar in Tylo One to accept, decline or suggest another time.
+*Meeting Invitation*
+*Meeting:* {{1}}
+*Date:* {{2}}
+*Time:* {{3}}
+*From:* {{4}}
+
+Please accept, decline or suggest another time.
 ```
+
+Button: `Reply to invite` opens https://YOUR-TYLO-ONE-ADDRESS/dashboard?tab=todo
 
 Samples:
 
-1. Rahul Verma
-2. Neha Joshi
-3. Weekly review
-4. Friday, 15-01-2027
-5. 11:00 AM
+1. Weekly review
+2. Friday, 15-01-2027
+3. 11:00 AM
+4. Neha Joshi
 
 ### 52. `meeting_reminder`
 
 To: Staff. Automatic sending: not built.
 
 ```text
-Hello {{1}}, this is a reminder of {{2}} on {{3}} at {{4}}. Please open your calendar in Tylo One to see the details.
+*Meeting Reminder*
+*Meeting:* {{1}}
+*Date:* {{2}}
+*Time:* {{3}}
+
+You can see the details in your calendar.
 ```
+
+Button: `Open calendar` opens https://YOUR-TYLO-ONE-ADDRESS/dashboard?tab=todo
 
 Samples:
 
-1. Rahul Verma
-2. Weekly review
-3. Friday, 15-01-2027
-4. 11:00 AM
+1. Weekly review
+2. Friday, 15-01-2027
+3. 11:00 AM
 
 ### 53. `support_request_update`
 
 To: Staff, client. Automatic sending: not built.
 
 ```text
-Hello {{1}}, the status of your support request {{2}} is now {{3}}. Please contact the Tylo support team if you still need help with it.
+*Support Request Update*
+*Request:* {{1}}
+*New Status:* {{2}}
+
+Reply here if you still need help.
 ```
 
 Samples:
 
-1. Vikram Shah
-2. SUP-000123
-3. Closed
+1. SUP-000123
+2. Closed
 
 ### 54. `client_one_account_created`
 
 To: Client One user. Automatic sending: not built.
 
 ```text
-Hello {{1}}, your Client One account for {{2}} has been created. You can sign in with your registered mobile number here: {{3}}. Contact your Tylo coordinator if you cannot sign in.
+*Client One Set Up as Requested*
+*Company:* {{1}}
+*Set Up On:* {{2}}
+
+Your company asked us to add you. Use your registered mobile number to open it.
+```
+
+Button: `Open Client One` opens https://YOUR-TYLO-ONE-ADDRESS/client-one
+
+Samples:
+
+1. Demo Pharma
+2. Friday, 15-01-2027
+
+## Several camps in one message
+
+### 56. `camp_day_plan`
+
+To: HCW with two or more camps the next day. Automatic sending: built, switched off.
+
+```text
+*Your Camp Schedule*
+*Date:* {{1}}
+*Camps:* {{2}}
+*Schedule:* {{3}}
+
+Please arrive on time. Tell your coordinator if you cannot attend any of them.
 ```
 
 Samples:
 
-1. Vikram Shah
-2. Demo Pharma
-3. https://YOUR-TYLO-ONE-ADDRESS/client-one
+1. Friday, 15-01-2027
+2. 2
+3. 10:30 AM Dr. Rao (Pune); 03:00 PM Dr. Mehta (Pune)
+
+### 57. `camp_day_plan_client`
+
+To: FMR with two or more camps the next day. Automatic sending: not built.
+
+```text
+*Your Camp Schedule*
+*Date:* {{1}}
+*Camps:* {{2}}
+*Schedule:* {{3}}
+
+Please tell us if anything is not correct.
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Friday, 15-01-2027
+2. 2
+3. 10:30 AM Dr. Rao (Pune); 03:00 PM Dr. Mehta (Pune)
+
+## How often to send
+
+Most messages go to the same people, so fewer and clearer ones keep the number's quality rating good. People who feel spammed block or report it, and Meta then limits sending.
+
+- One event, one message. Never send the same person two messages about the same change.
+- A bold heading says what happened, then one detail per line with a bold label, in the same order as the camp details coordinators already share. The camp and date come first, so they show in the phone's notification.
+- Several camps the next day: one `camp_day_plan`, not one reminder per camp.
+- Managers: `approvals_summary` and `camp_day_summary` once a day. Use `approval_pending` only for something urgent.
+- Send straight away only when it saves a trip or needs action today: assigned, changed, cancelled, worker released, no arrival selfie.
+- Everything else goes in working hours, and once: no repeat reminders on the same day.
+- Keep in reserve, because Tylo One or Zen already answers it: `camp_request_received`, `camp_completed_client`, `request_status_update`, `device_returned`, `verification_completed`, `agreement_signed`, `meeting_invitation`.
 
 ## Submitting them together
 
@@ -832,7 +1146,7 @@ node scripts/submit-whatsapp-templates.mjs --site https://live-address --all
 node scripts/submit-whatsapp-templates.mjs --site https://live-address --all --send
 ```
 
-The first line only shows what would be sent. The second submits. Leave out `--all` for the "Submit first" group only. It is safe to run again: messages already at Meta are skipped, and their status is shown.
+The first line only shows what would be sent. The second submits. Leave out `--all` for the "Submit first" group only. It is safe to run again: messages already at Meta are skipped, and their status is shown. Add `--update` to also replace older wording once Meta has finished reviewing it.
 
 ## Not on WhatsApp
 

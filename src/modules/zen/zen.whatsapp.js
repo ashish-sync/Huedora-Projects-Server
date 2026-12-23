@@ -292,6 +292,14 @@ async function respond({ input, phoneE164, conversation, now }) {
   const waiting = state.handedOffAt && now.getTime() - Date.parse(state.handedOffAt) < HUMAN_MS;
   if (!word || isOnly(list, ACKS)) return { reply: null };
 
+  if (!phoneE164) {
+    // Zen knows people only by their registered number, and this person's WhatsApp hides it.
+    if (!greeting && !wantsPerson && !list.some((w) => FOLLOW_UPS.has(w))) return { reply: null };
+    return {
+      reply: 'Hello, I am Zen, the Tylo assistant. WhatsApp is not showing me your mobile number. Tap the button below to share it, and I will find your camps.',
+      askNumber: true,
+    };
+  }
   const person = await findClientPerson(phoneE164);
   if (!person) {
     // Healthcare workers and others also write to this number; only a greeting gets this reply.
@@ -367,7 +375,7 @@ export async function answerOnWhatsApp({ wamid, at, type, input, phoneE164, waCo
     conversationId: conversation._id, sourceModule: SOURCE_MODULE, since: new Date(now.getTime() - 60 * MINUTE).toISOString(),
   });
   if (recent >= MAX_REPLIES_PER_HOUR) return 'limited';
-  const { reply, state } = await respond({ input, phoneE164, conversation, now });
+  const { reply, state, askNumber = false } = await respond({ input, phoneE164, conversation, now });
   if (!reply) return 'silent';
   await whatsapp.sendMessage({
     actor: { type: 'system' },
@@ -376,6 +384,7 @@ export async function answerOnWhatsApp({ wamid, at, type, input, phoneE164, waCo
     type: 'text',
     purpose: 'service',
     text: reply,
+    askNumber,
     sourceModule: SOURCE_MODULE,
     sourceRef: conversation._id,
   });

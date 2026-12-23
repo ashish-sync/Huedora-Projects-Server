@@ -25,9 +25,10 @@ import { sendMessage } from './engine/messagingEngine.js';
 import { dispatchDue } from './engine/dispatcher.js';
 import { findById, findMany, updateById } from './whatsapp.atomic.js';
 import { WA_COLLECTIONS, WA_ERROR } from './whatsapp.constants.js';
-import { findWaContactByPhone } from './contacts.service.js';
+import { findWaContactByPhone, findWaContactByUserId } from './contacts.service.js';
 import { getConversation, isServiceWindowOpen } from './conversations.service.js';
 import { getMessage } from './messages.service.js';
+import { parseWebhookPayload } from './webhook/parse.js';
 import { findTemplate } from './templates.service.js';
 
 after(stopBackends);
@@ -297,4 +298,82 @@ test('thread ordering', async (t) => {
     const { data } = await listThreadMessages(msgs[0].conversationId, { limit: 10 });
     assert.deepEqual(data.reverse().map((m) => m.renderedBody), ['old', 'new']);
   });
+});
+
+const USER_ID = 'IN.13491208655302741918';
+/** A message from someone with a WhatsApp username, whose number Meta does not send. */
+function hidden({ id, text = 'Hello', ...extra }) {
+  const { from, ...msg } = inboundText({ id, text });
+  return metaPayload({
+    contacts: [{ profile: { name: '', username: 'vikram.s' }, user_id: USER_ID }],
+    messages: [{ ...msg, from_user_id: USER_ID, ...extra }],
+  });
+}
+const sharedCard = (origin) => ({ type: 'contacts', contacts: [{ origin, phones: [{ phone: '+91 98765 43210', wa_id: '919876543210' }] }] });
+
+test('people who hide their number', async (t) => {
+  await bothBackends(t, 'their message is kept and can be answered', async (backend) => {
+    const { provider } = await freshWorld(backend);
+    await deliverWebhook(hidden({ id: 'wamid.U1' }));
+    await deliverWebhook(hidden({ id: 'wamid.U2', text: 'Again' }));
+    const [msg, second] = await inboundMessages();
+    assert.equal(msg.waContactId, second.waContactId);
+    assert.equal(msg.phoneMasked, 'Number hidden');
+    const wa = await findWaContactByUserId(USER_ID);
+    assert.equal(wa.profileName, '@vikram.s');
+    const out = await sendMessage({ to: { waContactId: wa._id }, type: 'text', text: 'Hi', idempotencyKey: 'u1', actor: SENDER });
+    assert.equal(out.blocked, false);
+    await dispatchDue();
+    assert.equal(provider.sent[0].payload.recipient, USER_ID);
+    assert.equal('to' in provider.sent[0].payload, false);
+  });
+
+  await bothBackends(t, 'sharing their number joins them to it and keeps their opt-out', async (backend) => {
+    await freshWorld(backend);
+    await deliverWebhook(hidden({ id: 'wamid.U1', text: 'STOP' }));
+    const before = await findWaContactByUserId(USER_ID);
+    assert.equal(before.optedOut, true);
+    await deliverWebhook(hidden({ id: 'wamid.U2', ...sharedCard('contact_request') }));
+    const wa = await findWaContactByPhone('919876543210');
+    assert.equal(wa.userId, USER_ID);
+    assert.equal(wa.optedOut, true);
+    await deliverWebhook(hidden({ id: 'wamid.U3' }));
+    assert.equal((await inboundMessages()).find((m) => m.wamid === 'wamid.U3').waContactId, wa._id);
+    const out = await sendMessage({ to: { waContactId: before._id }, type: 'text', text: 'Hi', idempotencyKey: 'u2', actor: SENDER });
+    assert.equal(out.message.waContactId, wa._id, 'the old chat now reaches the same person');
+  });
+
+  await bothBackends(t, 'a contact card shared by hand never identifies the sender', async (backend) => {
+    await freshWorld(backend);
+    await deliverWebhook(hidden({ id: 'wamid.U1', ...sharedCard('other') }));
+    assert.equal(await findWaContactByPhone('919876543210'), null);
+  });
+
+  await bothBackends(t, 'someone we messaged by number is known when they hide it later', async (backend) => {
+    await freshWorld(backend);
+    await deliverWebhook(metaPayload({ messages: [inboundText({ id: 'wamid.K1' })] }));
+    const wa = await findWaContactByPhone('919876543210');
+    const { message } = await sendMessage({ to: { waContactId: wa._id }, type: 'text', text: 'Hi', idempotencyKey: 'k', actor: SENDER });
+    await dispatchDue();
+    const { wamid } = await getMessage(message._id);
+    await deliverWebhook(metaPayload({ statuses: [{ ...statusEvent({ id: wamid, status: 'delivered' }), recipient_user_id: USER_ID }] }));
+    await deliverWebhook(hidden({ id: 'wamid.K2' }));
+    assert.equal((await inboundMessages()).find((m) => m.wamid === 'wamid.K2').waContactId, wa._id);
+  });
+
+  await bothBackends(t, 'a changed number is not treated as the old one, but the opt-out stays', async (backend) => {
+    await freshWorld(backend);
+    await deliverWebhook(metaPayload({ messages: [{ ...inboundText({ id: 'wamid.C1', text: 'STOP' }), from_user_id: USER_ID }] }));
+    const next = 'IN.999';
+    await deliverWebhook(metaPayload({ messages: [{ id: 'wamid.C2', type: 'system', system: { type: 'user_changed_user_id', user_id: next, previous_user_id: USER_ID } }] }));
+    assert.equal((await findWaContactByPhone('919876543210')).userId, undefined);
+    const now = await findWaContactByUserId(next);
+    assert.equal(now.optedOut, true);
+    assert.equal(now.phoneE164, null);
+  });
+});
+
+test('an inbound message with neither a number nor a user ID is skipped', () => {
+  const { from, ...msg } = inboundText();
+  assert.equal(parseWebhookPayload(metaPayload({ messages: [msg] })).inbound.length, 0);
 });

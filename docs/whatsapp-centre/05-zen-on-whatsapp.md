@@ -11,6 +11,12 @@ The sender's WhatsApp number must be in one of these:
 
 Anyone else who sends a greeting is told the number is not registered. If a programme's Client One access is switched off, Zen gives nothing for it.
 
+## People who hide their number
+
+WhatsApp usernames let people hide their number. Meta then sends only its own user ID for them, unless we exchanged messages in the last 30 days or Meta's contact book has them. Tylo One keeps the message and shows "Number hidden". On a greeting or a camp question, Zen asks them to tap WhatsApp's share button, then finds their camps and remembers them. A contact card shared any other way is not trusted, because it can be someone else's.
+
+Keep the contact book switched on (Meta Business Suite, Business settings, Business info).
+
 ## What they can do
 
 - "Hi" or "Menu": camps from yesterday to the next 7 days, numbered

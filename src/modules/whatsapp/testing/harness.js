@@ -17,6 +17,8 @@ import { syncTemplates } from '../templates.service.js';
 
 export const TEST_ENV = {
   WHATSAPP_PROVIDER: 'mock',
+  // Never the developer's own key from .env.
+  WHATSAPP_ACCESS_TOKEN: '',
   WHATSAPP_PII_PEPPER: 'test-pepper-0123456789',
   WHATSAPP_PHONE_NUMBER_ID: '100000000000001',
   WHATSAPP_WABA_ID: '200000000000002',

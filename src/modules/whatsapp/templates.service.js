@@ -39,10 +39,15 @@ export function analyzeTemplateComponents(components = []) {
     bodyParamCount: countPositionalParams(bodyText),
     headerParamCount: countPositionalParams(headerText),
     usesNamedParams,
-    /** Phase 1 sends text-only headers and no dynamic URL buttons. */
+    /** The fixed start of the one link button whose end changes per message, and its position. */
+    linkButton: dynamicButtons.length === 1
+      ? { index: buttons.buttons.indexOf(dynamicButtons[0]), base: String(dynamicButtons[0].url).replace(/\{\{\s*1\s*\}\}$/, '') }
+      : null,
+    /** Text-only headers and at most one changing link button can be sent. */
     supportedInPhase1: !usesNamedParams
       && (!headerFormat || headerFormat === 'TEXT')
-      && dynamicButtons.length === 0,
+      && dynamicButtons.length <= 1
+      && dynamicButtons.every((b) => /\{\{\s*1\s*\}\}$/.test(b.url)),
     buttons: (buttons?.buttons || []).map((b) => ({ type: b.type, text: b.text })),
   };
 }

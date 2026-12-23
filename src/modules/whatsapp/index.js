@@ -19,14 +19,15 @@ function findSystemMessage({ sourceModule, idempotencyKey }) {
 }
 
 /** True when sending is on and Meta has approved this template, not as marketing, with this many values. */
-async function isTemplateReady({ name, language, paramCount }) {
+async function isTemplateReady({ name, language, paramCount, hasLinkButton = false }) {
   if (!(await getSettings())?.enabled) return false;
   const row = await findTemplate(name, language);
   return Boolean(row)
     && presentTemplate(row).usable
     && row.category !== 'MARKETING'
     && row.analysis.bodyParamCount === paramCount
-    && !row.analysis.headerParamCount;
+    && !row.analysis.headerParamCount
+    && Boolean(row.analysis.linkButton) === hasLinkButton;
 }
 
 export const whatsapp = Object.freeze({

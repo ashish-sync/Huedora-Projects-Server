@@ -9,6 +9,7 @@ export const WHATSAPP_INDEX_SPECS = [
     indexes: [
       { key: { phoneHash: 1 }, name: 'uniq_phoneHash', unique: true },
       { key: { contactId: 1 }, name: 'by_contactId', sparse: true },
+      { key: { userId: 1 }, name: 'by_userId', sparse: true },
       { key: { optedOut: 1, updatedAt: -1 }, name: 'by_optout_updated' },
     ],
   },

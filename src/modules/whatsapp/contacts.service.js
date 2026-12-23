@@ -1,15 +1,33 @@
 /**
  * WhatsApp identities, consent ledger and opt-out (ADR-007).
- * One whatsapp_contacts row per phone (keyed by HMAC phone hash); every consent change is
+ * One whatsapp_contacts row per phone (keyed by HMAC phone hash), or per Meta user ID while
+ * someone with a WhatsApp username hides their number; every consent change is
  * appended to whatsapp_consent_events and mirrored as a snapshot on the contact row.
  */
 import crypto from 'crypto';
 import { CONSENT_STATUS, PURPOSES, WA_COLLECTIONS } from './whatsapp.constants.js';
 import { findById, findMany, findOneWhere, insertIfAbsent, updateById } from './whatsapp.atomic.js';
-import { maskPhone, phoneHash } from './phone.js';
+import { maskPhone, phoneHash, userIdHash } from './phone.js';
 
 export function waContactIdForHash(hash) {
   return `wac_${hash.slice(0, 32)}`;
+}
+
+function newContact(_id, hash, source) {
+  return {
+    _id,
+    phoneHash: hash,
+    displayName: '',
+    profileName: '',
+    contactId: null,
+    firstSource: source,
+    optedOut: false,
+    optedOutAt: null,
+    optOutSource: '',
+    consents: {},
+    lastInboundAt: null,
+    erasedAt: null,
+  };
 }
 
 /**
@@ -23,19 +41,10 @@ export async function resolveWaContact({ phoneE164, displayName = '', contactId 
   const { doc } = await insertIfAbsent(
     WA_COLLECTIONS.CONTACTS,
     {
-      _id,
+      ...newContact(_id, hash, source),
       phoneE164,
-      phoneHash: hash,
       displayName: String(displayName || '').slice(0, 120),
-      profileName: '',
       contactId: contactId ? String(contactId) : null,
-      firstSource: source,
-      optedOut: false,
-      optedOutAt: null,
-      optOutSource: '',
-      consents: {},
-      lastInboundAt: null,
-      erasedAt: null,
     },
     { uniqueBy: ['phoneHash'] },
   );
@@ -45,6 +54,58 @@ export async function resolveWaContact({ phoneE164, displayName = '', contactId 
   if (!doc.phoneE164 && !doc.erasedAt) set.phoneE164 = phoneE164;
   if (Object.keys(set).length) return updateById(WA_COLLECTIONS.CONTACTS, doc._id, { set });
   return doc;
+}
+
+export function findWaContactByUserId(userId) {
+  if (!userId) return null;
+  return findOneWhere(WA_COLLECTIONS.CONTACTS, { userId });
+}
+
+/** Remember which Meta user ID belongs to a number, so they are known even if they hide it later. */
+export async function linkUserId(contact, userId) {
+  if (!userId || !contact || contact.userId === userId) return contact;
+  const other = await findWaContactByUserId(userId);
+  if (other && other._id !== contact._id) {
+    const hidden = !other.phoneE164;
+    await updateById(WA_COLLECTIONS.CONTACTS, other._id, {
+      set: hidden ? { mergedInto: contact._id } : {}, unset: ['userId'],
+    });
+    if (hidden && other.optedOut && !contact.optedOut) {
+      await recordOptOut({ waContactId: contact._id, source: 'number_shared', reason: 'Opted out before sharing their number' });
+    }
+  }
+  return updateById(WA_COLLECTIONS.CONTACTS, contact._id, { set: { userId } });
+}
+
+/** Who wrote to us: by number when Meta gives one, otherwise by Meta's user ID. */
+export async function resolveInboundContact({ phoneE164 = '', userId = '' }) {
+  if (phoneE164) return linkUserId(await resolveWaContact({ phoneE164, source: 'inbound' }), userId);
+  const known = await findWaContactByUserId(userId);
+  if (known) return known;
+  const hash = userIdHash(userId);
+  const { doc } = await insertIfAbsent(
+    WA_COLLECTIONS.CONTACTS,
+    { ...newContact(waContactIdForHash(hash), hash, 'inbound'), phoneE164: null, userId },
+    { uniqueBy: ['phoneHash'] },
+  );
+  return doc;
+}
+
+/**
+ * Meta gives a new user ID when someone changes their number. The old number stops being theirs,
+ * so only a contact without a number moves to the new ID. An opt-out always follows the person.
+ */
+export async function changeUserId({ from, to }) {
+  const contact = await findWaContactByUserId(from);
+  if (!contact) return;
+  if (!contact.phoneE164) {
+    await updateById(WA_COLLECTIONS.CONTACTS, contact._id, { set: { userId: to } });
+    return;
+  }
+  await updateById(WA_COLLECTIONS.CONTACTS, contact._id, { unset: ['userId'] });
+  if (!contact.optedOut) return;
+  const next = await resolveInboundContact({ userId: to });
+  if (!next.optedOut) await recordOptOut({ waContactId: next._id, source: 'number_changed', reason: 'Opted out before changing their number' });
 }
 
 export function getWaContact(id) {
@@ -143,6 +204,12 @@ export async function listConsentEvents(waContactId, { limit = 50 } = {}) {
   return data;
 }
 
+/** Masked number for screens and logs. */
+export function contactPhoneLabel(contact) {
+  if (contact?.phoneE164) return maskPhone(contact.phoneE164);
+  return contact?.userId || contact?.mergedInto ? 'Number hidden' : '';
+}
+
 /** API projection: phone masked unless the viewer may see PII. */
 export function presentWaContact(doc, { revealPii = false } = {}) {
   if (!doc) return null;
@@ -151,7 +218,7 @@ export function presentWaContact(doc, { revealPii = false } = {}) {
     displayName: doc.displayName || doc.profileName || '',
     profileName: doc.profileName || '',
     phone: revealPii ? doc.phoneE164 || '' : '',
-    phoneMasked: doc.phoneE164 ? maskPhone(doc.phoneE164) : '',
+    phoneMasked: contactPhoneLabel(doc),
     contactId: doc.contactId || null,
     optedOut: Boolean(doc.optedOut),
     optedOutAt: doc.optedOutAt || null,

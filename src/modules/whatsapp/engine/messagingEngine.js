@@ -35,8 +35,8 @@ import {
 import { findById, insertIfAbsent } from '../whatsapp.atomic.js';
 import { getWhatsAppConfig } from '../whatsapp.config.js';
 import { getSettings } from '../whatsapp.model.js';
-import { maskPhone, normalizePhone, sha256Hex } from '../phone.js';
-import { findWaContactByPhone, getWaContact, recordConsent, resolveWaContact } from '../contacts.service.js';
+import { normalizePhone, sha256Hex } from '../phone.js';
+import { contactPhoneLabel, findWaContactByPhone, getWaContact, recordConsent, resolveWaContact } from '../contacts.service.js';
 import { ensureConversation, isServiceWindowOpen, touchOutbound } from '../conversations.service.js';
 import { findTemplate } from '../templates.service.js';
 import { outboundMessageId } from '../messages.service.js';
@@ -100,7 +100,7 @@ export function normalizeSendRequest(req = {}) {
     const params = Array.isArray(t.params) ? t.params : [];
     const headerParams = Array.isArray(t.headerParams) ? t.headerParams : [];
     if (params.length + headerParams.length > LIMITS.TEMPLATE_PARAMS_MAX) throw bad('Too many template values', 'template.params');
-    template = { name, language, params, headerParams };
+    template = { name, language, params, headerParams, ...(t.buttonUrl ? { buttonUrl: String(t.buttonUrl) } : {}) };
   }
 
   let attestation = null;
@@ -120,6 +120,8 @@ export function normalizeSendRequest(req = {}) {
     purpose,
     text,
     template,
+    // Adds WhatsApp's own "share number" button to a text, for people who hide their number.
+    askNumber: actor.type === 'system' && type === MESSAGE_TYPE.TEXT && req.askNumber === true,
     attestation,
     contextWamid: req.contextWamid ? String(req.contextWamid) : null,
     sourceModule: String(req.sourceModule || 'whatsapp').slice(0, 40),
@@ -137,6 +139,7 @@ function payloadHash(input) {
       purpose: input.purpose,
       text: input.text,
       template: input.template,
+      ...(input.askNumber ? { askNumber: true } : {}),
     }),
   );
 }
@@ -159,13 +162,14 @@ async function findDirectoryContactByPhone(e164) {
 async function resolveRecipient(input, settings) {
   const cc = settings.defaultCountryCode || '91';
   if (input.to.waContactId) {
-    const wa = await getWaContact(input.to.waContactId);
+    let wa = await getWaContact(input.to.waContactId);
+    if (wa?.mergedInto) wa = await getWaContact(wa.mergedInto); // they have shared their number since
     if (!wa) throw new PolicyViolation(WA_ERROR.VALIDATION, 'Conversation contact not found', { status: 404, field: 'to' });
-    if (!wa.phoneE164) throw new PolicyViolation(WA_ERROR.ERASED, 'This contact has been erased', { status: 422 });
+    if (!wa.phoneE164 && !wa.userId) throw new PolicyViolation(WA_ERROR.ERASED, 'This contact has been erased', { status: 422 });
     let source = RECIPIENT_SOURCE.EXTERNAL;
     if (wa.contactId) source = RECIPIENT_SOURCE.DIRECTORY;
     else if (wa.lastInboundAt) source = RECIPIENT_SOURCE.INBOUND;
-    return { phoneE164: wa.phoneE164, contactId: wa.contactId, displayName: wa.displayName || wa.profileName, recipientSource: source, waContact: wa };
+    return { phoneE164: wa.phoneE164, userId: wa.userId, contactId: wa.contactId, displayName: wa.displayName || wa.profileName, recipientSource: source, waContact: wa };
   }
 
   if (input.to.contactId) {
@@ -317,7 +321,7 @@ export async function sendMessage(request) {
     conversationId: conversation._id,
     waContactId: recipient.waContact._id,
     phoneNumberId: cfg.phoneNumberId || '',
-    phoneMasked: maskPhone(recipient.phoneE164),
+    phoneMasked: contactPhoneLabel(recipient),
     contactId: recipient.contactId,
     recipientSource: recipient.recipientSource,
     recipientName: recipient.displayName || '',
@@ -348,6 +352,8 @@ export async function sendMessage(request) {
   if (decision.allowed) {
     doc.providerPayload = buildProviderPayload({
       toPhone: recipient.phoneE164,
+      toUserId: recipient.userId,
+      askNumber: input.askNumber,
       type: input.type,
       text: input.text,
       template,

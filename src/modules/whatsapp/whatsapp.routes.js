@@ -121,7 +121,8 @@ router.post('/dispatcher/resume', canManage, wrap(async (req, res) => {
 
 router.get('/templates', canRead, wrap(async (req, res) => {
   const rows = await listTemplates({ status: req.query.status || '' });
-  res.json({ data: rows.map(presentTemplate) });
+  // A link button opens one person's own page, so only Tylo One itself can fill it in.
+  res.json({ data: rows.map(presentTemplate).map((t) => ({ ...t, usable: t.usable && !t.analysis?.linkButton })) });
 }));
 
 router.post('/templates/sync', canManage, wrap(async (req, res) => {

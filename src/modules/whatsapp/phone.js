@@ -79,6 +79,12 @@ export function phoneHash(e164) {
   return crypto.createHmac('sha256', pepper()).update(s).digest('hex');
 }
 
+/** Key for a person known only by Meta's user ID, because WhatsApp hides their number. */
+export function userIdHash(userId) {
+  if (!userId) throw new Error('userIdHash requires a user ID');
+  return crypto.createHmac('sha256', pepper()).update(`user:${userId}`).digest('hex');
+}
+
 export function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }

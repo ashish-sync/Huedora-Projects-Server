@@ -271,7 +271,27 @@ test('template analysis and rendering', () => {
     { type: 'BODY', text: 'x' },
     { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Open', url: 'https://x/{{1}}' }] },
   ]);
-  assert.equal(b.supportedInPhase1, false, 'dynamic URL buttons are Phase 2');
+  assert.equal(b.supportedInPhase1, true);
+  assert.deepEqual(b.linkButton, { index: 0, base: 'https://x/' });
+  const two = { type: 'URL', text: 'Open', url: 'https://x/{{1}}' };
+  assert.equal(analyzeTemplateComponents([{ type: 'BODY', text: 'x' }, { type: 'BUTTONS', buttons: [two, two] }]).supportedInPhase1, false);
+});
+
+test('a link button is sent with its own ending, and only to the approved site', () => {
+  const tpl = {
+    name: 't',
+    analysis: analyzeTemplateComponents([
+      { type: 'BODY', text: 'Hi {{1}}.' },
+      { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Ask' }, { type: 'URL', text: 'Open', url: 'https://x.in/e/{{1}}' }] },
+    ]),
+  };
+  const ok = validateTemplateParams(tpl, { params: ['Asha'], buttonUrl: 'https://x.in/e/ab.cd' });
+  assert.deepEqual(buildProviderPayload({ toPhone: '91', type: 'template', template: { name: 't', language: 'en', ...ok } }).template.components[1], {
+    type: 'button', sub_type: 'url', index: '1', parameters: [{ type: 'text', text: 'ab.cd' }],
+  });
+  for (const buttonUrl of [undefined, '', 'https://x.in/e/', 'https://evil.in/e/ab', 'https://x.in/e/a b']) {
+    assert.throws(() => validateTemplateParams(tpl, { params: ['Asha'], buttonUrl }), PolicyViolation);
+  }
 });
 
 test('buildProviderPayload builds text and template bodies', () => {
