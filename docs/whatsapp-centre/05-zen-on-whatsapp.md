@@ -9,13 +9,25 @@ The sender's WhatsApp number must be in one of these:
 - **Client One User Base** (active member). They see the camps their Client One login shows, including the region and city limits and the Visibility Matrix.
 - **SPOC number in Client Master.** They see the whole programme.
 
-Anyone else who sends a greeting is told the number is not registered. If a programme's Client One access is switched off, Zen gives nothing for it.
+Anyone else who sends a greeting is told the number is not registered and asked to type their question for the team. If a programme's Client One access is switched off, Zen gives nothing for it.
 
 ## People who hide their number
 
 WhatsApp usernames let people hide their number. Meta then sends only its own user ID for them, unless we exchanged messages in the last 30 days or Meta's contact book has them. Tylo One keeps the message and shows "Number hidden". On a greeting or a camp question, Zen asks them to tap WhatsApp's share button, then finds their camps and remembers them. A contact card shared any other way is not trusted, because it can be someone else's.
 
 Keep the contact book switched on (Meta Business Suite, Business settings, Business info).
+
+## Who sees a reply
+
+Every message is kept in WhatsApp Centre. Zen answers camp questions from clients. Anything Zen does not answer alerts, in Tylo One:
+
+1. The colleague who wrote in that conversation in the last 24 hours
+2. The coordinators of that camp or client (Client Master, assigned users)
+3. If there is nobody in 1 or 2: everyone with WhatsApp Centre "manage" access
+
+The alert shows who wrote, what they said, the camp and the number to call. If they replied to one of our camp messages, it names that camp; otherwise the nearest one. This works even when Zen or sending is switched off. "Ok" and "thanks", reactions and STOP alert nobody.
+
+Healthcare workers and field persons are recognised by their number on a camp from 7 days back to 30 days ahead. On "Hi" they see only their own coming camps. Their first message gets one reply saying it was passed on. Doctors' numbers are not stored on camps, so a doctor shows as "not in our lists". Code: `src/modules/campOps/campWhatsAppReplies.js`.
 
 ## What they can do
 

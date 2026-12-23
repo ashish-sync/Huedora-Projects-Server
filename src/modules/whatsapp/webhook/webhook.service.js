@@ -273,11 +273,14 @@ export async function handleInbound(ev, settings) {
       });
     }
   }
-  if (settings.enabled && !consentKeyword) {
+  if (!consentKeyword) {
     // The message is already stored for the team, so a failed answer must not fail the webhook.
     try {
-      const { answerOnWhatsApp } = await import('../../zen/zen.whatsapp.js');
-      await answerOnWhatsApp({
+      const { handleWhatsAppReply } = await import('../../zen/zen.whatsapp.js');
+      await handleWhatsAppReply({
+        sendingOn: Boolean(settings.enabled),
+        contextWamid: ev.contextWamid,
+        senderName: waContact.displayName || waContact.profileName || phoneMasked,
         wamid: ev.wamid,
         at: ev.at,
         // Sharing their number answers Zen's question, so Zen greets them as if they had just said hello.
@@ -288,7 +291,7 @@ export async function handleInbound(ev, settings) {
         conversation,
       });
     } catch (err) {
-      console.error('[zen-whatsapp] no reply sent:', err?.code || err?.message);
+      console.error('[zen-whatsapp] reply not handled:', err?.code || err?.message);
     }
   }
   return 'stored';

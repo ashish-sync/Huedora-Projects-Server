@@ -9,7 +9,7 @@ import { User } from '../users/user.model.js';
 import { bothBackends, freshWorld, inboundText, metaPayload, stopBackends, userActor } from '../whatsapp/testing/harness.js';
 import { sendMessage } from '../whatsapp/engine/messagingEngine.js';
 import { persistWebhookEvent, processWebhookEventById } from '../whatsapp/webhook/webhook.service.js';
-import { findMany } from '../whatsapp/whatsapp.atomic.js';
+import { findMany, insertIfAbsent } from '../whatsapp/whatsapp.atomic.js';
 import { updateSettings } from '../whatsapp/whatsapp.model.js';
 
 const START = Date.parse('2027-01-12T10:30:00+05:30');
@@ -46,11 +46,14 @@ const camp = (over) => CampOpsCamp.create({
   assignmentDecision: 'assign', isDeleted: false, campAddress: '12 MG Road', ...over,
 });
 
+const alerts = () => Notification.find({ type: 'WHATSAPP_CLIENT_WAITING' });
+
 async function world(backend = 'file') {
   clock = START;
   mock.timers.setTime(clock);
   await freshWorld(backend);
   await User.create({ email: 'coord@tylo.test', fullName: 'Coord', isActive: true, isDeleted: false });
+  await User.create({ email: 'desk@tylo.test', fullName: 'Desk', isActive: true, isDeleted: false, grantedPermissions: ['whatsapp:manage'] });
   const master = await CampOpsClientMaster.create({
     clientId: 'c1', clientName: 'Demo Pharma', programName: 'Bone Health', campName: 'BMD', isActive: true, isDeleted: false,
     spocName: 'Meera Nair', spocNumber: '+91 98200 00002', assignedUserEmails: ['coord@tylo.test'],
@@ -118,6 +121,7 @@ test('SPOC sees the whole programme; unknown numbers see nothing', async () => {
   assert.match(await say(SPOC, 'hello'), /^Hello Meera Nair[\s\S]*Dr\. Kulkarni, Nagpur/);
   assert.match(await say(STRANGER, 'Hi'), /I am Zen.*not registered/);
   assert.equal(await say(STRANGER, 'Dr Rao'), null);
+  assert.match((await alerts()).at(-1).title, /not in our lists/, 'WhatsApp managers hear about it');
 
   access.moduleVisibility = { territory: { campTracker: false } };
   await access.save();
@@ -181,4 +185,60 @@ test('Zen asks someone who hides their number to share it, then shows their camp
   assert.equal(await say(TERRITORY, '', { extra: card('other') }), null, 'a card anyone could forward proves nothing');
   assert.match(await say(TERRITORY, '', { extra: card('contact_request') }), /Vikram Shah[\s\S]*Your camps/);
   assert.match(await say(TERRITORY, '1', { extra: hidden }), /BMD-0101/, 'remembered without the number');
+});
+
+const WORKER = '9876543210';
+const userId = async (email) => String((await User.findOne({ email }))._id);
+
+test('a healthcare worker reply reaches the camp coordinator, and they are told so once', async () => {
+  await world();
+  assert.match(await say(WORKER, 'Hi'), /Hello Asha Patil[\s\S]*Today, 10:00 AM, Dr\. Rao[\s\S]*pass it to your coordinator/);
+  assert.equal((await alerts()).length, 0, 'a greeting needs nobody');
+  assert.match(await say(WORKER, 'I cannot come today, fever'), /passed your message to your Tylo coordinator/);
+  const [note, ...rest] = await alerts();
+  assert.equal(rest.length, 0, 'only the coordinator, not the whole desk');
+  assert.equal(String(note.userId), await userId('coord@tylo.test'));
+  assert.match(`${note.title} ${note.body}`, /Asha Patil \(healthcare worker\).*"I cannot come today, fever" About Dr\. Rao.*call \+919876543210/);
+  assert.equal(await say(WORKER, 'Please send someone else'), null, 'already told');
+  assert.match((await alerts())[0].body, /send someone else/, 'but the coordinator still hears about it');
+  assert.equal(await say(WORKER, 'ok thanks'), null);
+  assert.match((await alerts())[0].title, /2 updates/, 'a thank-you alerts nobody');
+  await say(WORKER, 'no');
+  assert.match((await alerts())[0].title, /3 updates/, 'a "no" can be an answer');
+});
+
+test('photos, buttons and replies while Zen is off still reach someone', async () => {
+  await world();
+  await say(WORKER, '', { extra: { type: 'image', image: { id: 'm1' } } });
+  assert.match((await alerts())[0].body, /\[image\]/);
+  assert.match(await say(TERRITORY, '', { extra: { type: 'button', button: { text: 'Ask coordinator' } } }), /told your Tylo coordinator/);
+  env.zenWhatsAppEnabled = false;
+  assert.equal(await say(STRANGER, 'Hi'), null);
+  env.zenWhatsAppEnabled = true;
+  const notes = await alerts();
+  assert.equal(String(notes.at(-1).userId), await userId('desk@tylo.test'));
+  await updateSettings({ enabled: false });
+  await say(SPOC, 'Where is the nurse?');
+  assert.match((await alerts()).at(-1).body, /Where is the nurse/);
+});
+
+test('a reply also goes to the colleague who wrote', async () => {
+  await world();
+  const desk = await userId('desk@tylo.test');
+  await say(WORKER, 'Hi');
+  const { data: [contact] } = await findMany('whatsapp_contacts', {}, { limit: 1 });
+  await sendMessage({ actor: userActor(undefined, desk), idempotencyKey: 'd1', to: { waContactId: contact._id }, type: 'text', purpose: 'service', text: 'Can you go at 11?' });
+  assert.equal(await say(WORKER, 'Yes'), null, 'Zen stays out of it');
+  assert.deepEqual((await alerts()).map((n) => String(n.userId)).sort(), [desk, await userId('coord@tylo.test')].sort());
+});
+
+test('a camp with no coordinator falls back to WhatsApp managers, and button replies name the camp', async () => {
+  await world();
+  await CampOpsClientMaster.updateMany({}, { $set: { assignedUserEmails: [] } });
+  const other = await camp({ campId: 'BMD-0200', doctorName: 'Desai', campDate: '2027-01-20', hcwName: 'asha patil', hcwContact: '98765 43210' });
+  await insertIfAbsent('whatsapp_messages', { _id: 'wam_x', wamid: 'wamid.OUT', direction: 'outbound', sourceModule: 'camp-one', sourceRef: String(other._id), createdBy: null });
+  await say(WORKER, 'Cannot attend this one', { extra: { context: { id: 'wamid.OUT' } } });
+  const [note] = await alerts();
+  assert.equal(String(note.userId), await userId('desk@tylo.test'));
+  assert.match(note.body, /About Dr\. Desai/, 'the camp they replied to, not the nearest one');
 });

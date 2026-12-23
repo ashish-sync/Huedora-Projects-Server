@@ -12,10 +12,9 @@ import { applyMemberCampVisibility } from '../clientOne/clientOne.members.js';
 import { resolveEffectiveFeatures } from '../clientOne/clientOne.features.js';
 import { ClientOneAccess, ClientOneMember } from '../clientOne/clientOne.model.js';
 import { buildCampScopeFilter, programmeKeysFromMaster } from '../clientOne/clientOne.service.js';
-import { notifyUser } from '../notifications/notifyEvent.js';
 import { whatsapp } from '../whatsapp/index.js';
 import { normalizePhone } from '../whatsapp/phone.js';
-import { resolveCoordinatorStakeholders } from '../campOps/campOps.coordinatorNotify.js';
+import { alertTeam, findCamp, findCampContact, quotedCamp } from '../campOps/campWhatsAppReplies.js';
 import { isCampExecutedForPayout, isExecutionClosedOut } from '../campOps/campOps.lifecycle.js';
 import { CampOpsCamp, CampOpsClientMaster } from '../campOps/campOps.model.js';
 import { istTodayIso } from '../campOps/istTime.js';
@@ -29,6 +28,8 @@ const HUMAN_MS = 120 * MINUTE;
 /** Messages delivered late by Meta are left for the team instead of being answered out of turn. */
 const LATE_MS = 30 * MINUTE;
 const MAX_REPLIES_PER_HOUR = 40;
+/** Typed, or a button they pressed. */
+const WRITTEN = new Set(['text', 'button', 'interactive']);
 const LIST_SIZE = 8;
 const LIST_DAYS = { back: 1, ahead: 7 };
 const SEARCH_DAYS = { back: 45, ahead: 90 };
@@ -39,6 +40,8 @@ const words = (list) => new Set(list.split(' '));
 const FILLER = words('sir madam maam mam team zen tylo ji all dear there bhai good morning afternoon evening सर जी');
 const GREETINGS = words('hi hii hiii hello helo hey namaste namaskar menu start help नमस्ते नमस्कार हाय हेलो');
 const ACKS = words('ok okay k thanks thank you thankyou thx noted yes no done sure haan nahi theek thik hai dhanyavaad shukriya great welcome ठीक है धन्यवाद');
+/** Needs no answer from anyone. "yes" and "no" are not here: they may answer a question from the team. */
+const THANKS = words('ok okay k thanks thank you thankyou thx noted done sure theek thik hai dhanyavaad shukriya great welcome ठीक है धन्यवाद');
 /** Zen changes nothing, so these go to the coordinator. "cancelled" is not here: it asks for a status. */
 const HUMAN_WORDS = words('0 coordinator human agent call callback cancel reschedule postpone prepone change changes shift complaint complain problem issue urgent badal badalna badlo कॉल कैंसल शिकायत');
 /** Short questions about the camp just viewed. */
@@ -200,6 +203,17 @@ function listText(heading, camps, now) {
   ].join('\n');
 }
 
+/** A healthcare worker or field person who says hello sees their own coming camps, nothing else. */
+function workerGreeting({ name, camps }, now) {
+  const coming = camps.filter((c) => c.status === 'approved' && campDay(c) >= istTodayIso(now)).slice(0, LIST_SIZE);
+  return [
+    `Hello${name ? ` ${name}` : ''}, I am Zen, the Tylo assistant.`,
+    ...(coming.length ? ['Your coming camps:', ...coming.map((c) => `- ${dayLabel(campDay(c), now)}, ${formatTime(c.startTime)}, ${doctorOf(c)}${text(c.city) ? `, ${text(c.city)}` : ''}`)] : []),
+    '',
+    'Type your message here, for example if you cannot attend, and I will pass it to your coordinator.',
+  ].join('\n');
+}
+
 // ── what they asked ─────────────────────────────────────────────────────────
 
 /** Dates the text names, as ISO days. "kal" is both yesterday and tomorrow. */
@@ -259,30 +273,14 @@ export function searchCamps(camps, rawInput, now) {
 
 // ── the conversation ────────────────────────────────────────────────────────
 
-async function tellCoordinators(person, camp, conversation) {
-  const users = new Map();
-  for (const clientId of camp ? [camp.clientId] : person.clientIds) {
-    const { coordinators, managers } = await resolveCoordinatorStakeholders(clientId);
-    for (const user of coordinators.length ? coordinators : managers) users.set(String(user._id), user);
-  }
-  for (const id of users.keys()) {
-    await notifyUser(id, {
-      type: 'WHATSAPP_CLIENT_WAITING',
-      title: `${person.name || 'A client contact'} is waiting on WhatsApp`,
-      body: `${camp ? `About ${doctorOf(camp)}, ${formatWeekdayDate(campDay(camp))}. ` : ''}Reply in WhatsApp Centre.`,
-      entityType: 'whatsapp_conversation',
-      entityId: conversation._id,
-      channel: 'IN_APP',
-      emailStatus: 'SKIPPED',
-      includeWatchers: false,
-      module: 'camp',
-    });
-  }
-  return users.size;
+/** Someone from Tylo wrote after Zen's last reply, so this message is for them. */
+async function teamIsWriting(conversation, state, now) {
+  const since = new Date(Math.max(now.getTime() - HUMAN_MS, Date.parse(state.at) || 0)).toISOString();
+  return Boolean(await whatsapp.countOutbound({ conversationId: conversation._id, byTeam: true, since }));
 }
 
-/** Works out the reply. Returns { reply, state }; reply null means stay silent. */
-async function respond({ input, phoneE164, conversation, now }) {
+/** Works out the reply. Returns { reply, state }; reply null means stay silent, and the team is alerted instead. */
+async function respond({ input, phoneE164, conversation, camp: quoted, now }) {
   const word = plain(input);
   const list = wordsOf(input);
   const greeting = isGreeting(list);
@@ -291,6 +289,7 @@ async function respond({ input, phoneE164, conversation, now }) {
   const active = state.at && now.getTime() - Date.parse(state.at) < SESSION_MS ? state : {};
   const waiting = state.handedOffAt && now.getTime() - Date.parse(state.handedOffAt) < HUMAN_MS;
   if (!word || isOnly(list, ACKS)) return { reply: null };
+  const at = now.toISOString();
 
   if (!phoneE164) {
     // Zen knows people only by their registered number, and this person's WhatsApp hides it.
@@ -302,23 +301,31 @@ async function respond({ input, phoneE164, conversation, now }) {
   }
   const person = await findClientPerson(phoneE164);
   if (!person) {
-    // Healthcare workers and others also write to this number; only a greeting gets this reply.
+    const contact = await findCampContact(phoneE164, now);
+    if (greeting) {
+      return {
+        reply: contact
+          ? workerGreeting(contact, now)
+          : 'Hello, I am Zen, the Tylo assistant. This mobile number is not registered for a Tylo programme, so I cannot share camp details. Please type your name and your question, and the Tylo team will reply here during working hours.',
+      };
+    }
+    // Told once that the message was passed on; the team is alerted about every message.
+    if (!contact || waiting || await teamIsWriting(conversation, state, now)) return { reply: null };
+    await alertTeam({
+      conversationId: conversation._id, name: contact.name, role: contact.role, phone: `+${phoneE164}`, message: input, camp: quoted || contact.camps[0], now,
+    });
     return {
-      reply: greeting
-        ? 'Hello, I am Zen, the Tylo assistant. This mobile number is not registered for a Tylo programme, so I cannot share camp details. Please contact your Tylo coordinator.'
-        : null,
+      reply: 'Thank you. I have passed your message to your Tylo coordinator, who will reply here during working hours. If it is urgent, please call your coordinator.',
+      state: { ...active, at, handedOffAt: at },
     };
   }
   if (!greeting && word !== '0') {
     if (waiting) return { reply: null };
-    // Someone from Tylo wrote after Zen's last reply, so this message is for them.
-    const since = new Date(Math.max(now.getTime() - HUMAN_MS, Date.parse(state.at) || 0)).toISOString();
-    if (await whatsapp.countOutbound({ conversationId: conversation._id, byTeam: true, since })) return { reply: null };
+    if (await teamIsWriting(conversation, state, now)) return { reply: null };
   }
 
   const all = await campsFor(person, SEARCH_DAYS, now);
   const byId = new Map(all.map((camp) => [String(camp._id), camp]));
-  const at = now.toISOString();
   const showCamp = (camp) => ({ reply: campDetailsText(camp), state: { ...active, campId: String(camp._id), at } });
   const showList = (heading, camps) => ({
     reply: listText(heading, camps, now), state: { list: camps.slice(0, LIST_SIZE).map((c) => String(c._id)), at },
@@ -327,8 +334,10 @@ async function respond({ input, phoneE164, conversation, now }) {
   if (wantsPerson) {
     if (waiting) return { reply: 'Your coordinator already has your request. Reply MENU to check your camps meanwhile.', state };
     const named = searchCamps(all, input, now);
-    const told = await tellCoordinators(person, named?.length === 1 ? named[0] : byId.get(active.campId), conversation);
-    if (!told) console.warn('[zen-whatsapp] no coordinator set in Client Master for clients:', person.clientIds.join(', '));
+    const camp = named?.length === 1 ? named[0] : (quoted && byId.get(String(quoted._id))) || byId.get(active.campId);
+    const told = await alertTeam({
+      conversationId: conversation._id, name: person.name, role: 'client', phone: `+${phoneE164}`, message: word === '0' ? '' : input, camp, clientIds: person.clientIds, now,
+    });
     return {
       reply: told
         ? 'I have told your Tylo coordinator. They will reply here during working hours. You can type your question now, and they will see it.'
@@ -368,14 +377,44 @@ async function respond({ input, phoneE164, conversation, now }) {
   };
 }
 
-/** Called for each new inbound message on the WhatsApp Centre number. */
-export async function answerOnWhatsApp({ wamid, at, type, input, phoneE164, waContactId, conversation }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
-  if (!enabled || type !== 'text' || now.getTime() - Date.parse(at) > LATE_MS) return 'ignored';
+/** Called for each new inbound message on the WhatsApp Centre number: Zen answers it, or the team is alerted. */
+export async function handleWhatsAppReply({ sendingOn, contextWamid, senderName, ...message }, { now = new Date(), ...options } = {}) {
+  const { type, input, phoneE164, conversation } = message;
+  const list = wordsOf(input);
+  if (type === 'reaction' || (WRITTEN.has(type) && (!list.length || isOnly(list, THANKS)))) return 'no_answer_needed';
+  const camp = await quotedCamp(contextWamid);
+  let outcome = 'ignored';
+  try {
+    if (sendingOn) outcome = await answerOnWhatsApp({ ...message, camp }, { now, ...options });
+  } catch (err) {
+    console.error('[zen-whatsapp] no reply sent:', err?.code || err?.message);
+  }
+  if (outcome === 'replied') return outcome;
+
+  const person = await findClientPerson(phoneE164);
+  const contact = person ? null : await findCampContact(phoneE164, now);
+  const { campId, at } = conversation.zen || {};
+  const viewed = person && now.getTime() - Date.parse(at) < HUMAN_MS ? await findCamp(campId) : null;
+  await alertTeam({
+    conversationId: conversation._id,
+    name: person?.name || contact?.name || senderName,
+    role: person ? 'client' : contact?.role || 'not in our lists',
+    phone: person || contact ? `+${phoneE164}` : '',
+    message: input,
+    camp: camp || viewed || contact?.camps[0],
+    clientIds: person?.clientIds,
+    now,
+  });
+  return 'team_alerted';
+}
+
+async function answerOnWhatsApp({ wamid, at, type, input, phoneE164, waContactId, conversation, camp }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
+  if (!enabled || !WRITTEN.has(type) || now.getTime() - Date.parse(at) > LATE_MS) return 'ignored';
   const recent = await whatsapp.countOutbound({
     conversationId: conversation._id, sourceModule: SOURCE_MODULE, since: new Date(now.getTime() - 60 * MINUTE).toISOString(),
   });
   if (recent >= MAX_REPLIES_PER_HOUR) return 'limited';
-  const { reply, state, askNumber = false } = await respond({ input, phoneE164, conversation, now });
+  const { reply, state, askNumber = false } = await respond({ input, phoneE164, conversation, camp, now });
   if (!reply) return 'silent';
   await whatsapp.sendMessage({
     actor: { type: 'system' },

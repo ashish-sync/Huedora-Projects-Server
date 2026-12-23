@@ -2,7 +2,7 @@
  * Message read helpers and API projection (PII masked unless the viewer has whatsapp:pii).
  */
 import { WA_COLLECTIONS } from './whatsapp.constants.js';
-import { countWhere, findById, findMany } from './whatsapp.atomic.js';
+import { countWhere, findById, findMany, findOneWhere } from './whatsapp.atomic.js';
 import { sha256Hex } from './phone.js';
 
 export function outboundMessageId({ sourceModule, actorScope, idempotencyKey }) {
@@ -35,6 +35,18 @@ export function countOutbound({ conversationId, since, sourceModule = '', byTeam
     ...(sourceModule ? { sourceModule } : {}),
     ...(byTeam ? { createdBy: { $ne: null } } : {}),
   });
+}
+
+export function findMessageByWamid(wamid) {
+  return wamid ? findOneWhere(WA_COLLECTIONS.MESSAGES, { wamid }) : null;
+}
+
+/** The colleague who last wrote in this conversation since a time, if any. */
+export async function lastTeamSender(conversationId, since) {
+  const message = await findOneWhere(WA_COLLECTIONS.MESSAGES, {
+    conversationId, direction: 'outbound', createdBy: { $ne: null }, createdAt: { $gte: since },
+  }, { sort: { createdAt: -1 } });
+  return message?.createdBy || null;
 }
 
 export function listThreadMessages(conversationId, { before = null, limit = 50 } = {}) {

@@ -8,7 +8,9 @@
 import { sendMessage, previewRecipient } from './engine/messagingEngine.js';
 import { PolicyViolation } from './engine/policy.js';
 import { PURPOSE, MESSAGE_STATUS, WA_ERROR } from './whatsapp.constants.js';
-import { countOutbound, getMessage, listDeliverableMessages, outboundMessageId } from './messages.service.js';
+import {
+  countOutbound, findMessageByWamid, getMessage, lastTeamSender, listDeliverableMessages, outboundMessageId,
+} from './messages.service.js';
 import { saveAssistantState } from './conversations.service.js';
 import { getSettings } from './whatsapp.model.js';
 import { findTemplate, presentTemplate } from './templates.service.js';
@@ -38,6 +40,8 @@ export const whatsapp = Object.freeze({
   listDeliverableMessages,
   isTemplateReady,
   countOutbound,
+  findByWamid: findMessageByWamid,
+  lastTeamSender,
   saveAssistantState,
 });
 
