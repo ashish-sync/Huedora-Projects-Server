@@ -25,6 +25,23 @@ export function hideInternalMessage(err, isProd = env.isProd) {
   return Boolean(isProd) && !(err instanceof AppError) && err?.expose !== true;
 }
 
+const ABANDONED_CODES = new Set([
+  'ECONNABORTED',
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_STREAM_DESTROYED',
+  'ERR_STREAM_UNABLE_TO_PIPE',
+]);
+
+/**
+ * The viewer closed the page or lost signal while a file was loading: not a server fault.
+ * The connection must be gone too, because timeouts to other services share these codes.
+ * A cloud storage connection that breaks part way reports ECONNRESET, so it still counts.
+ */
+export function isAbandonedDownload(err, req, res) {
+  return ABANDONED_CODES.has(err?.code)
+    && Boolean(res?.destroyed || res?.socket?.destroyed || req?.socket?.destroyed);
+}
+
 /** Loaded only when something fails, and never allowed to make it worse. */
 function reportServerError(req) {
   const route = req?.route?.path ? `${req.method} ${req.baseUrl || ''}${req.route.path}` : '';
@@ -38,6 +55,9 @@ export function errorHandler(err, req, res, _next) {
   if (req) {
     discardRequestUploads(req, { force: true }).catch(() => {});
   }
+
+  // Nobody is left to answer, and it must not raise the "Repeated server errors" email.
+  if (isAbandonedDownload(err, req, res)) return;
 
   let status = err.status || 500;
   let code = err.code || (status === 500 ? 'INTERNAL_ERROR' : 'BAD_REQUEST');
