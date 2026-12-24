@@ -336,7 +336,7 @@ const RECORD_KINDS = {
 };
 const RECORD_VERBS = { CREATE: 'Created', UPDATE: 'Changed', DELETE: 'Deleted', RESTORE: 'Restored' };
 const ROUTE_MODULES = [
-  [/^\/(camp-ops|camps|camp-execute|camp-request)/, 'camp-one'], [/^\/(finance|payment)/, 'finance-one'],
+  [/^\/(camp-ops|camps|camp-execute|camp-consent|camp-request)/, 'camp-one'], [/^\/(finance|payment)/, 'finance-one'],
   [/^\/(assets|devices|device-schedule|device-booking|hq-masters)/, 'asset-one'],
   [/^\/(agreements|documents|templates|signatures|recipient)/, 'document-one'], [/^\/(verifications|self-verify|qie)/, 'verification-one'],
   [/^\/(asset-requests|repairs|request-upload)/, 'request-one'], [/^\/(logistics|movements)/, 'movement-one'],

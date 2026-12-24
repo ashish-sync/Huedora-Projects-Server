@@ -171,15 +171,15 @@ function clientIssues(camp, { days, state, live, now }) {
     return issues;
   }
   if ((state === 'no_hcw' || camp.hcwGapOverridePendingApproval) && days <= 1 && state !== 'done') {
-    add('no_hcw', URGENCY.SOON, `The healthcare worker for ${whenWords(days)} is still being arranged`, ASK);
+    add('no_hcw', URGENCY.SOON, `The Health Care Worker for ${whenWords(days)} is still being arranged`, ASK);
   }
   if (days !== 0) return issues;
-  if (state === 'not_reached') add('not_reached', URGENCY.SOON, `The healthcare worker has not checked in yet for the ${formatTime(camp.startTime)} start`, ASK);
+  if (state === 'not_reached') add('not_reached', URGENCY.SOON, `The Health Care Worker has not checked in yet for the ${formatTime(camp.startTime)} start`, ASK);
   if (state === 'reached' && (live?.exceptions || []).some((e) => e.code === MONITORING_EXCEPTION.GPS_MISMATCH)) {
-    add('wrong_place', URGENCY.CHECK, 'The arrival selfie does not match the clinic location', 'Your Tylo coordinator can confirm where the healthcare worker is');
+    add('wrong_place', URGENCY.CHECK, 'The arrival selfie does not match the clinic location', 'Your Tylo coordinator can confirm where the Health Care Worker is');
   }
   if (state === 'reached' && resolvePunctuality(camp.startTime, camp.inTime) === 'Irregular') {
-    add('late', URGENCY.CHECK, `The healthcare worker reached at ${formatTime(camp.inTime)} for a ${formatTime(camp.startTime)} start`, ASK);
+    add('late', URGENCY.CHECK, `The Health Care Worker reached at ${formatTime(camp.inTime)} for a ${formatTime(camp.startTime)} start`, ASK);
   }
   return issues;
 }

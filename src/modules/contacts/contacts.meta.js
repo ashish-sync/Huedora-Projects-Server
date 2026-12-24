@@ -22,7 +22,7 @@ export const CONTACT_VALIDATION_CHECKLIST = Object.freeze([
     id: 'resource_type',
     field: 'resourceType',
     requiredWhenCategory: ['Resource', 'Healthcare Worker'],
-    label: 'Resource Type',
+    label: 'Association',
   },
   {
     id: 'organisation',

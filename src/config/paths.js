@@ -32,6 +32,7 @@ const UPLOAD_SUBDIRS = [
   'logistics',
   'logistics/products',
   'logistics/vendors',
+  'patient-reports',
   'previews',
   'templates',
   'tmp',

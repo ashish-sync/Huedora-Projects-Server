@@ -2,7 +2,7 @@
  * Message read helpers and API projection (PII masked unless the viewer has whatsapp:pii).
  */
 import { WA_COLLECTIONS } from './whatsapp.constants.js';
-import { countWhere, findById, findMany, findOneWhere } from './whatsapp.atomic.js';
+import { countWhere, findById, findMany, findOneWhere, updateById } from './whatsapp.atomic.js';
 import { sha256Hex } from './phone.js';
 
 export function outboundMessageId({ sourceModule, actorScope, idempotencyKey }) {
@@ -24,6 +24,17 @@ export async function listDeliverableMessages({ sourceModule, sourceRefs = [] })
     sourceModule, sourceRef: { $in: sourceRefs }, status: { $nin: ['blocked', 'cancelled', 'failed'] },
   }, { limit: null, withTotal: false });
   return data;
+}
+
+/** Messages of one module whose result it has not noted yet with `settleMessage`. */
+export async function listUnsettledMessages(sourceModule) {
+  const { data } = await findMany(WA_COLLECTIONS.MESSAGES, { sourceModule, outcome: { $exists: false } }, { limit: null, withTotal: false });
+  return data;
+}
+
+/** What came of a message, in the sending module's own word. */
+export function settleMessage(id, outcome) {
+  return updateById(WA_COLLECTIONS.MESSAGES, id, { set: { outcome } });
 }
 
 /** Outbound messages in one conversation since a time, by one module or by people (not the system). */
@@ -76,6 +87,8 @@ export function presentMessage(m) {
       ? { name: m.template.name, language: m.template.language, category: m.template.category || '' }
       : null,
     buttons: m.buttons || [],
+    /** A photo or document Tylo One sent. The file itself stays in its own module. */
+    file: m.file ? { name: m.file.name } : null,
     /** Its text was deleted when the retention period in Settings ended. */
     textDeleted: Boolean(m.textDeletedAt),
     canRetry: ['failed', 'ambiguous'].includes(m.status) && Boolean(m.providerPayload),

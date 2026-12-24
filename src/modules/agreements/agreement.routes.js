@@ -24,6 +24,9 @@ import { Asset } from '../assets/asset.model.js';
 import { agreementHasStoredDocument } from '../assets/assetAgreementDocument.js';
 import { Contact, normalizeContactPayload } from '../contacts/contact.model.js';
 import { resolveOrCreateContact } from '../contacts/contactIdentity.js';
+import { findWorkerRow } from '../contacts/contactWorkers.js';
+import { whatsappAgreementDocument } from './agreementWhatsApp.js';
+import { TYLO_TRAINING_CERTIFICATE_TYPE } from './tyloCertification.js';
 import { DocumentTemplate } from '../templates/template.model.js';
 import { SignatureMaster } from '../signatures/signature.model.js';
 import { previewStore } from '../templates/previewStore.js';
@@ -325,8 +328,11 @@ router.post(
     const body = req.body || {};
     let contact = null;
 
+    const isProviderWorker = String(body.contactId || '').startsWith('spe:');
     if (body.contactId) {
-      contact = await Contact.findOne({ _id: body.contactId, isDeleted: false });
+      contact = isProviderWorker
+        ? await findWorkerRow(body.contactId)
+        : await Contact.findOne({ _id: body.contactId, isDeleted: false });
       if (!contact) throw new AppError('Selected contact not found', 404);
     } else if (body.saveContact === 'true' || body.saveContact === true || body.name) {
       const name = body.contactName || body.name || body.partyName;
@@ -416,6 +422,15 @@ router.post(
       if (!title) title = req.file.originalname.replace(/\.[^.]+$/, '');
     }
 
+    // Other documents update linked devices and contacts, which needs a contact record of their own.
+    if (isProviderWorker && String(type).toUpperCase() !== TYLO_TRAINING_CERTIFICATE_TYPE) {
+      throw new AppError(
+        `Only a TYLO Training Certificate can be issued to someone associated with a Service Provider. For other documents, choose ${contact.serviceProviderName || 'the provider'}.`,
+        400,
+        'PROVIDER_WORKER_CERTIFICATE_ONLY',
+      );
+    }
+
     if (!title) throw new AppError('Document title is required', 400, 'VALIDATION_ERROR');
     if (!bodyHtml && !req.file && !previewEntry) {
       throw new AppError('Upload a document or select a template', 400, 'VALIDATION_ERROR');
@@ -423,7 +438,7 @@ router.post(
     bodyHtml = sanitizeHtml(bodyHtml);
 
     const deliverEmail = body.deliverEmail === 'false' ? false : Boolean(partyEmail);
-    const deliverSms = body.deliverSms === 'true' || body.deliverSms === true;
+    const deliverWhatsApp = Boolean(partyMobile) && (body.deliverWhatsApp === 'true' || body.deliverWhatsApp === true);
 
     const signers = [
       {
@@ -473,10 +488,10 @@ router.post(
       defaultSenderSignatureId,
       documentSource,
       signingType,
-      deliveryChannels: { email: deliverEmail, sms: deliverSms },
+      deliveryChannels: { email: deliverEmail, whatsapp: deliverWhatsApp },
       deliveryStatus: {
         email: deliverEmail ? 'QUEUED' : 'SKIPPED',
-        sms: deliverSms ? 'QUEUED' : 'SKIPPED',
+        whatsapp: deliverWhatsApp ? 'QUEUED' : 'SKIPPED',
       },
       startDate: body.startDate || null,
       endDate: body.endDate || null,
@@ -572,7 +587,7 @@ router.post(
       });
     }
 
-    // Email/SMS preference is stored; SMTP send happens on /send (and /email) via Email Centre.
+    // The Email / WhatsApp choice is stored; both go out on /send.
     const deliveryNotes = [];
     if (deliverEmail && partyEmail) {
       agreement.deliveryStatus = {
@@ -581,12 +596,8 @@ router.post(
       };
       deliveryNotes.push(`Email → ${partyEmail} (will send when the document is sent)`);
     }
-    if (deliverSms && partyMobile) {
-      agreement.deliveryStatus = {
-        ...agreement.deliveryStatus,
-        sms: 'QUEUED',
-      };
-      deliveryNotes.push(`SMS → ${partyMobile} (QUEUED)`);
+    if (deliverWhatsApp) {
+      deliveryNotes.push(`WhatsApp → ${partyMobile} (will send when the document is sent)`);
     }
     await agreement.save();
 
@@ -738,6 +749,13 @@ router.post(
       }
     }
 
+    // The sender can change how it goes out at this point; otherwise the choice made earlier stands.
+    const saved = agreement.deliveryChannels || {};
+    agreement.deliveryChannels = {
+      email: typeof req.body?.email === 'boolean' ? req.body.email : saved.email !== false,
+      whatsapp: typeof req.body?.whatsapp === 'boolean' ? req.body.whatsapp : saved.whatsapp === true,
+    };
+
     const token = agreement.recipientAccessToken || randomBytes(24).toString('hex');
     agreement.recipientAccessToken = token;
     if (!agreement.recipientShortCode) {
@@ -795,7 +813,7 @@ router.post(
 
     let emailDelivery = null;
     const recipient = resolveAgreementRecipient(agreement);
-    if (recipient.email) {
+    if (agreement.deliveryChannels.email && recipient.email) {
       try {
         emailDelivery = await emailAgreementDocument({
           agreement,
@@ -835,6 +853,9 @@ router.post(
         emailDelivery = { ok: false, error: String(err?.message || err) };
       }
     }
+    const whatsappDelivery = agreement.deliveryChannels.whatsapp
+      ? await sendOnWhatsApp(agreement, req)
+      : null;
 
     res.json({
       data: {
@@ -842,8 +863,57 @@ router.post(
         recipientAccessToken: token,
         recipientShortCode: agreement.recipientShortCode || null,
         emailDelivery,
+        whatsappDelivery,
       },
     });
+  })
+);
+
+/** Send the receiver their link on WhatsApp and note the result on the document. Never throws. */
+async function sendOnWhatsApp(agreement, req) {
+  let delivery;
+  try {
+    delivery = await whatsappAgreementDocument({ agreement });
+  } catch (err) {
+    delivery = { ok: false, reason: 'failed', message: String(err?.message || err).slice(0, 240) };
+  }
+  // An earlier message today still counts as sent.
+  if (delivery.reason !== 'already_sent_today') {
+    agreement.deliveryStatus = { ...agreement.deliveryStatus, whatsapp: delivery.ok ? 'QUEUED' : 'FAILED' };
+    await agreement.save();
+  }
+  await logActivity(
+    agreement._id,
+    req,
+    delivery.ok ? 'WHATSAPP_SENT' : 'WHATSAPP_SKIPPED',
+    delivery.ok ? `Document link sent on WhatsApp to ${delivery.to}` : `Not sent on WhatsApp: ${delivery.message}`,
+  );
+  return delivery;
+}
+
+/** Send the document link on WhatsApp again, while it waits for the receiver. */
+router.post(
+  '/:id/whatsapp',
+  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  asyncHandler(async (req, res) => {
+    let agreement = await Agreement.findOne({ _id: req.params.id, isDeleted: false });
+    if (!agreement) throw new AppError('Agreement not found', 404);
+    if (['SENT', 'PARTIALLY_SIGNED'].includes(agreement.status) && agreement.recipientAccessToken) {
+      agreement = await ensureRecipientShortCode(agreement);
+    }
+    const whatsappDelivery = await sendOnWhatsApp(agreement, req);
+    if (!whatsappDelivery.ok) {
+      throw new AppError(`Not sent on WhatsApp: ${whatsappDelivery.message}.`, 400, 'WHATSAPP_NOT_SENT');
+    }
+    await writeAudit({
+      actorId: req.user._id,
+      actorEmail: req.user.email,
+      action: 'AGREEMENT.WHATSAPP',
+      entityType: 'Agreement',
+      entityId: agreement._id,
+      requestId: req.requestId,
+    });
+    res.json({ data: { ...redactAgreement(agreement), whatsappDelivery } });
   })
 );
 

@@ -100,6 +100,7 @@ export function withSignedContactKyc(contact) {
         educationalQualificationUrl: signContactKycUrl(emp?.educationalQualificationUrl),
       }))
     : obj.providerEmployees;
+  delete obj.removedProviderEmployees;
   return {
     ...obj,
     panCardCopyUrl: signContactKycUrl(obj.panCardCopyUrl),

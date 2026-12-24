@@ -128,9 +128,12 @@ test('team: live view, results and one camp', async () => {
   assert.match((await ask('What is the status of camp BMD-3?')).text, /no HCW is assigned\. Do next: Assign an HCW\./);
 });
 
+/** Everything in an answer except record ids, which are random and may contain any digits. */
+const shown = (answer) => JSON.stringify(answer).replace(/[0-9a-f]{24}/g, 'ID');
+
 test('team: a coordinator sees only their own programmes, and no one without camp access sees any', async () => {
   for (const q of ['What needs attention?', 'Show today’s camps live', 'How are our camps doing this month?']) {
-    assert.doesNotMatch(JSON.stringify(await ask(q, coordinator)), /SEC-|Hidden Person|999|1,029/, q);
+    assert.doesNotMatch(shown(await ask(q, coordinator)), /SEC-|Hidden Person|999|1,029/, q);
   }
   const brief = await staffCampBrief({ user: coordinator, now: NOW });
   assert.deepEqual(brief.tiles.map((t) => [t.key, t.value]), [['today', 2], ['reached', 1], ['attention', 5], ['tomorrow', 1]]);
@@ -156,7 +159,7 @@ test('client: sees only their own programme and area, in plain words', async () 
   assert.match((await client('status of camp BMD-1', 'nagpur')).text, /couldn’t find camp/);
   assert.match((await client('status of camp SEC-1')).text, /couldn’t find camp/);
 
-  const everything = JSON.stringify(await Promise.all([
+  const everything = shown(await Promise.all([
     'Which camps need attention?', 'Show today’s camps live', 'How are our camps doing this month?', 'Show all camps this month', 'Show camps for Other Pharma', 'Dr Secret', 'status of camp BMD-6',
   ].map((q) => client(q))));
   assert.doesNotMatch(everything, /SEC-|Hidden Person|999|9000000001|internal remark|chargeable|marked executed|camp-one|manager/i);

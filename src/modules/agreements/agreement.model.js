@@ -22,8 +22,8 @@ export const Agreement = defineCollection('agreements', {
   defaultSenderSignatureId: null,
   documentSource: 'TEMPLATE', // TEMPLATE | UPLOAD
   signingType: 'SIGNING', // SIGNING | NON_SIGNING
-  deliveryChannels: { email: true, sms: false },
-  deliveryStatus: { email: 'SKIPPED', sms: 'SKIPPED' },
+  deliveryChannels: { email: true, whatsapp: false },
+  deliveryStatus: { email: 'SKIPPED', whatsapp: 'SKIPPED' },
   startDate: null,
   endDate: null,
   termsSummary: '',

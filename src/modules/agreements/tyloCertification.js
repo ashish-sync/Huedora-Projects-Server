@@ -1,4 +1,5 @@
 import { Contact } from '../contacts/contact.model.js';
+import { certifyWorker } from '../contacts/contactWorkers.js';
 import { ensureTrainingCertificateId } from '../proof/proofCertificateId.js';
 import { stampTrainingCertificateArtifacts } from './stampTrainingCertificateId.js';
 
@@ -25,6 +26,12 @@ export async function markContactTyloCertifiedFromAgreement(agreement = {}, opti
 
   const contactId = agreement?.contactId;
   if (!contactId) return null;
+  if (String(contactId).startsWith('spe:')) {
+    return certifyWorker(contactId, {
+      certifiedAt: agreement.completedAt || new Date().toISOString(),
+      agreementId: String(agreement._id || ''),
+    });
+  }
 
   const contact = await Contact.findOne({ _id: contactId, isDeleted: false });
   if (!contact) return null;

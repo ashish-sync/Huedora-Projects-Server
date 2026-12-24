@@ -70,6 +70,7 @@ export function normalizeProviderEmployees(raw, contactCategory, resourceType) {
         educationalQie: entry?.educationalQie && typeof entry.educationalQie === 'object'
           ? entry.educationalQie
           : undefined,
+        addedAt: new Date().toISOString(), // someone already on the list keeps theirs: keepWorkerRecord
       };
     })
     .filter(Boolean);

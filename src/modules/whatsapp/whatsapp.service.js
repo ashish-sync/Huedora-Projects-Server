@@ -50,6 +50,7 @@ export async function getOverview() {
   return {
     settings: {
       enabled: Boolean(settings.enabled),
+      patientFormsAllowed: settings.patientFormsAllowed === true,
       defaultCountryCode: settings.defaultCountryCode,
       retentionDays: settings.retentionDays,
       optOutKeywords: settings.optOutKeywords,

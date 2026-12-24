@@ -195,57 +195,24 @@ export const PUBLIC_CAMP_REQUEST_TEMPLATE = {
   ],
 };
 
-/** Built-in starter format for HCW Activity Form (executor / Activity Form). */
+/**
+ * Built-in starter format for the six-step HCW Activity Form. The six steps are fixed in the form
+ * itself, so a format holds only what is recorded for each patient in the Patients step.
+ */
 export const HCW_ACTIVITY_TEMPLATE = {
   name: 'HCW Activity Form',
-  code: 'HCW_ACTIVITY',
+  code: 'HCW_ACTIVITY_FORM',
   category: 'HCW_ACTIVITY',
-  description: 'Default Healthcare Worker activity fields used for program Activity Form links.',
+  description: 'Six-step Activity Form: Reach, Selfie, Consent, Patients, Items, End.',
   fields: [
     {
-      key: 'inGpsSelfie',
-      label: 'In GPS Selfie',
-      type: 'gps_photo',
+      key: 'testResult',
+      label: 'Test result',
+      type: 'text',
       required: true,
-      section: 'Attendance',
-      width: 'half',
-      options: [],
-    },
-    {
-      key: 'inTime',
-      label: 'In Time',
-      type: 'time',
-      required: true,
-      section: 'Attendance',
-      width: 'half',
-      options: [],
-    },
-    {
-      key: 'patientsCovered',
-      label: 'Patients Covered',
-      type: 'number',
-      required: true,
-      section: 'Activity',
-      width: 'half',
-      min: 0,
-      options: [],
-    },
-    {
-      key: 'consumablesUsed',
-      label: 'Consumables Used',
-      type: 'textarea',
-      required: false,
-      section: 'Activity',
+      section: 'Patient test',
       width: 'full',
-      options: [],
-    },
-    {
-      key: 'remarks',
-      label: 'Remarks',
-      type: 'textarea',
-      required: false,
-      section: 'Activity',
-      width: 'full',
+      maxLength: 200,
       options: [],
     },
   ],

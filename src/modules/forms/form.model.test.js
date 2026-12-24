@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { normalizeFormField, normalizeFormPayload } from './form.model.js';
+import { NON_TEST_FIELD_KEYS } from '../campOps/campConsent.constants.js';
+import { extraFormFields } from './formFieldRuntime.js';
 import { HCW_ACTIVITY_TEMPLATE, PUBLIC_CAMP_REQUEST_TEMPLATE } from './form.constants.js';
 
 describe('Form Master payload normalization', () => {
@@ -79,8 +81,9 @@ describe('Form Master payload normalization', () => {
     const payload = normalizeFormPayload(HCW_ACTIVITY_TEMPLATE);
     assert.equal(payload.name, 'HCW Activity Form');
     assert.equal(payload.category, 'HCW_ACTIVITY');
-    assert.ok(payload.fields.some((field) => field.type === 'gps_photo'));
-    assert.ok(payload.fields.some((field) => field.key === 'patientsCovered'));
+    assert.equal(payload.code, 'HCW_ACTIVITY_FORM');
+    // The six steps are fixed; every field of the format must reach the Patients step.
+    assert.deepEqual(extraFormFields(payload.fields, NON_TEST_FIELD_KEYS).map((field) => field.key), ['testResult']);
   });
 
   it('normalizes form-level settings', () => {

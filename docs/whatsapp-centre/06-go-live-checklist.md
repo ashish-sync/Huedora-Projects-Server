@@ -37,7 +37,7 @@ Tylo One updates the template list by itself. **Refresh from Meta** does it at o
 ## 5. Open to everyone
 
 - [ ] Tell clients and field persons the number, and that "Hi" starts it
-- [ ] Later, as its own decision: `CAMP_WHATSAPP_ENABLED=true` for automatic messages to healthcare workers, starting with one programme
+- [ ] Later, as its own decision: `CAMP_WHATSAPP_ENABLED=true` for automatic messages to Health Care Workers, starting with one programme
 
 ## If something goes wrong
 

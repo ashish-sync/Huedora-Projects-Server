@@ -269,7 +269,7 @@ Samples:
 
 ### 13. `agreement_pending`
 
-To: HCW, vendor. Automatic sending: not built.
+To: HCW, vendor. Not used: Document One sends `document_update` for every document.
 
 ```text
 *Agreement Ready to Sign*
@@ -517,7 +517,7 @@ To: Coordinator. Automatic sending: not built.
 *HCW Name:* {{4}}
 *HCW Number:* {{5}}
 
-Please call the healthcare worker now.
+Please call the Health Care Worker now.
 ```
 
 Button: `Open Sab Theek` opens https://YOUR-TYLO-ONE-ADDRESS/sab-theek
@@ -540,10 +540,10 @@ To: Coordinator. Automatic sending: not built.
 *Clinic Date:* {{2}}
 *Clinic Timing:* {{3}}
 
-Please assign a healthcare worker now.
+Please assign a Health Care Worker now.
 ```
 
-Button: `Assign worker` opens https://YOUR-TYLO-ONE-ADDRESS/camp-one
+Button: `Assign HCW` opens https://YOUR-TYLO-ONE-ADDRESS/camp-one
 
 Samples:
 
@@ -1087,6 +1087,21 @@ Samples:
 1. Demo Pharma
 2. Friday, 15-01-2027
 
+## Doctor's yearly consent
+
+### 55. `camp_consent_on_record`
+
+To: Doctor. Automatic sending: built, not released.
+
+```text
+A health camp is being held under the consent you gave us earlier: {{1}}. You do not need to do anything. To see the details or to say no, open {{2}}. You get this message for every such camp.
+```
+
+Samples:
+
+1. City Clinic, Friday, 15-01-2027
+2. https://YOUR-TYLO-ONE-ADDRESS/consent/abc123
+
 ## Several camps in one message
 
 ### 56. `camp_day_plan`
@@ -1128,6 +1143,27 @@ Samples:
 1. Friday, 15-01-2027
 2. 2
 3. 10:30 AM Dr. Rao (Pune); 03:00 PM Dr. Mehta (Pune)
+
+## Any document
+
+### 58. `document_update`
+
+To: HCW, vendor. Sent from Document One when the sender ticks WhatsApp, for any document to sign or confirm. The document and reference keep it tied to one person's record, which Meta requires for Utility.
+
+```text
+*Document Update*
+*Document:* {{1}}
+*Reference:* {{2}}
+
+This document from Tylo Care needs your response. Please open it to review and complete it.
+```
+
+Button: `View document` opens https://YOUR-TYLO-ONE-ADDRESS/s/{{1}}
+
+Samples:
+
+1. Training Certificate
+2. CRT-000123
 
 ## How often to send
 

@@ -5,6 +5,7 @@
  *   await sendMessage({
  *     to: { contactId } | { phone } | { waContactId },
  *     type: 'template', template: { name, language, params: [...] },   // or type:'text', text
+ *                                              // or type:'file', file: { key, name }, text (system only)
  *     purpose: 'transactional',
  *     sourceModule: 'camp-one', sourceRef: 'CAMP-000123',
  *     idempotencyKey: 'camp:CAMP-000123:reminder:2026-12-14',
@@ -25,7 +26,7 @@ import {
   LIMITS,
   MESSAGE_STATUS,
   MESSAGE_TYPE,
-  OUTBOUND_TYPES_PHASE1,
+  SEND_TYPES,
   PURPOSE,
   PURPOSES,
   RECIPIENT_SOURCE,
@@ -50,6 +51,7 @@ import {
   validateTemplateParams,
 } from './policy.js';
 import { kickDispatcher } from './dispatcher.js';
+import { fileTypeOf } from './outboundFile.js';
 
 function bad(message, field = null, code = WA_ERROR.VALIDATION) {
   return new PolicyViolation(code, message, { status: 400, field });
@@ -81,15 +83,22 @@ export function normalizeSendRequest(req = {}) {
   const targets = ['contactId', 'phone', 'waContactId'].filter((k) => to[k]);
   if (targets.length !== 1) throw bad('Choose exactly one recipient (contactId, phone or waContactId)', 'to');
 
-  const type = String(req.type || '');
-  if (!OUTBOUND_TYPES_PHASE1.has(type)) throw bad('type must be "text" or "template"', 'type');
+  let type = String(req.type || '');
+  if (!SEND_TYPES.has(type) || (type === 'file' && actor.type !== 'system')) throw bad('type must be "text" or "template"', 'type');
 
-  const purpose = String(req.purpose || (type === MESSAGE_TYPE.TEXT ? PURPOSE.SERVICE : PURPOSE.TRANSACTIONAL));
+  const purpose = String(req.purpose || (type === MESSAGE_TYPE.TEMPLATE ? PURPOSE.TRANSACTIONAL : PURPOSE.SERVICE));
   if (!PURPOSES.includes(purpose)) throw bad(`purpose must be one of ${PURPOSES.join(', ')}`, 'purpose');
 
   let text = null;
   let template = null;
-  if (type === MESSAGE_TYPE.TEXT) {
+  let file = null;
+  if (type === 'file') {
+    file = { key: String(req.file?.key || ''), name: String(req.file?.name || '').slice(0, 120) };
+    type = fileTypeOf(file.key);
+    if (!type || !file.name) throw bad('WhatsApp does not accept this kind of file', 'file');
+    text = String(req.text ?? '').trim();
+    if (text.length > LIMITS.CAPTION_MAX) throw bad(`Text under a file is limited to ${LIMITS.CAPTION_MAX} characters`, 'text');
+  } else if (type === MESSAGE_TYPE.TEXT) {
     text = String(req.text ?? '').trim();
     if (!text) throw bad('Message text is required', 'text');
     if (text.length > LIMITS.TEXT_MAX) throw bad(`Message text is limited to ${LIMITS.TEXT_MAX} characters`, 'text');
@@ -101,7 +110,8 @@ export function normalizeSendRequest(req = {}) {
     const params = Array.isArray(t.params) ? t.params : [];
     const headerParams = Array.isArray(t.headerParams) ? t.headerParams : [];
     if (params.length + headerParams.length > LIMITS.TEMPLATE_PARAMS_MAX) throw bad('Too many template values', 'template.params');
-    template = { name, language, params, headerParams, ...(t.buttonUrl ? { buttonUrl: String(t.buttonUrl) } : {}) };
+    template = { name, language, params, headerParams, ...(t.buttonUrl ? { buttonUrl: String(t.buttonUrl) } : {}),
+      ...(t.headerImage && actor.type === 'system' ? { headerImage: String(t.headerImage), ...(t.card ? { card: String(t.card) } : {}) } : {}) };
   }
 
   let attestation = null;
@@ -121,6 +131,7 @@ export function normalizeSendRequest(req = {}) {
     purpose,
     text,
     template,
+    file,
     // Adds WhatsApp's own "share number" button to a text, for people who hide their number.
     askNumber: actor.type === 'system' && type === MESSAGE_TYPE.TEXT && req.askNumber === true,
     choices: actor.type === 'system' && type === MESSAGE_TYPE.TEXT ? checkChoices(req.choices, text) : null,
@@ -141,6 +152,7 @@ function payloadHash(input) {
       purpose: input.purpose,
       text: input.text,
       template: input.template,
+      ...(input.file ? { file: input.file } : {}),
       ...(input.askNumber ? { askNumber: true } : {}),
       ...(input.choices ? { choices: input.choices } : {}),
     }),
@@ -159,6 +171,15 @@ async function findDirectoryContactByPhone(e164) {
     isDeleted: false,
     $or: [{ contact: { $in: candidates } }, { mobile: { $in: candidates } }],
   }).select('name contact mobile');
+}
+
+/** Name of the person with this number under a Service Provider: they are listed in the directory too. */
+async function findProviderWorkerName(e164) {
+  const candidates = [nationalDigits(e164), e164, `+${e164}`];
+  const provider = await Contact.findOne({
+    isDeleted: false, 'providerEmployees.mobile': new RegExp(`^\\+?(${candidates[0]}|${e164})$`),
+  }).select('providerEmployees');
+  return provider?.providerEmployees.find((emp) => candidates.includes(String(emp.mobile || '')))?.name || '';
 }
 
 /** Resolve who we are messaging and how we know them (ADR-007 recipientSource). */
@@ -197,6 +218,12 @@ async function resolveRecipient(input, settings) {
   const existing = await findWaContactByPhone(phoneE164);
   if (existing?.lastInboundAt) {
     return { phoneE164, contactId: null, displayName: existing.displayName || existing.profileName, recipientSource: RECIPIENT_SOURCE.INBOUND, waContact: existing };
+  }
+  // Their number is not the provider's, so it is never linked to the provider's contact.
+  const workerName = await findProviderWorkerName(phoneE164);
+  if (workerName) {
+    const waContact = existing || (await resolveWaContact({ phoneE164, displayName: workerName, source: 'directory' }));
+    return { phoneE164, contactId: null, displayName: workerName, recipientSource: RECIPIENT_SOURCE.DIRECTORY, waContact };
   }
   const staff = await User.findOne({ whatsappPhone: phoneE164, isDeleted: false, isActive: true }).select('fullName');
   const waContact = existing || (await resolveWaContact({ phoneE164, displayName: staff?.fullName || '', source: staff ? 'user' : 'external' }));
@@ -338,6 +365,7 @@ export async function sendMessage(request) {
     type: input.type,
     text: input.type === MESSAGE_TYPE.TEXT ? { body: input.text } : null,
     template,
+    file: input.file,
     renderedBody,
     buttons: buttonLabels(input, templateDoc),
     contextWamid: input.contextWamid,
@@ -366,6 +394,7 @@ export async function sendMessage(request) {
       toUserId: recipient.userId,
       askNumber: input.askNumber,
       choices: input.choices,
+      file: input.file,
       type: input.type,
       text: input.text,
       template,
@@ -409,6 +438,7 @@ export async function sendMessage(request) {
       type: input.type,
       purpose: input.purpose,
       template: template?.name || null,
+      ...(input.file ? { file: input.file.name } : {}),
       recipientSource: recipient.recipientSource,
       sourceModule: input.sourceModule,
       sourceRef: input.sourceRef,

@@ -26,6 +26,10 @@ const UNTRACKED = new Set([
   'logistics_inventory_balances', 'logistics_ledger_entries', 'deletion_history',
   'master_rename_jobs', 'picklist_suggestions', 'asset_events', 'agreement_activities',
   'verification_activities', 'stored_files',
+  // Health data and phone numbers: each step has its own entry without them (campConsent.routes.js).
+  'camp_ops_consents', 'camp_ops_patients',
+  // A copy the system makes when a camp starts.
+  'camp_ops_patient_forms',
 ]);
 const UNTRACKED_RE = /^(__test|dashboard_aggregate_test|.*_cache$)/;
 

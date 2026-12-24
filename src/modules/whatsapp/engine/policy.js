@@ -26,7 +26,7 @@ function deny(code, message) {
  * @param {boolean} p.windowOpen       24 h service window open for this conversation
  * @param {string} p.recipientSource   directory | inbound | user | external
  * @param {string} p.purpose
- * @param {string} p.type              text | template
+ * @param {string} p.type              text | template | image | document
  * @param {object|null} p.template     whatsapp_templates row (type=template)
  * @param {object|null} p.attestation  { basis, evidence } supplied by the sender
  * @param {boolean} p.canSendExternal  actor holds whatsapp:send-external (or is a trusted system caller)
@@ -50,7 +50,7 @@ export function evaluateSendPolicy({
   }
 
   // Free-form content is only allowed inside the customer service window (Meta rule).
-  if (type === MESSAGE_TYPE.TEXT && !windowOpen) {
+  if (type !== MESSAGE_TYPE.TEMPLATE && !windowOpen) {
     return deny(
       WA_ERROR.SERVICE_WINDOW_CLOSED,
       'The 24-hour reply window is closed. Send an approved template instead.',
@@ -117,7 +117,7 @@ export function evaluateSendPolicy({
 }
 
 /** Validate and normalise template params against the cached template. Throws PolicyViolation. */
-export function validateTemplateParams(template, { params = [], headerParams = [], buttonUrl = '' } = {}) {
+export function validateTemplateParams(template, { params = [], headerParams = [], buttonUrl = '', headerImage = '', card = '' } = {}) {
   const analysis = template?.analysis || {};
   if (!analysis.supportedInPhase1) {
     throw new PolicyViolation(
@@ -125,6 +125,14 @@ export function validateTemplateParams(template, { params = [], headerParams = [
       'This template uses media headers, named variables or several changing buttons, which are not supported yet',
     );
   }
+  if (Boolean(analysis.imageHeader) !== /^https?:\/\/\S+$/.test(headerImage)) {
+    throw new PolicyViolation(
+      WA_ERROR.TEMPLATE_PARAMS_MISMATCH,
+      analysis.imageHeader ? `Template "${template.name}" needs the link of its picture` : `Template "${template.name}" has no picture`,
+      { field: 'template.headerImage' },
+    );
+  }
+  const picture = headerImage ? { headerImage, ...(card ? { card } : {}) } : {};
   const clean = (list) => (Array.isArray(list) ? list : []).map((v) => String(v ?? '').trim());
   const body = clean(params);
   const header = clean(headerParams);
@@ -151,7 +159,7 @@ export function validateTemplateParams(template, { params = [], headerParams = [
     }
   }
   const link = analysis.linkButton;
-  if (!link) return { params: body, headerParams: header };
+  if (!link) return { params: body, headerParams: header, ...picture };
   // The address is part of the approved template, so a link to any other site cannot be sent with it.
   const url = String(buttonUrl || '');
   const end = url.startsWith(link.base) ? url.slice(link.base.length) : '';
@@ -162,7 +170,7 @@ export function validateTemplateParams(template, { params = [], headerParams = [
       { field: 'template.buttonUrl' },
     );
   }
-  return { params: body, headerParams: header, linkButton: { index: link.index, value: end } };
+  return { params: body, headerParams: header, ...picture, linkButton: { index: link.index, value: end } };
 }
 
 /**
@@ -193,7 +201,7 @@ function interactiveFor(text, { buttons, list }) {
 }
 
 /** Build the Cloud API request body (without messaging_product/recipient_type). */
-export function buildProviderPayload({ toPhone, toUserId = null, type, text, template, contextWamid = null, askNumber = false, choices = null }) {
+export function buildProviderPayload({ toPhone, toUserId = null, type, text, template, contextWamid = null, askNumber = false, choices = null, file = null }) {
   const base = toPhone ? { to: toPhone } : { recipient: toUserId };
   if (contextWamid) base.context = { message_id: contextWamid };
   if (askNumber) {
@@ -204,10 +212,17 @@ export function buildProviderPayload({ toPhone, toUserId = null, type, text, tem
     };
   }
   if (choices) return { ...base, type: 'interactive', interactive: interactiveFor(text, choices) };
+  // The dispatcher uploads the file and puts Meta's id in place of `upload`.
+  if (file) {
+    return { ...base, type, [type]: { caption: text, ...(type === MESSAGE_TYPE.DOCUMENT ? { filename: file.name } : {}) }, upload: file };
+  }
   if (type === MESSAGE_TYPE.TEXT) {
     return { ...base, type: 'text', text: { body: text, preview_url: /https?:\/\//i.test(text) } };
   }
   const components = [];
+  if (template.headerImage) {
+    components.push({ type: 'header', parameters: [{ type: 'image', image: { link: template.headerImage } }] });
+  }
   if (template.headerParams?.length) {
     components.push({ type: 'header', parameters: template.headerParams.map((v) => ({ type: 'text', text: v })) });
   }
@@ -221,6 +236,8 @@ export function buildProviderPayload({ toPhone, toUserId = null, type, text, tem
   }
   return {
     ...base,
+    // The dispatcher puts the first value, the person's name, on this card.
+    ...(template.card ? { card: { kind: template.card, name: template.params[0] } } : {}),
     type: 'template',
     template: {
       name: template.name,
@@ -232,7 +249,7 @@ export function buildProviderPayload({ toPhone, toUserId = null, type, text, tem
 
 /** Human-readable body stored with the message for the thread view. */
 export function renderOutboundBody({ type, text, templateDoc, params = [], headerParams = [] }) {
-  if (type === MESSAGE_TYPE.TEXT) return text;
+  if (type !== MESSAGE_TYPE.TEMPLATE) return text;
   const a = templateDoc?.analysis || {};
   return [renderTemplateText(a.headerText, headerParams), renderTemplateText(a.bodyText, params), a.footerText]
     .filter(Boolean)

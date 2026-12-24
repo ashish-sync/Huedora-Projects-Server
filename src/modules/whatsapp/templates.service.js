@@ -43,9 +43,11 @@ export function analyzeTemplateComponents(components = []) {
     linkButton: dynamicButtons.length === 1
       ? { index: buttons.buttons.indexOf(dynamicButtons[0]), base: String(dynamicButtons[0].url).replace(/\{\{\s*1\s*\}\}$/, '') }
       : null,
-    /** Text-only headers and at most one changing link button can be sent. */
+    /** A picture on top: only system messages, which name the picture, can send these. */
+    imageHeader: headerFormat === 'IMAGE',
+    /** Text or picture headers and at most one changing link button can be sent. */
     supportedInPhase1: !usesNamedParams
-      && (!headerFormat || headerFormat === 'TEXT')
+      && (!headerFormat || headerFormat === 'TEXT' || headerFormat === 'IMAGE')
       && dynamicButtons.length <= 1
       && dynamicButtons.every((b) => /\{\{\s*1\s*\}\}$/.test(b.url)),
     buttons: (buttons?.buttons || []).map((b) => ({ type: b.type, text: b.text })),
@@ -140,7 +142,7 @@ export function presentTemplate(t) {
     rejectedReason: t.rejectedReason || '',
     analysis: t.analysis,
     syncedAt: t.syncedAt,
-    usable: t.status === 'APPROVED' && !t.remoteMissingAt && Boolean(t.analysis?.supportedInPhase1),
+    usable: t.status === 'APPROVED' && !t.remoteMissingAt && Boolean(t.analysis?.supportedInPhase1) && !t.analysis?.imageHeader,
     remoteMissing: Boolean(t.remoteMissingAt),
   };
 }

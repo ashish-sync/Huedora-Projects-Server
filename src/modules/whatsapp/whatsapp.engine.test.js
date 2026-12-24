@@ -375,3 +375,21 @@ test('dispatcher failure handling', async (t) => {
     assert.equal(replay.created, false, 'job re-run cannot double-send');
   });
 });
+
+test('a person under a Service Provider', async (t) => {
+  await bothBackends(t, 'is known by name, without the provider being linked to their number', async (backend) => {
+    await freshWorld(backend);
+    await seedContact({
+      name: 'Kumar', contact: '9800000000', resourceType: 'Service Provider',
+      providerEmployees: [{ id: 'w1', name: 'Ravi Sharma', mobile: '9822200000' }],
+    });
+    const { message, blocked } = await sendMessage(templateSend({ to: { phone: '9822200000' } }));
+    assert.equal(blocked, false);
+    assert.equal(message.recipientName, 'Ravi Sharma');
+    assert.equal(message.recipientSource, 'directory');
+    assert.equal(message.contactId, null);
+
+    const stranger = await sendMessage(templateSend({ to: { phone: '9822299999' } }));
+    assert.equal(stranger.blocked, true, 'numbers nobody has saved still need permission');
+  });
+});

@@ -6,6 +6,7 @@
  *   listTemplates({ limit, after }) → { templates, nextCursor }
  *   markRead(wamid) → { ok }
  *   downloadMedia(mediaId) → { data, mimeType }
+ *   uploadMedia({ data, mimeType, name }) → media id
  */
 import { getWhatsAppConfig } from '../whatsapp.config.js';
 import { LIMITS } from '../whatsapp.constants.js';
@@ -40,9 +41,9 @@ export function createMetaCloudClient(overrides = {}) {
         method,
         headers: {
           Authorization: `Bearer ${cfg.accessToken}`,
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body: body instanceof FormData ? body : body && JSON.stringify(body),
         signal: controller.signal,
       });
     } catch (error) {
@@ -103,6 +104,16 @@ export function createMetaCloudClient(overrides = {}) {
       const data = Buffer.from(await res.arrayBuffer());
       if (data.length > LIMITS.MEDIA_MAX_BYTES) throw tooBig();
       return { data, mimeType: String(info.mime_type || '') };
+    },
+    async uploadMedia({ data, mimeType, name }) {
+      assertConfigured();
+      const form = new FormData();
+      form.set('messaging_product', 'whatsapp');
+      form.set('type', mimeType);
+      form.set('file', new Blob([data], { type: mimeType }), name);
+      const raw = await call('POST', `${cfg.phoneNumberId}/media`, form);
+      if (!raw?.id) throw new ProviderError('Meta response did not include a file id', { kind: 'retryable', code: 'NO_MEDIA_ID' });
+      return String(raw.id);
     },
     async markRead(wamid) {
       assertConfigured();

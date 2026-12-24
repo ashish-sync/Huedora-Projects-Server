@@ -266,7 +266,9 @@ test('template analysis and rendering', () => {
     { type: 'HEADER', format: 'IMAGE' },
     { type: 'BODY', text: 'x {{1}}' },
   ]);
-  assert.equal(a.supportedInPhase1, false, 'media headers are Phase 3');
+  assert.equal(a.supportedInPhase1, true);
+  assert.equal(a.imageHeader, true, 'the sender must name the picture');
+  assert.equal(analyzeTemplateComponents([{ type: 'HEADER', format: 'VIDEO' }, { type: 'BODY', text: 'x' }]).supportedInPhase1, false);
   const b = analyzeTemplateComponents([
     { type: 'BODY', text: 'x' },
     { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Open', url: 'https://x/{{1}}' }] },

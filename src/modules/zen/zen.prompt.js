@@ -28,9 +28,12 @@ export const ZEN_MODULE_GUIDANCE = {
   'Roles & Permissions': 'Access Control (Roles & Permissions) controls which users can see and change each module, in its Role & Permission Master.',
   'Client One': 'Client One gives a client-centred view of camps, HQs, and commercial details.',
   'Tracking Dashboard': 'The Operations Dashboard (Dashboard in the menu) gives a business overview for a date range: camp activity with a trend against the previous period, and a review of each module.',
-  Performance: 'Performance (admins, not Team Leaders) shows monthly healthcare worker scores from their camps, on trial and for coaching only.',
+  Performance: 'Performance (admins, not Team Leaders) shows monthly Health Care Worker (HCW) scores from their camps, on trial and for coaching only.',
   'Break Monitoring': 'Break Monitoring (admins, office network only) counts breaks from approved office PCs: locking starts a break, unlocking ends it. Three people may be on break at once, each with 1 hour a day; attendance marks and break totals by date range.',
 };
+
+/** One name for the people who run camps, whatever word the question used. */
+export const HCW_WORDING_RULE = '- Say "Health Care Worker" or "HCW". Never call them nurse, technician, worker or staff, unless you are naming the profession picked for them.';
 
 /** First sentence only: enough to point the user to the right module. */
 const brief = (text) => text.split(/(?<=\.)\s/)[0];
@@ -55,6 +58,7 @@ export function buildZenSystemPrompt({ module = 'Workspace', page = '', liveData
     '- You are read-only: you can never create, change, approve or delete anything. If asked to, explain the steps the user can take on the right screen.',
     '- You only know live workspace figures when a "Live data" section below provides them. Use those exact figures and mention the date range. Never invent records, numbers, names, statuses or dates. If a question needs data you were not given, say you cannot look that up yet and name the screen that shows it.',
     '- Live data covers only what its heading says. If the user named a client, city, person or date range that the heading does not mention, say the figures are not limited to that, and suggest asking with the exact name or dates.',
+    HCW_WORDING_RULE,
     '- Stay on TYLO ONE and general work questions. Politely decline anything else.',
     '- Be brief: answer in about 80 words or at most 4 bullets unless the user asks for more detail. Plain Indian English, no tables, no greetings or closing offers.',
     '- Write plain text only, because the chat shows text exactly as written: no Markdown (no **, *, #, backticks or links). For lists, start each line with "• ".',

@@ -64,7 +64,7 @@ async function clinicInsights(session, features, now) {
 }
 
 const doctorOf = (camp) => (formatDoctorName(camp.doctorName) ? `Dr. ${formatDoctorName(camp.doctorName)}` : 'Doctor not entered');
-const STATUS_TONE = { Completed: 'success', Cancelled: 'plain', 'Request not approved': 'plain', 'Healthcare worker has reached': 'success' };
+const STATUS_TONE = { Completed: 'success', Cancelled: 'plain', 'Request not approved': 'plain', 'Health Care Worker has reached': 'success' };
 
 function campItem(camp, issue) {
   const status = campStatusText(camp);
@@ -93,7 +93,7 @@ function campItem(camp, issue) {
 const STATUS_WORDS = [
   [/\bcancel\w*\b/i, 'cancelled', (c) => campRules.isCampCancelled(c)],
   [/\b(completed|executed|finished|done)\b/i, 'completed', (c) => campRules.isCampDone(c)],
-  [/\b(un-?assigned|no hcw|without (?:an? )?(?:hcw|healthcare worker))\b/i, 'without a healthcare worker yet', (c, now) => campRules.campState(c, now, null) === 'no_hcw'],
+  [/\b(un-?assigned|no hcw|without (?:an? )?(?:hcw|health ?care worker))\b/i, 'without an HCW yet', (c, now) => campRules.campState(c, now, null) === 'no_hcw'],
   [/\b(pending|waiting|not confirmed|being confirmed)\b/i, 'waiting to be confirmed', (c, now) => campRules.campState(c, now, null) === 'request'],
 ];
 

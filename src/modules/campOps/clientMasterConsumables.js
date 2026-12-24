@@ -33,18 +33,22 @@ export function normalizeMappedConsumables(rows = []) {
     });
 }
 
-export function resolveMappedConsumablesFromRecords(records = [], { campaignType = '', campaignName = '' } = {}) {
+export function resolveMappedConsumablesFromRecords(records = [], { campaignType = '', campaignName = '', borrow } = {}) {
   const divisionKey = normalizeDivisionKey(campaignType);
   const methodKey = normalizeMethodKey(campaignName);
   const activeRecords = records.filter((record) => record?.isActive !== false);
 
   if (divisionKey && methodKey) {
-    const exact = activeRecords.find((record) => (
+    const exact = activeRecords.filter((record) => (
       normalizeDivisionKey(record.programName || record.drugTherapyName) === divisionKey
       && normalizeMethodKey(record.campName) === methodKey
     ));
-    const exactMapped = normalizeMappedConsumables(exact?.mappedConsumables || []);
-    if (exactMapped.length) return exactMapped;
+    // A blank list falls back to the client's other programmes, unless this programme uses digital
+    // consent (six-step form): there, blank means no consumables. `borrow` overrides that choice.
+    const ownOnly = borrow === undefined ? exact.some((record) => record.digitalConsent === true) : !borrow;
+    const own = ownOnly ? exact.find((record) => normalizeMappedConsumables(record.mappedConsumables).length) : exact[0];
+    const ownMapped = normalizeMappedConsumables(own?.mappedConsumables || []);
+    if (ownMapped.length || (ownOnly && exact.length)) return ownMapped;
   }
 
   if (divisionKey) {
@@ -68,6 +72,7 @@ export async function resolveMappedConsumablesForCamp(clientId, {
   campaignType = '',
   campaignName = '',
   clientName = '',
+  borrow,
 } = {}) {
   if (!clientId && !clientName) return [];
   let records = clientId
@@ -83,5 +88,5 @@ export async function resolveMappedConsumablesForCamp(clientId, {
     records = all.filter((row) => trimStr(row.clientName).toLowerCase() === needle);
   }
 
-  return resolveMappedConsumablesFromRecords(records, { campaignType, campaignName });
+  return resolveMappedConsumablesFromRecords(records, { campaignType, campaignName, borrow });
 }

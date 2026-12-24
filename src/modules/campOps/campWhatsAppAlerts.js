@@ -245,7 +245,7 @@ async function sendCampMessage(camp, { kind, params, phone, ref }) {
     type: 'template',
     purpose: 'transactional',
     template: { name, language, params, buttonUrl },
-    attestation: { basis: 'contractual_engagement', evidence: 'Healthcare worker assigned to this camp in Camp One' },
+    attestation: { basis: 'contractual_engagement', evidence: 'Health Care Worker assigned to this camp in Camp One' },
     allowExternal: true,
     sourceModule: SOURCE_MODULE,
     sourceRef: String(camp._id),
@@ -392,6 +392,6 @@ export function startCampWhatsAppAlerts() {
     .catch((err) => console.error('[camp-whatsapp] sweep failed:', err?.message || err));
   setTimeout(run, 90_000).unref?.();
   setInterval(run, SWEEP_INTERVAL_MS).unref?.();
-  console.log('[camp-whatsapp] camp messages to healthcare workers are on');
+  console.log('[camp-whatsapp] camp messages to Health Care Workers are on');
   return true;
 }

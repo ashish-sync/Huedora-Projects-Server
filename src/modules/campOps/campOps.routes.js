@@ -11,6 +11,7 @@ import {
   canPerformCampAction,
   canRecoverCamps,
   isCampAdmin as isCampAdminUser,
+  requireCampAdmin,
   requireCampApprove,
   requireCampBulk,
   requireCampConfirmPayment,
@@ -354,6 +355,12 @@ import {
   resolveExecutionInviteExpiresAt,
   revokeExecutionInvites,
 } from './campExecute.service.js';
+import { staffConsentSummary, staffPatientList, staffStopYearlyConsent } from './campConsent.service.js';
+import { patientExport } from './campPatientExport.js';
+import { doctorConsentExport, doctorConsentList } from './campDoctorConsents.js';
+import { requireCampAuth } from './campOps.auth.js';
+import { requiresTeamDataScope } from '../users/userTeamScope.js';
+import { campMatchesProgramme, readTestReportRule } from './campPatientForm.js';
 
 const campUploadRoot = uploadDir('camp-ops');
 const CAMP_DOC_MAX_BYTES = 10 * 1024 * 1024;
@@ -2624,6 +2631,75 @@ router.post(
   }),
 );
 
+/** Consent and patient counts from the HCW link. No patient details. */
+router.get(
+  '/camps/:id/consent-summary',
+  canRead,
+  asyncHandler(async (req, res) => {
+    const camp = await loadCampForUser(req, req.params.id);
+    res.json({ data: await staffConsentSummary(camp) });
+  }),
+);
+
+/** Covers every client, so Team Leaders, who see only their own programmes, are left out. */
+const requireDoctorConsents = requireCampAuth(
+  (user) => isCampAdminUser(user) && !requiresTeamDataScope(user),
+  'Only Admin or Super Admin can see doctor consents',
+);
+
+/** Doctor name, contact number, state and date of consent. Every view and download is logged. */
+router.get('/doctor-consents', requireDoctorConsents, asyncHandler(async (req, res) => {
+  const rows = await doctorConsentList();
+  await audit(req, 'camp_ops.doctor_consents_view', 'camp_ops_consent', null, null, { consents: rows.length });
+  res.set('Cache-Control', 'no-store');
+  res.json({ data: rows });
+}));
+
+router.get('/doctor-consents/export', requireDoctorConsents, asyncHandler(async (req, res) => {
+  const { headers, rows } = await doctorConsentExport();
+  await audit(req, 'camp_ops.doctor_consents_export', 'camp_ops_consent', null, null, { consents: rows.length });
+  res.set('Cache-Control', 'no-store');
+  sendExcel(res, 'Doctor_Consents.xlsx', headers, rows, { sheetName: 'Doctor Consents' });
+}));
+
+/** The doctor told the camp team to stop their yearly consent. */
+router.post(
+  '/camps/:id/yearly-consent/stop',
+  requireCampAdmin,
+  asyncHandler(async (req, res) => {
+    const camp = await loadCampForUser(req, req.params.id);
+    await staffStopYearlyConsent(camp);
+    await audit(req, 'camp_ops.consent_withdrawn', 'camp_ops_camp', camp._id, null, { campId: camp.campId, role: 'doctor' });
+    res.json({ data: await staffConsentSummary(camp) });
+  }),
+);
+
+/** Patient-level health data: Admin and Super Admin only, and every view is logged. */
+router.get(
+  '/camps/:id/patients',
+  requireCampAdmin,
+  asyncHandler(async (req, res) => {
+    const camp = await loadCampForUser(req, req.params.id);
+    const patients = await staffPatientList(camp);
+    await audit(req, 'camp_ops.patients_view', 'camp_ops_camp', camp._id, null, { campId: camp.campId, patients: patients.length });
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: patients });
+  }),
+);
+
+/** One camp's tested patients as Excel. Same access as the list, and every download is logged. */
+router.get(
+  '/camps/:id/patients/export',
+  requireCampAdmin,
+  asyncHandler(async (req, res) => {
+    const camp = await loadCampForUser(req, req.params.id);
+    const { headers, rows } = await patientExport([camp]);
+    await audit(req, 'camp_ops.patients_export', 'camp_ops_camp', camp._id, null, { campId: camp.campId, patients: rows.length });
+    res.set('Cache-Control', 'no-store');
+    sendExcel(res, `Patients_${camp.campId || 'Camp'}.xlsx`, headers, rows, { sheetName: 'Patients' });
+  }),
+);
+
 router.get(
   '/camps/:id/execution-link',
   canRequest,
@@ -4767,6 +4843,8 @@ function buildMasterPayload(body, client, existingRow = null) {
     const activityFormId = trimStr(body.activityFormMasterId);
     payload.activityFormMasterId = activityFormId || null;
   }
+  if (body.testReport !== undefined) payload.testReport = readTestReportRule(body.testReport);
+  if (body.digitalConsent !== undefined) payload.digitalConsent = body.digitalConsent === true;
   // Never accept public form link fields from client payloads — Copy/Replace own those.
   delete payload.requestFormToken;
   delete payload.requestFormTokenHash;
@@ -5218,6 +5296,32 @@ router.get(
       })),
     });
   })
+);
+
+/** Tested patients of one programme between two camp dates, with that programme's own test columns. */
+router.get(
+  '/client-masters/:id/patients/export',
+  requireCampAdmin,
+  asyncHandler(async (req, res) => {
+    const programme = await CampOpsClientMaster.findOne({ _id: req.params.id, isDeleted: false });
+    if (!programme) throw new AppError('Client master not found', 404, 'NOT_FOUND');
+    await assertClientIdAccess(req.user, programme.clientId);
+    await assertClientMasterAccess(req.user, programme);
+    const dateFrom = trimStr(req.query.dateFrom);
+    const dateTo = trimStr(req.query.dateTo);
+    if (![dateFrom, dateTo].every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)) || dateTo < dateFrom) {
+      throw new AppError('Choose the from and to dates', 400, 'VALIDATION_ERROR');
+    }
+    const filter = await scopeCampFilter(req, {
+      isDeleted: false, clientId: String(programme.clientId), campDate: { $gte: dateFrom, $lte: dateTo },
+    });
+    const camps = (await CampOpsCamp.find(filter).select('_id campId campDate campaignType campaignName doctorName city'))
+      .filter((camp) => campMatchesProgramme(camp, programme));
+    const { headers, rows } = await patientExport(camps);
+    await audit(req, 'camp_ops.patients_export', 'camp_ops_client_master', programme._id, null, { dateFrom, dateTo, patients: rows.length });
+    res.set('Cache-Control', 'no-store');
+    sendExcel(res, `Patients_${programme.programName}_${dateFrom}_to_${dateTo}.xlsx`, headers, rows, { sheetName: 'Patients' });
+  }),
 );
 
 router.get(

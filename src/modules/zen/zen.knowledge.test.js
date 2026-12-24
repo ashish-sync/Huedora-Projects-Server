@@ -78,7 +78,7 @@ test('findGuides picks the right how-to for common questions, quickly', () => {
 test('the prompt carries the guides for the question and only one line for other modules', () => {
   const prompt = buildZenSystemPrompt({ module: 'Camp One', question: 'How do I assign an HCW?' });
   assert.match(prompt, /Guides \(how TYLO ONE works/);
-  assert.match(prompt, /Assign a health worker \(HCW\)/);
+  assert.match(prompt, /Assign a Health Care Worker \(HCW\)/);
   assert.ok(prompt.includes(ZEN_MODULE_GUIDANCE['Camp One']), 'the current module keeps its full description');
   assert.ok(!prompt.includes(ZEN_MODULE_GUIDANCE['Finance One']), 'other modules get one line only');
   assert.ok(prompt.includes('- Finance One: Finance One has a Payout Queue'));

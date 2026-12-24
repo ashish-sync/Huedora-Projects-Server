@@ -1,4 +1,4 @@
-# Camp messages to healthcare workers
+# Camp messages to Health Care Workers
 
 Automatic WhatsApp messages to the HCW assigned to a camp. Code: `src/modules/campOps/campWhatsAppAlerts.js`.
 

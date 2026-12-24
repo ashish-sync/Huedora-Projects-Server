@@ -199,12 +199,16 @@ router.get(
   '/cities',
   asyncHandler(async (req, res) => {
     const stateId = String(req.query.stateId || '').trim();
-    if (!stateId) throw new AppError('stateId is required', 400, 'VALIDATION_ERROR');
+    // allStates=true: every city with its state, for choosing the city first.
+    const allStates = req.query.allStates === 'true';
+    if (!stateId && !allStates) throw new AppError('stateId is required', 400, 'VALIDATION_ERROR');
     const districtId = String(req.query.districtId || '').trim();
     const q = String(req.query.q || '').trim();
 
     let rows;
-    if (districtId) {
+    if (!stateId) {
+      rows = await GeoCity.find({ isDeleted: false, isActive: true }).sort('name').limit(5000);
+    } else if (districtId) {
       const allInState = await GeoCity.find({ isDeleted: false, isActive: true, stateId })
         .sort('name')
         .limit(5000);

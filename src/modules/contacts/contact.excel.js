@@ -2,6 +2,7 @@
 
 import { isServiceProviderContact } from './contact.constants.js';
 import { QIE_INDICATORS } from '../qie/qieStatus.js';
+import { formatDate } from '../../utils/dateFormat.js';
 import { cleanPhone, normalizePhone } from '../../utils/identityNormalize.js';
 
 /**
@@ -22,8 +23,9 @@ export const CONTACT_HEADERS = [
   'Email ID',
   'Contact Number',
   'Contact Category',
-  'Resource Type',
+  'Association',
   'Profession / Role',
+  'Date of Birth',
   'Street Address',
   'State',
   'City / District',
@@ -37,7 +39,14 @@ export const CONTACT_HEADERS = [
   'Employee Full Name',
   'Employee Contact Number',
   'Employee Profession / Role',
+  'Employee Date of Birth',
+  'Employee PIN Code',
+  'Employee City',
+  'Employee State',
 ];
+
+/** Optional details an Excel row can add to someone already on the list; blank cells change nothing. */
+const EMPLOYEE_DETAILS = ['dateOfBirth', 'pinCode', 'city', 'state'];
 
 /** Download-only document status columns. The sample sheet and import ignore them. */
 export const CONTACT_DOCUMENT_HEADERS = [
@@ -49,7 +58,11 @@ export const CONTACT_DOCUMENT_HEADERS = [
   'Resume',
 ];
 
+/** Download-only first columns: who the person is and how they reach us. Import ignores them. */
+export const CONTACT_LEAD_HEADERS = ['Contact Name (view only)', 'Service Provider (view only)'];
+
 export const CONTACT_EXPORT_HEADERS = [
+  ...CONTACT_LEAD_HEADERS,
   ...CONTACT_HEADERS,
   ...CONTACT_DOCUMENT_HEADERS,
 ];
@@ -90,15 +103,19 @@ function contactToExportCells(c = {}, employee = null) {
   // The certificate belongs to the employee; the other documents belong to the agency.
   const eduUrl = emp ? emp.educationalQualificationUrl : c.educationalQualificationUrl;
   const eduQie = emp ? emp.educationalQie : c.educationalQie;
-  // TYLO Certified is held on the contact, so an agency's flag never marks its employees.
-  const tyloCertified = !emp && Boolean(c.tyloCertified);
+  // Each person earns TYLO Certified themselves: an agency's flag never marks its employees.
+  const tyloCertified = Boolean(emp ? emp.tyloCertified : c.tyloCertified);
+  const through = emp ? c.name : c.serviceProviderName || '';
   return [
+    emp ? String(emp.name || '').trim() : c.name || '',
+    through || '',
     c.name || '',
     c.email || '',
     cleanPhone(c.contact || c.mobile),
     c.contactCategory || '',
     c.resourceType || '',
     c.profession || '',
+    c.dateOfBirth ? formatDate(c.dateOfBirth) : '',
     c.address || '',
     c.state || '',
     c.city || '',
@@ -112,6 +129,10 @@ function contactToExportCells(c = {}, employee = null) {
     emp ? String(emp.name || '').trim() : '',
     emp ? cleanPhone(emp.mobile || emp.contact) : '',
     emp ? String(emp.profession || '').trim() : '',
+    emp?.dateOfBirth ? formatDate(emp.dateOfBirth) : '',
+    emp?.pinCode || '',
+    emp?.city || '',
+    emp?.state || '',
     resolveBinaryDocumentStatus(c.aadhaarFrontUrl),
     resolveBinaryDocumentStatus(c.aadhaarBackUrl),
     resolveBinaryDocumentStatus(c.panCardCopyUrl),
@@ -153,6 +174,7 @@ function isCutShortVersionOf(saved, phone) {
 export function mergeProviderEmployee(contact, employee) {
   const emp = normalizeImportEmployee(employee || {});
   if (!emp || !contact) return false;
+  const details = Object.fromEntries(EMPLOYEE_DETAILS.filter((key) => employee[key]).map((key) => [key, employee[key]]));
   const roster = Array.isArray(contact.providerEmployees)
     ? contact.providerEmployees.map((row) => ({ ...row }))
     : [];
@@ -172,6 +194,7 @@ export function mergeProviderEmployee(contact, employee) {
       name: emp.name || prev.name || '',
       mobile: emp.mobile || prev.mobile || '',
       profession: emp.profession || prev.profession || '',
+      ...details,
     };
   } else {
     roster.push({
@@ -179,7 +202,9 @@ export function mergeProviderEmployee(contact, employee) {
       name: emp.name,
       mobile: emp.mobile,
       profession: emp.profession,
+      ...details,
       educationalQualificationUrl: '',
+      addedAt: new Date().toISOString(),
     });
   }
   contact.providerEmployees = roster;
@@ -216,7 +241,7 @@ export function buildContactExportRows(contacts = []) {
     rows.push(contactToExportCells(c, null));
   }
 
-  return rows;
+  return rows.sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'en', { sensitivity: 'base' }));
 }
 
 export const CONTACT_SAMPLE_ROWS = [
@@ -228,6 +253,7 @@ export const CONTACT_SAMPLE_ROWS = [
     'Resource',
     'Full-Time',
     'Doctor',
+    '12-01-1988',
     '12 Health Park Road',
     'Telangana',
     'Hyderabad',
@@ -241,6 +267,10 @@ export const CONTACT_SAMPLE_ROWS = [
     '',
     '',
     '',
+    '',
+    '',
+    '',
+    '',
   ],
   // Client — organization correlated from Full Name on import
   [
@@ -251,8 +281,13 @@ export const CONTACT_SAMPLE_ROWS = [
     '',
     '',
     '',
+    '',
     'Maharashtra',
     'Mumbai',
+    '',
+    '',
+    '',
+    '',
     '',
     '',
     '',
@@ -272,6 +307,7 @@ export const CONTACT_SAMPLE_ROWS = [
     'Healthcare Worker',
     'Individual',
     'Doctor',
+    '03-07-1991',
     '5 Clinic Road',
     'Maharashtra',
     'Pune',
@@ -282,6 +318,10 @@ export const CONTACT_SAMPLE_ROWS = [
     'HDFC0002222',
     'HDFC Bank',
     '112233445566',
+    '',
+    '',
+    '',
+    '',
     '',
     '',
     '',
@@ -305,8 +345,13 @@ export const CONTACT_SAMPLE_ROWS = [
     '',
     '',
     '',
+    '',
     'Ravi Kumar',
     '9111000001',
     'Nurse',
+    '15-08-1995',
+    '411001',
+    'Pune',
+    'Maharashtra',
   ],
 ];

@@ -125,7 +125,7 @@ export async function ensureSeed() {
     const legacyEmail = bootstrapEmail.endsWith('@tylo.local')
       ? alternateLegacyLocalEmail(bootstrapEmail)
       : null;
-    let existing =
+    const existing =
       (await User.findOne({ email: bootstrapEmail })) ||
       (legacyEmail ? await User.findOne({ email: legacyEmail }) : null);
 
@@ -165,10 +165,6 @@ export async function ensureSeed() {
       console.log(`[seed] Migrated bootstrap admin email ${legacyEmail} → ${bootstrapEmail}`);
     }
   } else {
-    if (existing && !String(existing.systemRole || '').trim()) {
-      existing.systemRole = 'Super Admin';
-      await existing.save();
-    }
     const anyUser = await User.countDocuments({ isDeleted: false });
     if (!anyUser) {
       console.warn(

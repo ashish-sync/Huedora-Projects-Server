@@ -77,6 +77,8 @@ const avatarUpload = multer({
   },
 });
 
+import { applyPersonalDetails, PERSONAL_DETAIL_KEYS, readPersonalDetails } from '../common/personalDetails.js';
+
 const router = Router();
 
 /** A shift id, or empty for "not set". */
@@ -673,6 +675,7 @@ router.post(
     const { email, username, fullName, password, phone, roleIds, grantedPermissions, designation, systemRole, reportingManagerId } =
       req.body;
     const shift = assertShift(req.body.shift);
+    const personal = readPersonalDetails(req.body);
     const access = assertAccessPayload({ roleIds, grantedPermissions });
     if (!access.ok) {
       throw new AppError(access.message, 400, 'VALIDATION_ERROR');
@@ -714,6 +717,7 @@ router.post(
       systemRole: systemRoleValue,
       reportingManagerId: managerId,
       shift,
+      ...personal,
       roleIds: access.roleIds,
       grantedPermissions: access.grantedPermissions,
       passwordHash,
@@ -842,6 +846,7 @@ router.patch(
         'designation',
         'reportingManagerId',
         'shift',
+        ...PERSONAL_DETAIL_KEYS,
         'password',
         'email',
       ];
@@ -931,6 +936,7 @@ router.patch(
       user.shift = assertShift(req.body.shift);
       if (!user.shift) user.__clearKeys = [...(Array.isArray(user.__clearKeys) ? user.__clearKeys : []), 'shift'];
     }
+    if (!teamScoped) applyPersonalDetails(user, req.body);
     const shiftChanged = (user.shift || '') !== oldShift;
     if (!teamScoped && req.body.password) {
       if (String(req.body.password).length < 12) {

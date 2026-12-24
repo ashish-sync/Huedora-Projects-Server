@@ -22,6 +22,7 @@ import { istTodayIso } from '../campOps/istTime.js';
 import { CAMP_LIST_FIELDS, CAMP_PERIOD_FIELDS, listAttention } from '../campOps/campIntelligence.js';
 import { insightLines, insightPeriods } from './skills/campAnswers.js';
 import { rangeLabel } from './skills/askShared.js';
+import { FILE_KINDS, askedFiles, campFiles } from './zen.campFiles.js';
 
 const SOURCE_MODULE = 'zen';
 const MINUTE = 60_000;
@@ -35,6 +36,8 @@ const MAX_REPLIES_PER_HOUR = 40;
 /** Typed, or a button they pressed. */
 const WRITTEN = new Set(['text', 'button', 'interactive']);
 const LIST_SIZE = 8;
+/** Files sent for one request. The coordinator can share the rest. */
+const MAX_FILES = 10;
 const LIST_DAYS = { back: 1, ahead: 7 };
 const SEARCH_DAYS = { back: 45, ahead: 90 };
 const MAX_CAMPS = 1000;
@@ -56,7 +59,7 @@ const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 const SELECT = [
   'campId', 'clientId', 'clientName', 'campaignName', 'doctorName', 'campAddress', 'hospitalName', 'clinicName', 'city', 'campDate',
   'startTime', 'status', 'requestReviewStatus', 'executionStatus', 'hcwName', 'hcwContact', 'hcwGapOverridePendingApproval',
-  'inTime', 'outTime', 'selfieReceipts', 'executionDocuments', 'inTimeSelfieUrl', 'actualPatients', 'executorFormStatus',
+  'inTime', 'outTime', 'selfieReceipts', 'executionDocuments', 'inTimeSelfieUrl', 'outTimeSelfieUrl', 'actualPatients', 'executorFormStatus',
 ].join(' ');
 
 const text = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
@@ -81,7 +84,8 @@ const isLive = (access) => access.isActive !== false && !access.revokedAt
 
 /**
  * summaryFilters: the programmes whose results (Dashboard) this person may also see.
- * @returns {Promise<{ name: string, filters: object[], summaryFilters: object[], clientIds: string[] } | null>} null = not on either list
+ * fileFilters: the programmes whose camp photos and forms (Clinic Insights) they may also open.
+ * @returns {Promise<{ name: string, filters: object[], summaryFilters: object[], fileFilters: object[], clientIds: string[] } | null>} null = not on either list
  */
 export async function findClientPerson(phoneE164) {
   const phone = normalizePhone(phoneE164);
@@ -102,11 +106,13 @@ export async function findClientPerson(phoneE164) {
   const accessFor = (id) => accesses.filter((a) => String(a.clientMasterId) === String(id));
   const filters = [];
   const summaryFilters = [];
+  const fileFilters = [];
   const clientIds = new Set();
   const allow = (scope, member, features = {}) => {
     const filter = applyMemberCampVisibility(buildCampScopeFilter(scope), member);
     filters.push(filter);
     if (features.dashboard !== false) summaryFilters.push(filter);
+    if (features.clinicInsights !== false) fileFilters.push(filter);
     clientIds.add(String(scope.clientId));
   };
 
@@ -126,7 +132,7 @@ export async function findClientPerson(phoneE164) {
   }
   if (!filters.length) return null;
   const clientNames = [...new Set(masters.filter((m) => clientIds.has(String(m.clientId))).map((m) => text(m.clientName)).filter(Boolean))];
-  return { name: text(mine[0]?.fullName || spocOf[0]?.spocName), filters, summaryFilters, clientIds: [...clientIds], clientNames };
+  return { name: text(mine[0]?.fullName || spocOf[0]?.spocName), filters, summaryFilters, fileFilters, clientIds: [...clientIds], clientNames };
 }
 
 const campsFor = (person, { back, ahead }, now) => {
@@ -167,8 +173,8 @@ export function campStatusText(camp) {
   if (camp.status === 'executed' || isCampExecutedForPayout(camp)) return 'Completed';
   if (camp.status === 'approved') {
     if (text(camp.outTime)) return 'Camp finished, report being completed';
-    if (text(camp.inTime) || selfieTime(camp)) return 'Healthcare worker has reached';
-    return hasWorker(camp) ? 'Confirmed, healthcare worker assigned' : 'Approved, healthcare worker being arranged';
+    if (text(camp.inTime) || selfieTime(camp)) return 'Health Care Worker has reached';
+    return hasWorker(camp) ? 'Confirmed, Health Care Worker assigned' : 'Approved, Health Care Worker being arranged';
   }
   return camp.requestReviewStatus === 'information_requested' ? 'Waiting for more details from your team' : 'Request being reviewed';
 }
@@ -185,10 +191,12 @@ function dayLabel(iso, now) {
 }
 
 // Ids come back when a button or list line is tapped. A camp id only opens a camp this person may see.
-const TAP = { menu: 'zen:menu', person: 'zen:person', camp: 'zen:camp:', summary: 'zen:summary' };
+const TAP = { menu: 'zen:menu', person: 'zen:person', camp: 'zen:camp:', summary: 'zen:summary', files: 'zen:files:' };
 const MY_CAMPS = { id: TAP.menu, title: 'My camps' };
 const askCoordinator = (camp) => ({ id: camp ? `${TAP.person}:${camp._id}` : TAP.person, title: 'Ask coordinator' });
 const BOTH = { buttons: [MY_CAMPS, askCoordinator()] };
+/** What to send for a camp: file kinds joined by "-", or "menu" to choose. */
+const fileTap = (camp, kinds = ['menu']) => `${TAP.files}${kinds.join('-')}:${camp._id}`;
 const SUMMARY = { id: TAP.summary, title: 'This month' };
 const ONLY_MY_CAMPS = { buttons: [MY_CAMPS] };
 const ONLY_COORDINATOR = { buttons: [askCoordinator()] };
@@ -218,14 +226,14 @@ export function campDetailsText(camp) {
   return lines.join('\n');
 }
 
-function listText(heading, camps, now) {
+function listText(heading, camps, now, purpose = 'to see its status, HCW and GPS selfie') {
   const shown = camps.slice(0, LIST_SIZE);
   return [
     ...heading,
     ...shown.map((c, i) => `${i + 1}. ${dayLabel(campDay(c), now)}, ${formatTime(c.startTime)}, ${doctorOf(c)}${text(c.city) ? `, ${text(c.city)}` : ''}${isCancelled(c) ? ' (cancelled)' : ''}`),
     ...(camps.length > shown.length ? [`and ${camps.length - shown.length} more`] : []),
     '',
-    `Tap *${CHOOSE}* to see its status, HCW and GPS selfie.`,
+    `Tap *${CHOOSE}* ${purpose}.`,
     'You can also type a doctor\'s name, a camp ID or a date like 15-01.',
   ].join('\n');
 }
@@ -233,7 +241,7 @@ function listText(heading, camps, now) {
 const CHOOSE = 'Choose a camp';
 
 /** The same camps as a list to tap. Typing the number still works. */
-function listChoices(camps, now, { summary = false } = {}) {
+function listChoices(camps, now, { summary = false, idFor = (c) => `${TAP.camp}${c._id}` } = {}) {
   const { ROW_TITLE, ROW_DETAIL } = CHOICE_LIMITS;
   return {
     list: {
@@ -242,7 +250,7 @@ function listChoices(camps, now, { summary = false } = {}) {
         {
           title: 'Camps',
           rows: camps.slice(0, LIST_SIZE).map((c) => ({
-            id: `${TAP.camp}${c._id}`,
+            id: idFor(c),
             title: clip(doctorOf(c), ROW_TITLE),
             description: clip([isCancelled(c) && 'Cancelled', dayLabel(campDay(c), now), formatTime(c.startTime), text(c.city)].filter(Boolean).join(', '), ROW_DETAIL),
           })),
@@ -251,6 +259,66 @@ function listChoices(camps, now, { summary = false } = {}) {
         { title: 'Need help?', rows: [{ ...askCoordinator(), description: 'We will tell your coordinator to reply here' }] },
       ],
     },
+  };
+}
+
+const PATIENT_FORMS_WITHHELD = 'Patient Forms have patients\' personal details, so I cannot send them here. Your Tylo coordinator can help.';
+const kindNames = (kinds) => kinds.map((kind) => FILE_KINDS[kind].label).join(', ');
+
+/** Someone with several programmes may be allowed files in only some of them. */
+async function mayOpenFiles(person, camp) {
+  if (person.fileFilters.length === person.filters.length) return true;
+  const found = await Promise.all(person.fileFilters.map((filter) => CampOpsCamp.findOne({ ...filter, _id: camp._id }).select('_id')));
+  return found.some(Boolean);
+}
+
+/** The photos and forms of one camp, or a list to choose from. Returns { reply, choices, files }. */
+async function campFilesAnswer({ person, camp, kinds, menu, patientFormsAllowed, now }) {
+  const title = `*${doctorOf(camp)}*, ${formatWeekdayDate(campDay(camp))}`;
+  const buttons = { buttons: [MY_CAMPS, askCoordinator(camp)] };
+  if (!await mayOpenFiles(person, camp)) {
+    return { reply: 'Camp photos and forms are not switched on for your programme. Your Tylo coordinator can help.', choices: buttons };
+  }
+  if (isCancelled(camp)) return { reply: `${title}\n\nThis camp was cancelled, so it has no photos or forms.`, choices: buttons };
+
+  const allowed = Object.keys(FILE_KINDS).filter((kind) => kind !== 'pf' || patientFormsAllowed);
+  const withheld = kinds.includes('pf') && !patientFormsAllowed ? PATIENT_FORMS_WITHHELD : '';
+  const wanted = allowed.filter((kind) => !kinds.length || kinds.includes(kind));
+  if (!wanted.length) return { reply: withheld, choices: buttons };
+  const files = campFiles(camp, wanted);
+  const ready = wanted.filter((kind) => files.some((file) => file.kind === kind));
+  const missing = wanted.filter((kind) => !ready.includes(kind));
+  const notYet = missing.length ? `*Not received yet:* ${kindNames(missing)}` : '';
+
+  if (menu && files.length) {
+    const count = (kind) => files.filter((file) => file.kind === kind).length;
+    const rows = ready.map((kind) => ({
+      id: fileTap(camp, [kind]), title: FILE_KINDS[kind].label, description: count(kind) > 1 ? `${count(kind)} files` : '',
+    }));
+    if (ready.length > 1) rows.push({ id: fileTap(camp, ready), title: 'All of these', description: `${files.length} files` });
+    return {
+      reply: [title, '', `*Ready:* ${kindNames(ready)}`, notYet, withheld && `\n${withheld}`].filter((line, i) => line || i === 1).join('\n'),
+      choices: { list: { label: 'Choose a file', sections: [{ title: 'Photos and forms', rows }] } },
+    };
+  }
+
+  const usable = await Promise.all(files.slice(0, MAX_FILES).map((file) => whatsapp.canSendFile(file.key)));
+  const sending = files.slice(0, MAX_FILES).filter((_, i) => usable[i]);
+  const broken = usable.filter((ok) => !ok).length;
+  const notes = [
+    notYet,
+    broken && `I could not open ${broken === 1 ? 'one file' : `${broken} files`}. Your Tylo coordinator can share ${broken === 1 ? 'it' : 'them'}.`,
+    files.length > MAX_FILES && `This camp has ${files.length} files and I sent the first ${MAX_FILES}. Your Tylo coordinator can share the rest.`,
+    withheld,
+  ].filter(Boolean);
+  return {
+    reply: notes.length ? [title, '', ...notes].join('\n') : null,
+    choices: buttons,
+    files: sending.map((file) => ({
+      key: file.key,
+      name: file.name,
+      text: [`*${file.label}*`, `${doctorOf(camp)}, ${formatWeekdayDate(campDay(camp))}`, text(camp.campId) && `Camp ID: ${text(camp.campId)}`].filter(Boolean).join('\n'),
+    })),
   };
 }
 
@@ -280,7 +348,7 @@ async function summaryText(person, input, now) {
 const wantsSummary = (list) => list.some((w) => ['summary', 'monthly', 'total', 'mahina', 'mahine', 'results'].includes(w))
   || (list.includes('month') && list.some((w) => ['this', 'last', 'is', 'iss', 'pichle', 'previous'].includes(w)));
 
-/** A healthcare worker or field person who says hello sees their own coming camps, nothing else. */
+/** A Health Care Worker or field person who says hello sees their own coming camps, nothing else. */
 function workerGreeting({ name, camps }, now) {
   const coming = camps.filter((c) => c.status === 'approved' && campDay(c) >= istTodayIso(now)).slice(0, LIST_SIZE);
   return [
@@ -356,8 +424,8 @@ async function teamIsWriting(conversation, state, now) {
   return Boolean(await whatsapp.countOutbound({ conversationId: conversation._id, byTeam: true, since }));
 }
 
-/** Works out the reply. Returns { reply, state }; reply null means stay silent, and the team is alerted instead. */
-async function respond({ input, choice, pressed, phoneE164, person, contact, conversation, camp: quoted, now }) {
+/** Works out the answer: { reply, files, state }. With neither a reply nor files Zen stays silent, and the team is alerted instead. */
+async function respond({ input, choice, pressed, phoneE164, person, contact, conversation, camp: quoted, patientFormsAllowed, now }) {
   const word = plain(input);
   const list = wordsOf(input);
   const greeting = isGreeting(list);
@@ -398,21 +466,34 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   }
   const pressedPerson = word === '0' || (pressed && wantsPerson);
   const tappedSummary = choice === TAP.summary;
-  if (!greeting && !tappedCamp && !pressedPerson && !tappedSummary) {
+  const [tappedKinds, tappedFilesOf] = choice.startsWith(TAP.files) ? choice.slice(TAP.files.length).split(':') : [];
+  if (!greeting && !tappedCamp && !pressedPerson && !tappedSummary && !tappedFilesOf) {
     if (waiting) return { reply: null };
     if (await teamIsWriting(conversation, state, now)) return { reply: null };
   }
 
   const all = await campsFor(person, SEARCH_DAYS, now);
   const byId = new Map(all.map((camp) => [String(camp._id), camp]));
-  const showCamp = (camp) => ({ reply: campDetailsText(camp), choices: { buttons: [MY_CAMPS, askCoordinator(camp)] }, state: { ...active, campId: String(camp._id), at } });
+  const { want, ...kept } = active; // want: the files asked for before the camp was chosen
+  const hasFiles = (camp, kinds = []) => person.fileFilters.length > 0 && !isCancelled(camp)
+    && campFiles(camp, kinds.length ? kinds : undefined).some((file) => file.kind !== 'pf' || patientFormsAllowed);
+  const showCamp = (camp) => ({
+    reply: campDetailsText(camp),
+    choices: { buttons: [...(hasFiles(camp) ? [{ id: fileTap(camp), title: 'Photos and forms' }] : []), MY_CAMPS, askCoordinator(camp)] },
+    state: { ...kept, campId: String(camp._id), at },
+  });
   const showList = (heading, camps) => ({
     reply: listText(heading, camps, now), choices: listChoices(camps, now, { summary: person.summaryFilters?.length > 0 }), state: { list: camps.slice(0, LIST_SIZE).map((c) => String(c._id)), at },
   });
+  const showFiles = async (camp, { kinds, menu }) => ({
+    ...await campFilesAnswer({ person, camp, kinds, menu, patientFormsAllowed, now }), state: { ...kept, campId: String(camp._id), at },
+  });
+  const gone = { reply: 'That camp is no longer in your list.', choices: BOTH, state: { ...active, at } };
 
-  if (tappedCamp) {
-    const camp = byId.get(tappedCamp);
-    return camp ? showCamp(camp) : { reply: 'That camp is no longer in your list.', choices: BOTH, state: { ...active, at } };
+  if (tappedCamp) return byId.has(tappedCamp) ? showCamp(byId.get(tappedCamp)) : gone;
+  if (tappedFilesOf) {
+    const kinds = tappedKinds.split('-').filter((kind) => Object.hasOwn(FILE_KINDS, kind));
+    return byId.has(tappedFilesOf) ? showFiles(byId.get(tappedFilesOf), { kinds, menu: !kinds.length }) : gone;
   }
 
   if (person.summaryFilters?.length && (tappedSummary || (!wantsPerson && wantsSummary(list)))) {
@@ -441,8 +522,27 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
 
   if (/^\d{1,2}$/.test(word) && active.list) {
     const camp = byId.get(active.list[Number(word) - 1]);
-    if (camp) return showCamp(camp);
+    if (camp) return want ? showFiles(camp, want) : showCamp(camp);
     return { reply: `Please reply with a number from 1 to ${active.list.length}.`, choices: BOTH, state: { ...active, at } };
+  }
+
+  const asked = greeting ? null : askedFiles(word);
+  if (asked) {
+    const found = searchCamps(all, asked.rest, now);
+    if (found && !found.length) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.`, choices: BOTH, state: { ...active, at } };
+    const today = all.filter((c) => campDay(c) === istTodayIso(now));
+    const about = found ? found.length === 1 && found[0]
+      : (quoted && byId.get(String(quoted._id))) || byId.get(active.campId) || (today.length === 1 && today[0]);
+    if (about) return showFiles(about, asked);
+    const { kinds, menu } = asked;
+    if (kinds.join() === 'pf' && !patientFormsAllowed) return { reply: PATIENT_FORMS_WITHHELD, choices: BOTH, state: { ...active, at } };
+    const past = (found || all).filter((c) => hasFiles(c, kinds)).reverse(); // newest first
+    if (!past.length) return { reply: `I found no camp with ${kinds.length ? `a ${kindNames(kinds).replace(/, (?=[^,]*$)/, ' or ')}` : 'photos or forms'} yet.`, choices: BOTH, state: { ...active, at } };
+    return {
+      reply: listText(['*Which Camp?*'], past, now, 'to get its photos and forms'),
+      choices: listChoices(past, now, { idFor: (c) => fileTap(c, menu ? ['menu'] : kinds) }),
+      state: { list: past.slice(0, LIST_SIZE).map((c) => String(c._id)), want: { kinds, menu }, at },
+    };
   }
 
   if (!greeting) {
@@ -507,27 +607,28 @@ export async function handleWhatsAppReply({ sendingOn, contextWamid, senderName,
   return 'team_alerted';
 }
 
-async function answerOnWhatsApp({ wamid, at, type, input: typed, choice = '', phoneE164, person, contact, waContactId, conversation, camp }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
+async function answerOnWhatsApp({ wamid, at, type, input: typed, choice = '', phoneE164, person, contact, waContactId, conversation, camp, patientFormsAllowed = false }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
   if (!enabled || !WRITTEN.has(type) || now.getTime() - Date.parse(at) > LATE_MS) return 'ignored';
   const recent = await whatsapp.countOutbound({
     conversationId: conversation._id, sourceModule: SOURCE_MODULE, since: new Date(now.getTime() - 60 * MINUTE).toISOString(),
   });
   if (recent >= MAX_REPLIES_PER_HOUR) return 'limited';
   const input = choice === TAP.menu ? 'menu' : typed;
-  const { reply, state, choices, askNumber = false } = await respond({ input, choice, pressed: type !== 'text', phoneE164, person, contact, conversation, camp, now });
-  if (!reply) return 'silent';
-  await whatsapp.sendMessage({
+  const { reply, files = [], state, choices, askNumber = false } = await respond({
+    input, choice, pressed: type !== 'text', phoneE164, person, contact, conversation, camp, patientFormsAllowed, now,
+  });
+  if (!reply && !files.length) return 'silent';
+  const send = (key, message) => whatsapp.sendMessage({
     actor: { type: 'system' },
-    idempotencyKey: `reply:${wamid}`,
+    idempotencyKey: `${key}:${wamid}`,
     to: { waContactId },
-    type: 'text',
     purpose: 'service',
-    text: reply,
-    askNumber,
-    choices,
     sourceModule: SOURCE_MODULE,
     sourceRef: conversation._id,
+    ...message,
   });
+  for (const [i, { key, name, text: caption }] of files.entries()) await send(`file${i}`, { type: 'file', file: { key, name }, text: caption });
+  if (reply) await send('reply', { type: 'text', text: reply, askNumber, choices });
   if (state) await whatsapp.saveAssistantState(conversation._id, state);
   return 'replied';
 }

@@ -139,6 +139,8 @@ export const env = {
   weatherAlertsEnabled: String(process.env.WEATHER_ALERTS_ENABLED || 'false').toLowerCase() === 'true',
   /** WhatsApp camp details and reminders to the assigned HCW. Off until switched on at the server. */
   campWhatsAppEnabled: String(process.env.CAMP_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
+  /** Birthday card on WhatsApp to people who agreed to greetings. Off until switched on at the server. */
+  birthdayWhatsAppEnabled: String(process.env.BIRTHDAY_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
   /** Zen answers clients' field persons on WhatsApp about their own camps. Off until switched on. */
   zenWhatsAppEnabled: String(process.env.ZEN_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
   /** Safety cap on WeatherAPI calls per day (IST), across forecasts and sweeps. */

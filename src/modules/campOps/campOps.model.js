@@ -326,6 +326,10 @@ export const CampOpsClientMaster = defineCollection('camp_ops_client_masters', {
   formMasterId: null,
   /** Optional Form Master format used for this program's HCW Activity Form. */
   activityFormMasterId: null,
+  /** HCW Activity Link: doctor/FMR consent, patient entry and patient consent. Off by default. */
+  digitalConsent: false,
+  /** Copy of each patient's test report: 'off' | 'optional' | 'required'. Used with digitalConsent. */
+  testReport: 'optional',
   /**
    * Public New Camp Request form token.
    * Stored so Copy can reuse the same final program link until it is deliberately replaced.
@@ -406,6 +410,68 @@ export const CampOpsParserAudit = defineCollection('camp_ops_parser_audit', {
   timestamp: '',
   actorId: null,
   actorEmail: '',
+});
+
+/** Consent of a doctor, FMR or patient, given on their own phone or on signed paper. */
+export const CampOpsConsent = defineCollection('camp_ops_consents', {
+  campRefId: null,
+  campId: '',
+  role: '', // doctor | fmr | patient
+  name: '',
+  patientId: null,
+  familyPhone: false,
+  mobileMasked: '',
+  /** AES-GCM sealed number, needed only to send the link again. */
+  mobileSealed: '',
+  status: 'sent',
+  tokenHash: '',
+  /** Each send makes a new link and a new code. */
+  round: 0,
+  attempts: 0,
+  lastSentAt: null,
+  messageId: '',
+  sendError: '',
+  textVersion: '',
+  textShown: null,
+  answeredAt: null,
+  answeredFrom: null,
+  agreedAt: null,
+  completedAt: null,
+  paperReason: '',
+  /** Doctor only: the camp's state, kept with the name, sealed number and date of consent. */
+  state: '',
+  /** Yearly consent (doctor only): whose it is, for which client, and until when. */
+  clientId: '',
+  personKey: '',
+  validUntil: null,
+  withdrawnAt: null,
+  /** Set when this camp uses a yearly consent given earlier. */
+  reusedFromId: null,
+  reusedFromCampId: '',
+});
+
+/** The test fields and report rule a camp started with, so later edits never change a running camp. */
+export const CampOpsPatientForm = defineCollection('camp_ops_patient_forms', {
+  campRefId: null,
+  campId: '',
+  testFields: [],
+  testReport: 'optional',
+  startedAt: null,
+});
+
+/** One tested patient of a camp. No name is kept; consent holds the (sealed) phone number. */
+export const CampOpsCampPatient = defineCollection('camp_ops_patients', {
+  ...softDelete,
+  campRefId: null,
+  campId: '',
+  serial: 0,
+  age: null,
+  gender: '',
+  tests: [],
+  testedAt: null,
+  /** Private photo or PDF of the test report: { url, mimeType, uploadedAt } */
+  report: null,
+  consentId: null,
 });
 
 /** Hashed secure link for field Camp Execution capture (not Mark Complete). */

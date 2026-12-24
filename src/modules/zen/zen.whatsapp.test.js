@@ -80,7 +80,7 @@ test('a field person says Hi, picks a camp and asks about others', (t) => bothBa
   assert.doesNotMatch(list, /Kulkarni|Secret/);
 
   const rao = await say(TERRITORY, '1');
-  assert.match(rao, /^\*Dr\. Rao\*\n\*Status:\* Healthcare worker has reached\n\*Clinic Date:\* .+\n\*Clinic Timing:\* 10:00 AM\n\*Clinic Address:\* 12 MG Road\n\*HCW Name:\* Asha Patil\n\*HCW Number:\* 9876543210\n\*GPS Selfie:\* Received at 10:02 AM\n\*In Time:\* 10:02 AM\n\*Camp ID:\* BMD-0101$/);
+  assert.match(rao, /^\*Dr\. Rao\*\n\*Status:\* Health Care Worker has reached\n\*Clinic Date:\* .+\n\*Clinic Timing:\* 10:00 AM\n\*Clinic Address:\* 12 MG Road\n\*HCW Name:\* Asha Patil\n\*HCW Number:\* 9876543210\n\*GPS Selfie:\* Received at 10:02 AM\n\*In Time:\* 10:02 AM\n\*Camp ID:\* BMD-0101$/);
   assert.match(await say(TERRITORY, '2'), /being arranged[\s\S]*\*HCW Name:\* Not assigned yet\n/);
   assert.match(await say(TERRITORY, 'has selfie come?'), /BMD-0102/, 'the camp just viewed');
   assert.match(await say(TERRITORY, 'What is the status for Dr Iyer?'), /GPS Selfie:\* Not received yet[\s\S]*BMD-0103/);
@@ -257,7 +257,7 @@ test('a waiting person is marked until a colleague replies, and Zen leaves blue 
 const WORKER = '9876543210';
 const userId = async (email) => String((await User.findOne({ email }))._id);
 
-test('a healthcare worker reply reaches the camp coordinator, and they are told so once', async () => {
+test('a Health Care Worker reply reaches the camp coordinator, and they are told so once', async () => {
   await world();
   assert.match(await say(WORKER, 'Hi'), /Hello Asha Patil[\s\S]*Today, 10:00 AM, Dr\. Rao[\s\S]*pass it to your coordinator/);
   assert.equal((await alerts()).length, 0, 'a greeting needs nobody');
@@ -265,7 +265,7 @@ test('a healthcare worker reply reaches the camp coordinator, and they are told 
   const [note, ...rest] = await alerts();
   assert.equal(rest.length, 0, 'only the coordinator, not the whole desk');
   assert.equal(String(note.userId), await userId('coord@tylo.test'));
-  assert.match(`${note.title} ${note.body}`, /Asha Patil \(healthcare worker\).*"I cannot come today, fever" About Dr\. Rao.*call \+919876543210/);
+  assert.match(`${note.title} ${note.body}`, /Asha Patil \(Health Care Worker\).*"I cannot come today, fever" About Dr\. Rao.*call \+919876543210/);
   assert.equal(await say(WORKER, 'Please send someone else'), null, 'already told');
   assert.match((await alerts())[0].body, /send someone else/, 'but the coordinator still hears about it');
   assert.match(await say(WORKER, '', { extra: { type: 'button', button: { text: 'Cannot attend' } } }), /passed your message/, 'a pressed button is always answered');

@@ -63,6 +63,24 @@ import {
   mergeProviderEmployee,
   normalizeImportEmployee,
 } from './contact.excel.js';
+import {
+  addWorker,
+  buildDirectoryRows,
+  filterDirectoryRows,
+  findWorkerRow,
+  keepWorkerRecord,
+  removeWorker,
+  sortDirectoryRows,
+  updateWorker,
+  withProviderLock,
+  workerDeletionCheck,
+  workerIdOf,
+  workerIndex,
+  workerRowId,
+} from './contactWorkers.js';
+import { applyPersonalDetails, readPersonalDetails } from '../common/personalDetails.js';
+import { createWorkerPlaceReader, readImportDate } from './contactImportDetails.js';
+import { requireDeletionReason } from '../deletion/deletionRemark.js';
 
 const contactUploadRoot = uploadDir('contacts');
 
@@ -83,7 +101,7 @@ const canReadContacts = requirePermission(
 );
 // Super Admin-only safeguard views (deleted list, deletion check) are gated by
 // requireDeleteAccess on the route itself, not by the general read permission.
-const SUPER_ADMIN_READ_PATHS = [/^\/deleted\/?$/, /^\/[^/]+\/deletion-check\/?$/];
+const SUPER_ADMIN_READ_PATHS = [/^\/deleted\/?$/, /^\/[^/]+(\/workers\/[^/]+)?\/deletion-check\/?$/];
 router.use((req, res, next) => {
   if (req.method !== 'GET') return next();
   if (SUPER_ADMIN_READ_PATHS.some((re) => re.test(req.path))) return next();
@@ -103,7 +121,7 @@ async function validateServiceProviderLink(payload, contactId = null) {
   }
   if (!isServiceProviderContact(provider)) {
     throw new AppError(
-      'Linked service provider must be a Healthcare Worker with Resource Type Service Provider',
+      'Linked service provider must be a Healthcare Worker with Association set to Service Provider',
       400,
       'VALIDATION_ERROR'
     );
@@ -172,6 +190,12 @@ function sheetRows(buffer) {
   return parseSheetRows(buffer);
 }
 
+/** The value as Excel gave it, so a real date is not turned into text first. */
+function rawCell(row, name) {
+  const key = Object.keys(row).find((k) => k.trim().toLowerCase() === name.toLowerCase());
+  return key ? row[key] : '';
+}
+
 function cell(row, names) {
   for (const n of names) {
     if (row[n] !== undefined && String(row[n]).trim() !== '') return String(row[n]).trim();
@@ -236,6 +260,20 @@ function applyAssignProfessionFilter(filter, professionQuery = '', opts = {}) {
 }
 
 /** Distinct non-empty geo labels from Contact Directory (case-preserved first seen). */
+/** Providers whose own place, or that of one of their people, matches; the screen then picks the people. */
+function providerOrPeopleIn(field, pattern) {
+  return { $or: [{ [field]: pattern }, { [`providerEmployees.${field}`]: pattern }] };
+}
+
+function distinctLabels(values) {
+  const byKey = new Map();
+  for (const value of values) {
+    const label = String(value || '').trim();
+    if (label && !byKey.has(label.toLowerCase())) byKey.set(label.toLowerCase(), label);
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+}
+
 async function distinctContactGeoLabels(filter, field) {
   const rows = await Contact.aggregate([
     { $match: filter },
@@ -312,11 +350,21 @@ router.get(
       filter.resourceType = resourceType;
     }
 
-    // Soft profession match for facets so state list is not empty when roles differ slightly.
-    // Service Provider agencies rarely store Profession — skip role filter so their states appear.
-    if (resourceType !== 'Service Provider') {
-      applyAssignProfessionFilter(filter, profession, { includeBlank: true });
+    if (resourceType === 'Service Provider') {
+      // The people, each with their own state and city, not the agencies they come through.
+      const people = buildDirectoryRows(await Contact.find(filter).select('name contact mobile city district state contactCategory resourceType serviceProviderContactId providerEmployees'))
+        .filter((row) => row.rowType === 'worker' || row.serviceProviderContactId);
+      const inState = people.filter((row) => String(row.state || '').trim().toLowerCase() === state.toLowerCase());
+      res.set('Cache-Control', 'private, no-store');
+      return res.json({
+        data: state
+          ? { states: [], cities: distinctLabels(inState.map((row) => row.city)) }
+          : { states: distinctLabels(people.map((row) => row.state)), cities: [] },
+      });
     }
+
+    // Soft profession match for facets so state list is not empty when roles differ slightly.
+    applyAssignProfessionFilter(filter, profession, { includeBlank: true });
 
     if (state) {
       const escaped = state.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -328,7 +376,7 @@ router.get(
 
     let states = await distinctContactGeoLabels(filter, 'state');
     // Fallback: if role filter yields nothing, still show states for the resource type.
-    if (!states.length && profession && resourceType !== 'Service Provider') {
+    if (!states.length && profession) {
       const loose = {
         isDeleted: false,
         contactCategory: 'Healthcare Worker',
@@ -390,20 +438,27 @@ router.get(
         { 'providerEmployees.mobile': phoneQ },
       ];
     }
+    const wantsProviders = String(req.query.resourceType || '').trim() === 'Service Provider';
+    const placeFilters = [];
     if (req.query.state) {
       const state = String(req.query.state).trim();
       if (state) {
         const escaped = state.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        filter.state = new RegExp(`^\\s*${escaped}\\s*$`, 'i');
+        const pattern = new RegExp(`^\\s*${escaped}\\s*$`, 'i');
+        if (wantsProviders) placeFilters.push(providerOrPeopleIn('state', pattern));
+        else filter.state = pattern;
       }
     }
     if (req.query.city) {
       const city = String(req.query.city).trim();
       if (city) {
         const escaped = city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        filter.city = new RegExp(`^\\s*${escaped}\\s*$`, 'i');
+        const pattern = new RegExp(`^\\s*${escaped}\\s*$`, 'i');
+        if (wantsProviders) placeFilters.push(providerOrPeopleIn('city', pattern));
+        else filter.city = pattern;
       }
     }
+    if (placeFilters.length) filter.$and = placeFilters;
     if (req.query.profession) {
       const rt = String(req.query.resourceType || '').trim();
       // Service Provider agencies rarely store Profession on the org row — roles live on
@@ -443,7 +498,12 @@ router.get(
     // profession/state regex) so free-tier requests finish before the connection drops.
     if (assignLight) {
       const rawData = await query;
-      const data = await enrichContactsWithProviders(rawData, { signKyc: false });
+      const data = (await enrichContactsWithProviders(rawData, { signKyc: false })).map((row) => (
+        // Choosing someone for a camp never needs their date of birth.
+        row.providerEmployees?.length
+          ? { ...row, providerEmployees: row.providerEmployees.map(({ dateOfBirth: _dob, ...emp }) => emp) }
+          : row
+      ));
       const hasMore = data.length >= limit;
       const total = skip + data.length + (hasMore ? 1 : 0);
       res.set('Cache-Control', 'private, no-store');
@@ -455,6 +515,41 @@ router.get(
     ]);
     const data = await enrichContactsWithProviders(rawData, { signKyc: true });
     res.json(paginated(data, total, page, limit));
+  })
+);
+
+/** Contact Directory screen: one row per person, including those who work through a provider. */
+router.get(
+  '/directory',
+  asyncHandler(async (req, res) => {
+    const { page, limit, skip } = parsePagination(req.query, { maxLimit: 100 });
+    const q = String(req.query.q || '').trim();
+    const rows = sortDirectoryRows(filterDirectoryRows(
+      buildDirectoryRows(await Contact.find({ isDeleted: false })),
+      {
+        textPattern: q ? new RegExp(escapeRegex(q), 'i') : null,
+        phonePattern: q ? phoneSearchPattern(q) : null,
+        category: String(req.query.contactCategory || '').trim(),
+        providers: String(req.query.providers || '') === '1',
+        providerId: String(req.query.providerId || '').trim(),
+      },
+    ));
+    const data = rows.slice(skip, skip + limit).map((row) => withSignedContactKyc(row));
+    res.set('Cache-Control', 'private, no-store');
+    res.json(paginated(data, rows.length, page, limit));
+  })
+);
+
+/** Names of all Service Providers, to choose who a new worker comes through. */
+router.get(
+  '/providers',
+  asyncHandler(async (_req, res) => {
+    const rows = await Contact.find({
+      isDeleted: false,
+      contactCategory: 'Healthcare Worker',
+      resourceType: 'Service Provider',
+    }).sort('name');
+    res.json({ data: rows.map((row) => ({ _id: row._id, name: row.name || '' })) });
   })
 );
 
@@ -578,6 +673,11 @@ router.get(
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
+    if (String(req.params.id).startsWith('spe:')) {
+      const worker = await findWorkerRow(req.params.id);
+      if (!worker) throw new AppError('Contact not found', 404);
+      return res.json({ data: withSignedContactKyc(worker) });
+    }
     const contact = await Contact.findOne({ _id: req.params.id, isDeleted: false });
     if (!contact) throw new AppError('Contact not found', 404);
     const [enriched] = await enrichContactsWithProviders([contact]);
@@ -600,6 +700,7 @@ router.post(
     if (payload.contact && !isSinglePhone(payload.contact)) {
       throw new AppError(ONE_PHONE_MESSAGE, 400, 'VALIDATION_ERROR');
     }
+    Object.assign(payload, readPersonalDetails(req.body));
     await validateServiceProviderLink(payload);
     const { contact, created, reused } = await resolveOrCreateContact(payload, req.user._id);
 
@@ -783,6 +884,10 @@ router.patch(
       delete payload.providerEmployees;
     }
 
+    if (Array.isArray(payload.providerEmployees)) {
+      payload.providerEmployees = keepWorkerRecord(payload.providerEmployees, contact.providerEmployees);
+    }
+
     // A name correction can also update the copies of this name on camps, assets and requests.
     // The person saving must choose first (updateLinkedRecords true / false) when any exist.
     const previousName = String(contact.name || '').trim();
@@ -803,6 +908,7 @@ router.patch(
     }
 
     assignPreservingExisting(contact, payload, clearKeys.length ? { clearKeys } : undefined);
+    applyPersonalDetails(contact, req.body);
     contact.updatedBy = req.user._id;
     let renameResult = null;
     if (renaming && wantsLinked !== false) {
@@ -819,6 +925,62 @@ router.patch(
     }
     const linked = renameSummary(renameResult);
     res.json({ data: withSignedContactKyc(contact), ...(linked?.total || linked?.failed ? { meta: { renamePropagation: linked } } : {}) });
+  })
+);
+
+function auditWorker(req, action, providerId, before, after, reason) {
+  return writeAudit({
+    actorId: req.user._id,
+    actorEmail: req.user.email,
+    action,
+    entityType: 'Contact',
+    entityId: providerId,
+    before,
+    after,
+    requestId: req.requestId,
+    ...(reason ? { reason } : {}),
+  });
+}
+
+/** Add, correct or remove one person who works through a provider; the others are untouched. */
+router.post(
+  '/:id/workers',
+  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  asyncHandler(async (req, res) => {
+    const { worker, restored } = await addWorker(req.params.id, req.body || {}, req.user._id);
+    await auditWorker(req, 'CONTACT.WORKER_ADD', req.params.id, null, worker);
+    res.status(201).json({ data: { _id: workerRowId(req.params.id, worker), workerId: workerIdOf(worker), ...worker }, meta: { restored } });
+  })
+);
+
+router.patch(
+  '/:id/workers/:workerId',
+  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  asyncHandler(async (req, res) => {
+    const { worker, before } = await updateWorker(req.params.id, req.params.workerId, req.body || {}, req.user._id);
+    await auditWorker(req, 'CONTACT.WORKER_UPDATE', req.params.id, before, worker);
+    res.json({ data: { _id: workerRowId(req.params.id, worker), workerId: workerIdOf(worker), ...worker } });
+  })
+);
+
+router.get(
+  '/:id/workers/:workerId/deletion-check',
+  requireDeleteAccess,
+  asyncHandler(async (req, res) => {
+    res.json({ data: await workerDeletionCheck(req.params.id, req.params.workerId) });
+  })
+);
+
+router.post(
+  '/:id/workers/:workerId/delete',
+  requireDeleteAccess,
+  asyncHandler(async (req, res) => {
+    const reason = requireDeletionReason(req);
+    const { employee } = await removeWorker(req.params.id, req.params.workerId, {
+      actor: req.user, reason, requestId: req.requestId,
+    });
+    await auditWorker(req, 'CONTACT.WORKER_REMOVE', req.params.id, employee, null, reason);
+    res.json({ data: { ok: true } });
   })
 );
 
@@ -841,13 +1003,13 @@ router.post(
     }
     if (!req.file) throw new AppError('Select a file to upload', 400, 'VALIDATION_ERROR');
 
-    const contact = await Contact.findOne({ _id: req.params.id, isDeleted: false });
+    let contact = await Contact.findOne({ _id: req.params.id, isDeleted: false });
     if (!contact) throw new AppError('Contact not found', 404, 'NOT_FOUND');
     if (contact.contactCategory === 'Client') {
       throw new AppError('KYC documents are not applicable for Client contacts', 400, 'VALIDATION_ERROR');
     }
 
-    const before = contact.toObject();
+    let before = contact.toObject();
     // Finalize (image→webp / dedupe) BEFORE persisting the URL — ensureUploadCommit
     // runs on res.json and would otherwise rename the file after we saved the old path.
     await finalizeRequestUploads(req);
@@ -868,25 +1030,26 @@ router.post(
       if (!employeeId) {
         throw new AppError('employeeId is required for employee document uploads', 400, 'VALIDATION_ERROR');
       }
-      const employees = Array.isArray(contact.providerEmployees)
-        ? contact.providerEmployees.map((row) => ({ ...row }))
-        : [];
-      const idx = employees.findIndex((row) => String(row.id || '') === employeeId);
-      if (idx < 0) {
-        throw new AppError('Employee not found on this Service Provider', 404, 'NOT_FOUND');
-      }
-      employees[idx] = {
-        ...employees[idx],
-        educationalQualificationUrl: storedPath,
-      };
-      contact.providerEmployees = employees;
+      // Read the provider again: storing the file takes a moment and others may have saved meanwhile.
+      await withProviderLock(contact._id, async () => {
+        contact = await Contact.findOne({ _id: req.params.id, isDeleted: false });
+        const idx = contact ? workerIndex(contact, employeeId) : -1;
+        if (idx < 0) {
+          throw new AppError('Employee not found on this Service Provider', 404, 'NOT_FOUND');
+        }
+        before = contact.toObject();
+        contact.providerEmployees = contact.providerEmployees.map((row, i) => (
+          i === idx ? { ...row, id: employeeId, educationalQualificationUrl: storedPath } : row
+        ));
+        contact.updatedBy = req.user._id;
+        await contact.save();
+      });
       uploadedEmployeeId = employeeId;
     } else {
       contact[field] = storedPath;
+      contact.updatedBy = req.user._id;
+      await contact.save();
     }
-
-    contact.updatedBy = req.user._id;
-    await contact.save();
 
     await writeAudit({
       actorId: req.user._id,
@@ -935,6 +1098,7 @@ router.post(
     let classificationPreserved = 0;
     const seenEmails = new Set();
     const seenPhones = new Set();
+    const readWorkerPlace = createWorkerPlaceReader();
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -959,7 +1123,7 @@ router.post(
             name: fullName,
             email: cell(row, ['Email ID', 'Email', 'email']),
             contactCategory: categoryHint,
-            resourceType: cell(row, ['Resource Type', 'ResourceType', 'resourceType']),
+            resourceType: cell(row, ['Association', 'Associated As', 'Resource Type', 'ResourceType', 'resourceType']),
             profession: cell(row, ['Profession / Role', 'Profession', 'profession']),
             // Client form requires Organization Name; sample correlates it from Full Name when omitted.
             organization:
@@ -1032,6 +1196,17 @@ router.post(
             'employeeProfession',
           ]),
         });
+        const dateOfBirth = readImportDate(rawCell(row, 'Date of Birth'), 'Date of Birth');
+        if (dateOfBirth) payload.dateOfBirth = dateOfBirth;
+        if (importEmployee) {
+          Object.assign(importEmployee, await readWorkerPlace({
+            pinCode: cell(row, ['Employee PIN Code']),
+            city: cell(row, ['Employee City']),
+            state: cell(row, ['Employee State']),
+          }));
+          const born = readImportDate(rawCell(row, 'Employee Date of Birth'), 'Employee Date of Birth');
+          if (born) importEmployee.dateOfBirth = born;
+        }
         if (payload.contact && !isSinglePhone(payload.contact)) {
           errors.push({ row: rowNum, field: 'Contact Number', message: ONE_PHONE_MESSAGE });
           continue;
@@ -1098,7 +1273,7 @@ router.post(
           if (isServiceProviderContact(payload) && !existing) {
             errors.push({
               row: rowNum,
-              field: 'Resource Type',
+              field: 'Association',
               message:
                 'Service Provider agencies can only be created in the Directory Record form. '
                 + 'After the agency exists, use Excel to add employees under it '
@@ -1113,7 +1288,7 @@ router.post(
           ) {
             errors.push({
               row: rowNum,
-              field: 'Resource Type',
+              field: 'Association',
               message:
                 `Matched existing contact “${existing.name || existing.email || existing._id}” `
                 + 'which is not a Service Provider agency. Create the agency in the form first.',
@@ -1150,7 +1325,7 @@ router.post(
                 message:
                   `Matched existing contact “${existing.name || existing.email || existing._id}” `
                   + `(${existing.contactCategory || '—'}/${existing.resourceType || '—'}). `
-                  + 'Category, resource type, and employee roster were left unchanged; other fields were updated.',
+                  + 'Category, Association and employee roster were left unchanged; other fields were updated.',
                 code: 'CLASSIFICATION_PRESERVED',
               });
             }
@@ -1187,7 +1362,7 @@ router.post(
             if (!existingSp) {
               errors.push({
                 row: rowNum,
-                field: 'Resource Type',
+                field: 'Association',
                 message:
                   'Service Provider agencies can only be created in the Directory Record form. '
                   + 'After the agency exists, use Excel to add employees under it.',

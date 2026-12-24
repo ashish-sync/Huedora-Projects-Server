@@ -1,10 +1,12 @@
 import fs from 'fs';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import multer from 'multer';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { asyncHandler, AppError } from '../../utils/helpers.js';
 import { writeAudit } from '../../utils/audit.js';
+import { getConsumablesCompletionBlockers } from './campConsumables.js';
 import { uploadDir } from '../../config/paths.js';
 import { requireSafeUploads, UPLOAD_RULES } from '../../utils/rejectUnsafeUpload.js';
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
@@ -23,11 +25,15 @@ import {
   executorSubmitBlockers,
   EXECUTION_DOC_TYPES,
   loadMappedConsumables,
+  onlyMappedConsumables,
   publicExecutionContext,
   resolveExecutionInvite,
 } from './campExecute.service.js';
 import { isGpsSelfieDocType, normalizeExecutionDocType } from './campOps.lifecycle.js';
 import { recordSelfieReceipt } from './campAccountability.js';
+import { registerFieldConsentRoutes } from './campConsent.routes.js';
+import { consentConfigForCamp, keepPatientForm } from './campPatientForm.js';
+import { consentSubmitBlockers, fieldConsentContext, syncPatientCount } from './campConsent.service.js';
 
 const router = Router();
 const campUploadRoot = uploadDir('camp-ops');
@@ -42,6 +48,24 @@ const campDocUpload = multer({
     const mime = String(file.mimetype || '').toLowerCase();
     const allowed = mime.startsWith('image/') || mime === 'application/pdf';
     cb(allowed ? null : new Error('Execution documents must be PDF or image (max 10 MB)'), allowed);
+  },
+});
+
+/** Patient test reports: own folder, random names, no original file name kept. */
+const patientReportUpload = multer({
+  storage: createUploadStorage({
+    destination: (_req, _file, cb) => cb(null, uploadDir('patient-reports')),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 6);
+      file.originalname = `test-report${ext}`;
+      cb(null, `${randomUUID()}${ext}`);
+    },
+  }),
+  limits: { fileSize: CAMP_DOC_MAX_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const mime = String(file.mimetype || '').toLowerCase();
+    const allowed = mime.startsWith('image/') || mime === 'application/pdf';
+    cb(allowed ? null : new AppError('The test report must be a photo or PDF (max 10 MB)', 400, 'VALIDATION_ERROR'), allowed);
   },
 });
 
@@ -62,6 +86,32 @@ function withSignedDocs(context) {
       url: doc.url ? toSignedUploadUrl(doc.url) : '',
     })),
   };
+}
+
+async function sendContext(res, invite, camp) {
+  const fieldConsent = await fieldConsentContext(camp);
+  const mapped = await loadMappedConsumables(camp, { ownOnly: fieldConsent.enabled });
+  const context = withSignedDocs(publicExecutionContext(invite, camp, mapped));
+  // A submitted form is shown exactly as it was sent.
+  if (fieldConsent.enabled && !context.invite.locked) {
+    context.form.consumablesUsed = onlyMappedConsumables(context.form.consumablesUsed, mapped);
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json({ data: { ...context, fieldConsent } });
+}
+
+/** Typed form values. With patient entry on, patients are counted and only mapped consumables are kept. */
+async function applyFormValues(camp, input = {}) {
+  await keepPatientForm(camp);
+  const { enabled } = await consentConfigForCamp(camp);
+  if (!enabled) return applyExecutorDraft(camp, input);
+  const { patientsScreened, actualPatients, patientsCount, ...rest } = input;
+  if (rest.consumablesUsed !== undefined) {
+    rest.consumablesUsed = onlyMappedConsumables(rest.consumablesUsed, await loadMappedConsumables(camp, { ownOnly: true }));
+  }
+  applyExecutorDraft(camp, rest);
+  await syncPatientCount(camp);
+  return camp;
 }
 
 function isOwnedExecutionDocName(existing, storedName) {
@@ -170,8 +220,7 @@ router.get(
   linkLimiter,
   asyncHandler(async (req, res) => {
     const { invite, camp } = await resolveExecutionInvite(req.params.token);
-    const mapped = await loadMappedConsumables(camp);
-    res.json({ data: withSignedDocs(publicExecutionContext(invite, camp, mapped)) });
+    await sendContext(res, invite, camp);
   }),
 );
 
@@ -182,7 +231,7 @@ router.put(
     const { invite, camp } = await resolveExecutionInvite(req.params.token);
     await assertInviteEditable(invite, camp);
     const before = camp.toObject();
-    applyExecutorDraft(camp, req.body || {});
+    await applyFormValues(camp, req.body || {});
     await camp.save();
     invite.lastDraftAt = new Date().toISOString();
     await invite.save();
@@ -196,8 +245,7 @@ router.put(
       requestId: req.correlationId,
       actorType: 'SYSTEM',
     });
-    const mapped = await loadMappedConsumables(camp);
-    res.json({ data: withSignedDocs(publicExecutionContext(invite, camp, mapped)) });
+    await sendContext(res, invite, camp);
   }),
 );
 
@@ -249,6 +297,7 @@ router.post(
       );
     }
 
+    await keepPatientForm(camp);
     const before = camp.toObject();
     await appendExecutionDocs(camp, { files, docType, docNote });
     recordSelfieReceipt(camp, {
@@ -271,8 +320,7 @@ router.post(
       requestId: req.correlationId,
       actorType: 'SYSTEM',
     });
-    const mapped = await loadMappedConsumables(camp);
-    res.json({ data: withSignedDocs(publicExecutionContext(invite, camp, mapped)) });
+    await sendContext(res, invite, camp);
   }),
 );
 
@@ -314,8 +362,7 @@ router.delete(
       requestId: req.correlationId,
       actorType: 'SYSTEM',
     });
-    const mapped = await loadMappedConsumables(camp);
-    res.json({ data: withSignedDocs(publicExecutionContext(invite, camp, mapped)) });
+    await sendContext(res, invite, camp);
   }),
 );
 
@@ -327,9 +374,15 @@ router.post(
     await assertInviteEditable(invite, camp);
 
     // Apply any final draft fields in the same request.
-    applyExecutorDraft(camp, req.body || {});
-    const mapped = await loadMappedConsumables(camp);
-    const blockers = executorSubmitBlockers(camp, mapped);
+    await applyFormValues(camp, req.body || {});
+    const consent = await fieldConsentContext(camp);
+    const mapped = await loadMappedConsumables(camp, { ownOnly: consent.enabled });
+    const blockers = [
+      ...consentSubmitBlockers(consent),
+      // The six-step form lists every mapped item, so each one needs a value.
+      ...(consent.enabled ? getConsumablesCompletionBlockers(mapped, camp.consumablesUsed) : []),
+      ...executorSubmitBlockers(camp, mapped),
+    ];
     if (blockers.length) {
       throw new AppError(blockers[0], 400, 'VALIDATION_ERROR', { blockers });
     }
@@ -356,11 +409,19 @@ router.post(
       actorType: 'SYSTEM',
     });
 
-    res.json({
-      data: withSignedDocs(publicExecutionContext(invite, camp, mapped)),
-    });
+    await sendContext(res, invite, camp);
   }),
 );
+
+registerFieldConsentRoutes(router, {
+  async loadEditable(token) {
+    const { invite, camp } = await resolveExecutionInvite(token);
+    await assertInviteEditable(invite, camp);
+    return { invite, camp };
+  },
+  respond: sendContext,
+  receiveReport: [patientReportUpload.single('report'), requireSafeUploads(UPLOAD_RULES.anySafe)],
+});
 
 export { createOrRefreshExecutionInvite };
 export default router;

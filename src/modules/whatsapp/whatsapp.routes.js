@@ -92,7 +92,7 @@ router.get('/overview', canRead, wrap(async (_req, res) => {
 router.patch('/settings', canManage, wrap(async (req, res) => {
   const before = (await getOverview()).settings;
   const patch = {};
-  for (const key of ['enabled', 'defaultCountryCode', 'retentionDays', 'optOutKeywords', 'optInKeywords']) {
+  for (const key of ['enabled', 'patientFormsAllowed', 'defaultCountryCode', 'retentionDays', 'optOutKeywords', 'optInKeywords']) {
     if (req.body?.[key] !== undefined) patch[key] = req.body[key];
   }
   const saved = await updateSettings(patch, String(req.user._id));
@@ -105,6 +105,7 @@ router.patch('/settings', canManage, wrap(async (req, res) => {
     before,
     after: {
       enabled: saved.enabled,
+      patientFormsAllowed: saved.patientFormsAllowed,
       defaultCountryCode: saved.defaultCountryCode,
       retentionDays: saved.retentionDays,
       optOutKeywords: saved.optOutKeywords,

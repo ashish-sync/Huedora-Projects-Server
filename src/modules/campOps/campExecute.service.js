@@ -283,16 +283,22 @@ export async function resolveExecutionInvite(rawToken) {
   return { invite, camp };
 }
 
-export async function loadMappedConsumables(camp) {
+/** `ownOnly` (six-step form): just the camp's own programme. The older form keeps its fallback list. */
+export async function loadMappedConsumables(camp, { ownOnly = false } = {}) {
   if (!camp?.clientId) return [];
-  try {
-    return await resolveMappedConsumablesForCamp(camp.clientId, {
-      campaignType: camp.campaignType,
-      campaignName: camp.campaignName,
-    });
-  } catch {
-    return [];
-  }
+  const find = () => resolveMappedConsumablesForCamp(camp.clientId, {
+    campaignType: camp.campaignType,
+    campaignName: camp.campaignName,
+    borrow: !ownOnly,
+  });
+  // In the six-step form a failed lookup must not look like "no consumables", which would drop saved entries.
+  return ownOnly ? find() : find().catch(() => []);
+}
+
+/** Six-step form: only consumables mapped to the programme (Client Master → Commercial Configuration) count. */
+export function onlyMappedConsumables(rows, mapped = []) {
+  const ids = new Set(mapped.map((item) => String(item.productId)));
+  return (Array.isArray(rows) ? rows : []).filter((row) => ids.has(String(row?.productId || '')));
 }
 
 export async function assertInviteEditable(invite, camp) {

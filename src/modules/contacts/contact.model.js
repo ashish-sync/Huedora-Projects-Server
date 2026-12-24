@@ -61,6 +61,11 @@ export const Contact = defineCollection('contacts', {
   tyloCertifiedAt: '',
   tyloCertificateAgreementId: null,
   notes: '',
+  /** Personal details, see common/personalDetails.js. The tick means they agreed to WhatsApp greetings. */
+  dateOfBirth: '',
+  whatsappGreetings: false,
+  /** Why Tylo One took the tick off: stopped, unreachable or no_reply. */
+  greetingsPaused: '',
   district: '',
   stateId: null,
   districtId: null,
@@ -71,6 +76,8 @@ export const Contact = defineCollection('contacts', {
   serviceProviderContactId: null,
   /** Employees under a Service Provider (name, mobile, profession, campAmount) */
   providerEmployees: [],
+  /** Employees taken off the list, kept so past camps and certificates stay traceable */
+  removedProviderEmployees: [],
 });
 
 function inferCategoryFromLegacy(body, resourceTypeRaw) {
@@ -241,11 +248,11 @@ export function normalizeContactPayload(body = {}, { validate = false } = {}) {
       );
     }
     if (payload.contactCategory === 'Resource' && !payload.resourceType) {
-      throw new AppError('Resource Type is required for Resource contacts', 400, 'VALIDATION_ERROR');
+      throw new AppError('Association is required for Resource contacts', 400, 'VALIDATION_ERROR');
     }
     if (payload.contactCategory === 'Healthcare Worker' && !payload.resourceType) {
       throw new AppError(
-        'Resource Type is required for Healthcare Worker contacts',
+        'Association is required for Healthcare Worker contacts',
         400,
         'VALIDATION_ERROR'
       );

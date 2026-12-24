@@ -53,12 +53,24 @@ const DEFAULT_TEMPLATES = [
       text: 'A health camp needs your consent: {{1}}. Please read the details and respond here: {{2}}. If you do not know about this camp, please ignore this message.',
     }],
   },
+  {
+    id: 'mock-tpl-5',
+    name: 'camp_consent_on_record',
+    language: 'en',
+    status: 'APPROVED',
+    category: 'UTILITY',
+    components: [{
+      type: 'BODY',
+      text: 'A health camp is being held under the consent you gave us earlier: {{1}}. You do not need to do anything. To see the details or to say no, open {{2}}. You get this message for every such camp.',
+    }],
+  },
 ];
 
 export function createMockProvider({ templates = DEFAULT_TEMPLATES, latencyMs = 0 } = {}) {
   const queue = [];
   const sent = [];
   const reads = [];
+  const uploads = [];
 
   async function maybeFail(op) {
     if (latencyMs) await new Promise((r) => setTimeout(r, latencyMs));
@@ -77,6 +89,7 @@ export function createMockProvider({ templates = DEFAULT_TEMPLATES, latencyMs = 
     name: 'mock',
     sent,
     reads,
+    uploads,
     templates,
     /** Queue a failure for the next call of `op` (default any op). */
     failNext(failure = {}) {
@@ -87,6 +100,7 @@ export function createMockProvider({ templates = DEFAULT_TEMPLATES, latencyMs = 
       queue.length = 0;
       sent.length = 0;
       reads.length = 0;
+      uploads.length = 0;
     },
     async sendMessage(payload) {
       await maybeFail('sendMessage');
@@ -97,6 +111,11 @@ export function createMockProvider({ templates = DEFAULT_TEMPLATES, latencyMs = 
     async listTemplates() {
       await maybeFail('listTemplates');
       return { templates: structuredClone(templates), nextCursor: '' };
+    },
+    async uploadMedia(file) {
+      await maybeFail('uploadMedia');
+      uploads.push(file);
+      return `MOCKMEDIA${uploads.length}`;
     },
     async markRead(wamid) {
       await maybeFail('markRead');

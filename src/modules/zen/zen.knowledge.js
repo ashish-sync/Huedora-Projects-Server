@@ -80,8 +80,8 @@ export const ZEN_GUIDES = Object.freeze([
   {
     id: 'camp-assign',
     module: 'Camp One',
-    title: 'Assign a health worker (HCW)',
-    words: 'assign hcw health worker technician resource allocate unassigned hiring request change hcw gap 30 minutes',
+    title: 'Assign a Health Care Worker (HCW)',
+    words: 'assign hcw health care worker technician resource allocate unassigned hiring request change hcw gap 30 minutes',
     text: '• Open Manage Camps, Assignment stage, filter Unassigned.\n• On the row choose Assign (or Change HCW), pick the person from the Contact Directory (category, name and contact), and confirm. The camp moves to Execution as Planned.\n• No one available? Use the hiring action to raise a Hiring Request in Request One; the camp shows Hiring Requested.\nThe same HCW should have at least 30 minutes between camps on one day; an override may need the reporting manager’s approval in Notifications.',
   },
   {
@@ -89,7 +89,7 @@ export const ZEN_GUIDES = Object.freeze([
     module: 'Camp One',
     title: 'Execute a camp and Mark Complete',
     words: 'execute execution mark complete df pf doctor form patient form selfie gps in time out time attire consumables kms evidence cannot mark complete executor link',
-    text: '• Open Manage Camps, Execution stage, and edit the camp, or the HCW uses the camp execute link on their phone (camera and location allowed).\n• Fill Chargeable Status, In Time, Out Time, Attire, travelled kms, patients screened and product count; upload the Doctor Form (DF) and Patient Form (PF); add GPS selfies and consumable usage.\n• Choose Mark Complete. The camp moves to Financial.\nMark Complete stays blocked until every one of those is filled.',
+    text: '• Open Manage Camps, Execution stage, and edit the camp, or the HCW uses the camp execute link on their phone (camera and location allowed).\n• Fill Chargeable Status, In Time, Out Time, Attire, travelled kms, patients screened and product count; upload the Doctor Form (DF) and Patient Form (PF); add GPS selfies and consumable usage.\n• With Digital Consent on (Client Master), the HCW link also records doctor and patient consent and test values. A doctor’s consent lasts 12 months per client.\n• Choose Mark Complete. The camp moves to Financial.\nMark Complete stays blocked until every one of those is filled.',
   },
   {
     id: 'camp-cancel',
@@ -186,7 +186,7 @@ export const ZEN_GUIDES = Object.freeze([
     id: 'master-contacts',
     module: 'Master One',
     title: 'Contact Directory (HCWs, resources, clients)',
-    words: 'contact directory hcw health worker add contact service provider individual full time phone 10 digits kyc pan bank documents delete contact',
+    words: 'contact directory hcw health care worker add contact service provider individual full time phone 10 digits kyc pan bank documents delete contact',
     text: 'Master One → Contact Directory holds HCWs, resources and client contacts. Add or edit in the drawer: Identity & Contact, Location, Credentials, Documents and, for service providers, Employee Details. Phone numbers are saved as 10 digits. HCWs need bank and PAN details before their camps can be paid. An Individual or Full-Time HCW cannot also sit under a service provider agency. Only a Super Admin can delete, with a reason.',
   },
   {
@@ -291,9 +291,9 @@ export const ZEN_GUIDES = Object.freeze([
   {
     id: 'performance',
     module: 'Performance',
-    title: 'Healthcare worker scores',
+    title: 'Health Care Worker scores',
     words: 'performance score scorecard kpi rating punctuality backout grooming escalation coaching needs support',
-    text: 'Performance (admins, not Team Leaders) shows a monthly score out of 100 for each healthcare worker, worked out from their camps: camps kept, punctuality, In Selfie, attire and lab coat, and escalations. Open a worker to see each measure and the camps behind it. A worker needs 5 camps in the month for a score, and missing details are not counted as a fault. Scores are on trial and are for coaching only.',
+    text: 'Performance (admins, not Team Leaders) shows a monthly score out of 100 for each Health Care Worker, worked out from their camps: camps kept, punctuality, In Selfie, attire and lab coat, and escalations. Open a name to see each measure and the camps behind it. Each needs 5 camps in the month for a score, and missing details are not counted as a fault. Scores are on trial and are for coaching only.',
   },
   {
     id: 'client-one',

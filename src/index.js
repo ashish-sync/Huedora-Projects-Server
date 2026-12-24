@@ -630,6 +630,9 @@ async function main() {
     import('./modules/campOps/campWhatsAppAlerts.js')
       .then(({ startCampWhatsAppAlerts }) => startCampWhatsAppAlerts())
       .catch((err) => console.warn('[camp-whatsapp] failed to start:', err?.message || err));
+    import('./modules/greetings/birthdayGreetings.js')
+      .then(({ startBirthdayGreetings }) => startBirthdayGreetings())
+      .catch((err) => console.warn('[birthday] failed to start:', err?.message || err));
     import('./modules/notifications/notificationArchive.js')
       .then(({ archiveExpiredNotifications }) => {
         const run = () =>

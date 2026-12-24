@@ -22,12 +22,12 @@ export const HIRING_METHODS = [...CAMP_NAME_OPTIONS];
  */
 export const PICKLIST_REGISTRY = {
   'contact.resourceType': {
-    label: 'Resource Type',
+    label: 'Association',
     staticOptions: RESOURCE_TYPES,
     otherLabel: 'Other',
   },
   'contact.hcwResourceType': {
-    label: 'Resource Type (Healthcare Worker)',
+    label: 'Association (Healthcare Worker)',
     staticOptions: HCW_RESOURCE_TYPES,
     otherLabel: 'Other',
   },

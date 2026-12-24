@@ -36,6 +36,7 @@ import { applyTemplateStatusUpdate } from '../templates.service.js';
 import { inboundMessageId } from '../messages.service.js';
 import { waAudit } from '../whatsapp.audit.js';
 import { sendMessage } from '../engine/messagingEngine.js';
+import { handledByModule } from './replyHandlers.js';
 import { refreshTemplatesSoon } from '../engine/upkeep.js';
 import { getWhatsAppProvider } from '../provider/index.js';
 import { parseWebhookPayload } from './parse.js';
@@ -290,12 +291,16 @@ export async function handleInbound(ev, settings) {
       await confirmConsent(ev, settings, waContact, 'You will now get updates from Tylo Care on WhatsApp again.\n\nSend *STOP* at any time to stop them.');
     }
   }
-  if (!consentKeyword) {
+  const handled = !consentKeyword && await handledByModule({
+    type: ev.content.type, text: ev.content.text, contextWamid: ev.contextWamid, wamid: ev.wamid, phoneE164, waContactId: waContact._id,
+  });
+  if (!consentKeyword && !handled) {
     // The message is already stored for the team, so a failed answer must not fail the webhook.
     try {
       const { handleWhatsAppReply } = await import('../../zen/zen.whatsapp.js');
       const outcome = await handleWhatsAppReply({
         sendingOn: Boolean(settings.enabled),
+        patientFormsAllowed: settings.patientFormsAllowed === true,
         contextWamid: ev.contextWamid,
         senderName: waContact.displayName || waContact.profileName || phoneMasked,
         wamid: ev.wamid,

@@ -12,6 +12,7 @@ import crypto from 'crypto';
 import { LIMITS, MESSAGE_STATUS, WA_COLLECTIONS } from '../whatsapp.constants.js';
 import { countWhere, transition, updateById } from '../whatsapp.atomic.js';
 import { getWhatsAppProvider } from '../provider/index.js';
+import { personaliseCard, uploadPayloadFile } from './outboundFile.js';
 import { MARKETING_OPT_OUT_CODES, toProviderError } from '../provider/errors.js';
 import { getWhatsAppConfig } from '../whatsapp.config.js';
 import { waAudit } from '../whatsapp.audit.js';
@@ -248,7 +249,10 @@ async function onFailure(msg, rawErr) {
 export async function deliver(msg) {
   const provider = getWhatsAppProvider();
   try {
-    const result = await provider.sendMessage(msg.providerPayload);
+    let payload = msg.providerPayload;
+    if (payload.upload) payload = await uploadPayloadFile(provider, payload);
+    else if (payload.card) payload = await personaliseCard(provider, payload);
+    const result = await provider.sendMessage(payload);
     await onSuccess(msg, result);
     return 'accepted';
   } catch (err) {
@@ -287,8 +291,14 @@ export async function dispatchDue({ limit } = {}) {
       remaining -= batch.length;
       outcome.claimed += batch.length;
       state.totals.claimed += batch.length;
-      const results = await Promise.all(batch.map((m) => deliver(m)));
-      for (const r of results) outcome[r] = (outcome[r] || 0) + 1;
+      // One person's messages go out one after another, so page 2 never arrives before page 1.
+      const people = [...new Set(batch.map((m) => m.conversationId))];
+      await Promise.all(people.map(async (id) => {
+        for (const m of batch.filter((b) => b.conversationId === id)) {
+          const r = await deliver(m);
+          outcome[r] = (outcome[r] || 0) + 1;
+        }
+      }));
     }
     return outcome;
   } catch (err) {

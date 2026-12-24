@@ -27,8 +27,8 @@ const text = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const day = (camp) => String(camp.campDate || '').slice(0, 10);
 
 /**
- * A healthcare worker or field person named on a recent or coming camp.
- * @returns {Promise<{ name: string, role: 'healthcare worker' | 'field person', camps: object[] } | null>} nearest coming camp first
+ * A Health Care Worker or field person named on a recent or coming camp.
+ * @returns {Promise<{ name: string, role: 'Health Care Worker' | 'field person', camps: object[] } | null>} nearest coming camp first
  */
 export async function findCampContact(phoneE164, now = new Date()) {
   const phone = normalizePhone(phoneE164);
@@ -54,7 +54,7 @@ export async function findCampContact(phoneE164, now = new Date()) {
   const camps = [...coming, ...past];
   const person = (camps[0].contactPersons || []).find((p) => has(p?.phone));
   const name = worker.length ? camps[0].hcwName : (has(camps[0].fieldPersonPhone) && camps[0].fieldPersonName) || person?.name;
-  return { name: toProperTitleCase(text(name)), role: worker.length ? 'healthcare worker' : 'field person', camps };
+  return { name: toProperTitleCase(text(name)), role: worker.length ? 'Health Care Worker' : 'field person', camps };
 }
 
 /** The camp a person replied to, when they quoted one of our camp messages or pressed its button. */

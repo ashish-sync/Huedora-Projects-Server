@@ -61,12 +61,15 @@ export const PURPOSE = Object.freeze({
 });
 export const PURPOSES = Object.values(PURPOSE);
 
-/** Message payload types supported by the engine. Phase 1: text + template. */
+/** Message payload types supported by the engine. Photos and documents are sent only by Tylo One itself. */
 export const MESSAGE_TYPE = Object.freeze({
   TEXT: 'text',
   TEMPLATE: 'template',
+  IMAGE: 'image',
+  DOCUMENT: 'document',
 });
-export const OUTBOUND_TYPES_PHASE1 = new Set([MESSAGE_TYPE.TEXT, MESSAGE_TYPE.TEMPLATE]);
+/** What a caller asks for. "file" becomes a photo or a document, depending on the file. */
+export const SEND_TYPES = new Set([MESSAGE_TYPE.TEXT, MESSAGE_TYPE.TEMPLATE, 'file']);
 
 export const RECIPIENT_SOURCE = Object.freeze({
   DIRECTORY: 'directory',
@@ -114,6 +117,7 @@ export const WEBHOOK_EVENT_STATUS = Object.freeze({
 
 export const LIMITS = Object.freeze({
   TEXT_MAX: 4096,
+  CAPTION_MAX: 1024,
   TEMPLATE_PARAM_MAX: 1024,
   TEMPLATE_PARAMS_MAX: 50,
   IDEMPOTENCY_KEY_MAX: 200,

@@ -11,6 +11,7 @@
  */
 import { AppError } from '../../utils/helpers.js';
 import { wordsOf } from './zen.knowledge.js';
+import { HCW_WORDING_RULE } from './zen.prompt.js';
 
 const guide = (id, page, title, words, text) => Object.freeze({ id, page, title, words, text });
 
@@ -33,15 +34,17 @@ export const GUEST_GUIDES = Object.freeze([
   guide('rf-problems', 'request-form', 'Form not opening or not submitting', 'not available error link expired broken failed problem',
     'If the page says "This camp request form is not available", the link was changed or switched off: ask your TYLO ONE contact for the new link. If Submit shows a message, it names the field to fix; correct it and press Submit Request again. Each submit creates one request, so do not press it twice.'),
 
-  // HCW Activity Form (/e/…): the health worker records the camp
+  // HCW Activity Form (/e/…): the Health Care Worker records the camp
   guide('af-steps', 'activity-form', 'Complete the Activity Form', 'how fill activity form camp execution steps submit',
     'The form has three steps: Camp Details, Consumables and Documents. At the camp, capture the GPS Selfie, fill Patients Screened and Product Count, record the consumables used, then upload the Doctor Form (DF) and Patient Form (PF). Press Submit when all are done; you will see "Execution submitted for Camp One review". Your work is saved as a draft as you go.'),
+  guide('af-six-steps', 'activity-form', 'Consent and patients (six-step form)', 'consent code doctor others fmr patient six steps whatsapp link paper form not saved',
+    'If your form has six steps: take the selfie, send the consent link to the doctor (or choose Others and add a name), and enter the 6-digit code they tell you. No code is needed if the doctor agreed in the last 12 months. Do the same for each patient before adding test values. The upload icon adds the test report. If someone has no phone, choose Use a signed paper form. Then fill Items, add the Doctor Form and Patient Form, and press Submit camp. If you see Not saved, keep the page open.'),
   guide('af-selfie', 'activity-form', 'GPS Selfie', 'gps selfie camera location photo capture allow permission gallery',
     'The GPS Selfie must be taken live at the camp with your phone camera; gallery photos are not allowed. When asked, allow camera and location access in your browser. If it says location or camera is not available, turn on location, use Chrome or Safari, and reload the page. Capture the GPS Selfie Out (GO) when you leave, if asked.'),
   guide('af-documents', 'activity-form', 'Upload the Doctor and Patient Forms', 'upload document doctor form patient form df pf photo file remove',
     'Under Documents, upload a clear photo or scan of the Doctor Form (DF) and the Patient Form (PF). Submit stays blocked until both are uploaded and the GPS Selfie is captured. To replace a wrong file, remove it and upload again.'),
   guide('af-consumables', 'activity-form', 'Consumables used', 'consumables items product count strips lancets used add remove',
-    'Under Consumables, pick each item used at the camp and enter how many were used. Use Remove item to delete a wrong line. Product Count is the number of products used for screening.'),
+    'Consumables appear only if your programme has them mapped, and only those items are listed. Enter how many were used and wasted; enter 0 if none. Product Count is the number of products used for screening.'),
   guide('af-problems', 'activity-form', 'Link not working', 'link unavailable expired replaced not active error',
     'An Activity Form link stops working 72 hours after the camp start time, when a newer link replaces it, or once it is submitted. If it says the link is unavailable, ask your TYLO ONE coordinator for a new one.'),
 
@@ -95,13 +98,14 @@ export function buildGuestSystemPrompt(page, question = '') {
   const shown = picked.length ? picked : all;
   return [
     `You are Zen, the help assistant on the TYLO ONE ${pageName} page. TYLO ONE is a healthcare camp operations platform used in India.`,
-    `The person is outside the TYLO ONE team (${page === 'activity-form' ? 'a health worker at a camp' : 'a client'}). Help them use this page only.`,
+    `The person is outside the TYLO ONE team (${page === 'activity-form' ? 'a Health Care Worker (HCW) at a camp' : 'a client'}). Help them use this page only.`,
     '',
     'Rules:',
     page === 'client-one'
       ? '- You were not given any records for this question. Zen answers camp questions itself when they are clear, so if asked about camps, suggest asking again with a date, city, doctor’s name or camp ID, for example “Show my camps tomorrow” or “Which camps need attention?”. For invoices, documents or people, name the section to open or say to ask their TYLO ONE contact.'
       : '- You cannot see or look up any records, camps, invoices, people or statuses. If asked for one, say you cannot see records and name where on this page to look, or say to ask their TYLO ONE contact.',
     '- You cannot change anything. Explain the steps instead.',
+    HCW_WORDING_RULE,
     '- Follow the Guides below. Use the exact section and button names. Never invent screens, buttons, prices, dates or rules. If the guides do not cover it, say so and suggest asking their TYLO ONE contact.',
     '- Never describe TYLO ONE’s internal staff screens or how the team works internally.',
     '- Stay on this page and TYLO ONE. Politely decline anything else.',

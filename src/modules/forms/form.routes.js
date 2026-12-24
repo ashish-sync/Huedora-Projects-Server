@@ -15,6 +15,7 @@ import {
   HCW_ACTIVITY_TEMPLATE,
   PUBLIC_CAMP_REQUEST_TEMPLATE,
 } from './form.constants.js';
+import { TEST_FORM_TEMPLATES } from './testFormTemplates.js';
 import { compilePattern, DEFAULT_FORM_SETTINGS, defaultFormSettingsForCategory } from './formFieldRuntime.js';
 import { CampOpsClientMaster } from '../campOps/campOps.model.js';
 
@@ -42,6 +43,9 @@ function assertNotLinked(names, verb) {
 
 function assertPatternsValid(fields = []) {
   for (const field of fields) {
+    if (field.min != null && field.max != null && Number(field.min) > Number(field.max)) {
+      throw new AppError(`${field.label}: the lowest allowed value is above the highest`, 400, 'VALIDATION_ERROR');
+    }
     const compiled = compilePattern(field.pattern);
     if (!compiled.ok) {
       throw new AppError(`Invalid pattern on “${field.label}”: ${compiled.error}`, 400, 'VALIDATION_ERROR');
@@ -74,6 +78,7 @@ router.get(
         fieldWidths: FORM_FIELD_WIDTHS,
         fieldFormats: FORM_FIELD_FORMATS,
         showOperators: FORM_SHOW_OPERATORS,
+        testTemplates: TEST_FORM_TEMPLATES,
         templates: [PUBLIC_CAMP_REQUEST_TEMPLATE, HCW_ACTIVITY_TEMPLATE],
       },
     });

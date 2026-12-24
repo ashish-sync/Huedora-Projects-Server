@@ -312,7 +312,7 @@ export async function resolveOrCreateContact(
         `A contact with this email/phone already exists (${existing.name || 'unnamed'}`
           + `${existing.contactCategory ? `, ${existing.contactCategory}` : ''}`
           + `${existing.resourceType ? ` / ${existing.resourceType}` : ''}). `
-          + `Open that contact to change category or resource type. (${detail})`,
+          + `Open that contact to change category or Association. (${detail})`,
         409,
         'IDENTITY_RECLASSIFY_BLOCKED',
       );

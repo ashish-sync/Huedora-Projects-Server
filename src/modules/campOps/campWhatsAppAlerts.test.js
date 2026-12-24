@@ -198,7 +198,7 @@ test('pending activity form is chased once, two hours after the camp', (t) => bo
 test('messages submitted to Meta match what the code sends', () => {
   const all = DOC;
   const byName = new Map(all.map((m) => [m.name, m]));
-  assert.equal(all.length, 56);
+  assert.equal(all.length, 58);
   assert.equal(byName.size, all.length);
   assert.equal(all.filter((m) => m.first).length, 9);
   for (const { name, body, paramCount, hasLinkButton = false } of Object.values(CAMP_WHATSAPP_TEMPLATES)) {
@@ -206,7 +206,7 @@ test('messages submitted to Meta match what the code sends', () => {
     assert.equal(byName.get(name).samples.length, paramCount, name);
     assert.equal(Boolean(byName.get(name).link?.[1].includes('{{1}}')), hasLinkButton, name);
   }
-  for (const name of ['camp_consent_link']) {
+  for (const name of ['camp_consent_link', 'camp_consent_on_record']) {
     const consent = createMockProvider().templates.find((t) => t.name === name);
     assert.equal(byName.get(name).body, consent.components[0].text);
   }

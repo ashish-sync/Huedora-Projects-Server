@@ -22,6 +22,8 @@ export function defaultSettings() {
     enabled: false,
     defaultCountryCode: '91',
     retentionDays: 180,
+    /** Patient Forms hold patients' names and health details, so Zen sends them only once an admin allows it. */
+    patientFormsAllowed: false,
     optOutKeywords: [...DEFAULT_OPT_OUT_KEYWORDS],
     optInKeywords: [...DEFAULT_OPT_IN_KEYWORDS],
     updatedBy: null,
@@ -37,6 +39,7 @@ export async function getSettings() {
 
 const EDITABLE = {
   enabled: (v) => typeof v === 'boolean',
+  patientFormsAllowed: (v) => typeof v === 'boolean',
   defaultCountryCode: (v) => typeof v === 'string' && /^[1-9]\d{0,3}$/.test(v),
   retentionDays: (v) => Number.isInteger(v) && v >= 30 && v <= 3650,
   optOutKeywords: (v) => Array.isArray(v) && v.length > 0 && v.length <= 50 && v.every((k) => typeof k === 'string' && k.trim()),

@@ -5,6 +5,7 @@ import {
   CONTACT_DOCUMENT_HEADERS,
   CONTACT_EXPORT_HEADERS,
   CONTACT_HEADERS,
+  CONTACT_LEAD_HEADERS,
   CONTACT_SAMPLE_ROWS,
   mergeProviderEmployee,
   normalizeImportEmployee,
@@ -19,8 +20,9 @@ test('sample headers match Directory Record form without agency link column', ()
     'Email ID',
     'Contact Number',
     'Contact Category',
-    'Resource Type',
+    'Association',
     'Profession / Role',
+    'Date of Birth',
     'Street Address',
     'State',
     'City / District',
@@ -34,7 +36,12 @@ test('sample headers match Directory Record form without agency link column', ()
     'Employee Full Name',
     'Employee Contact Number',
     'Employee Profession / Role',
+    'Employee Date of Birth',
+    'Employee PIN Code',
+    'Employee City',
+    'Employee State',
   ]);
+  const employeeCells = (row) => CONTACT_HEADERS.flatMap((h, i) => (h.startsWith('Employee ') ? [row[i]] : []));
   assert.ok(!CONTACT_HEADERS.includes('Service Provider (agency)'));
 
   for (const row of CONTACT_SAMPLE_ROWS) {
@@ -43,15 +50,11 @@ test('sample headers match Directory Record form without agency link column', ()
 
   const individual = CONTACT_SAMPLE_ROWS.find((r) => r[4] === 'Individual');
   assert.ok(individual);
-  assert.equal(individual[16], '');
-  assert.equal(individual[17], '');
-  assert.equal(individual[18], '');
+  assert.ok(employeeCells(individual).every((v) => v === ''));
 
   const spEmployeeRow = CONTACT_SAMPLE_ROWS.find((r) => r[4] === 'Service Provider');
   assert.ok(spEmployeeRow);
-  assert.equal(spEmployeeRow[16], 'Ravi Kumar');
-  assert.equal(spEmployeeRow[17], '9111000001');
-  assert.equal(spEmployeeRow[18], 'Nurse');
+  assert.deepEqual(employeeCells(spEmployeeRow), ['Ravi Kumar', '9111000001', 'Nurse', '15-08-1995', '411001', 'Pune', 'Maharashtra']);
 });
 
 test('export puts Service Provider employees into Employee Details columns', () => {
@@ -94,17 +97,20 @@ test('export puts Service Provider employees into Employee Details columns', () 
   assert.equal(rows.length, 4); // 2 SP employee rows + client + individual
   assert.equal(CONTACT_EXPORT_HEADERS.length, rows[0].length);
 
-  const ravi = rows.find((r) => r[16] === 'Ravi Kumar');
+  const at = (row, header) => row[CONTACT_EXPORT_HEADERS.indexOf(header)];
+  const ravi = rows.find((r) => r[0] === 'Ravi Kumar');
   assert.ok(ravi);
-  assert.equal(ravi[0], 'Care Agency');
-  assert.equal(ravi[4], 'Service Provider');
-  assert.equal(ravi[17], '9111000001');
+  assert.equal(at(ravi, 'Employee Full Name'), 'Ravi Kumar');
+  assert.equal(ravi[1], 'Care Agency');
+  assert.equal(at(ravi, 'Full Name'), 'Care Agency');
+  assert.equal(at(ravi, 'Association'), 'Service Provider');
+  assert.equal(at(ravi, 'Employee Contact Number'), '9111000001');
 
   const individual = rows.find((r) => r[0] === 'Solo Nurse');
   assert.ok(individual);
   assert.equal(individual.length, CONTACT_EXPORT_HEADERS.length);
-  assert.equal(individual[16], '');
-  assert.equal(individual[4], 'Individual');
+  assert.equal(at(individual, 'Employee Full Name'), '');
+  assert.equal(at(individual, 'Association'), 'Individual');
 });
 
 test('export includes the six document status columns and the certificate verification status', () => {
@@ -117,6 +123,7 @@ test('export includes the six document status columns and the certificate verifi
     'Resume',
   ]);
   assert.deepEqual(CONTACT_EXPORT_HEADERS, [
+    ...CONTACT_LEAD_HEADERS,
     ...CONTACT_HEADERS,
     ...CONTACT_DOCUMENT_HEADERS,
   ]);

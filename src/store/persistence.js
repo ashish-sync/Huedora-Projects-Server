@@ -72,6 +72,9 @@ const NEVER_CACHE_COLLECTIONS = new Set([
   'finance_commercial_documents',
   'refresh_tokens',
   'camp_ops_camps',
+  'camp_ops_consents',
+  'camp_ops_patients',
+  'camp_ops_patient_forms',
   'contacts',
   'assets',
   'asset_requests',
@@ -443,6 +446,22 @@ export async function ensureListIndexes({ only = null } = {}) {
           blocking: false,
         },
       ],
+    },
+    {
+      name: 'camp_ops_consents',
+      indexes: [
+        { key: { tokenHash: 1 }, name: 'lookup_token' },
+        { key: { campRefId: 1, role: 1 }, name: 'lookup_camp_role' },
+        { key: { personKey: 1, clientId: 1 }, name: 'lookup_person_client' },
+      ],
+    },
+    {
+      name: 'camp_ops_patients',
+      indexes: [{ key: { campRefId: 1, isDeleted: 1 }, name: 'lookup_camp_deleted' }],
+    },
+    {
+      name: 'camp_ops_patient_forms',
+      indexes: [{ key: { campRefId: 1 }, name: 'lookup_camp' }],
     },
     {
       name: 'camp_ops_clients',
