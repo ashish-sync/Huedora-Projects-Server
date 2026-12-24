@@ -5,8 +5,12 @@
 
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import sharp from 'sharp';
 import { withImageProcessGate } from '../../storage/media/imageProcessGate.js';
+
+/** English data for tesseract.js, shipped with the app: by default it is downloaded, and a failed download stops the server. */
+const OCR_DATA_DIR = fileURLToPath(new URL('../../../assets/ocr', import.meta.url));
 
 const BINARY_MARKERS = /\b(JFIF|Exif|IHDR|IDAT|IEND|PNG\r\n|%\PDF-|ftyp|RIFF|WEBP)\b/i;
 const NOISE_RE = /[^\x09\x0A\x0D\x20-\x7E]/g;
@@ -126,6 +130,7 @@ async function extractImageMetadataText(absPath) {
  * Optional OCR via tesseract.js when installed. Soft-fails if unavailable.
  */
 async function tryTesseractOcr(absPath, fileBuffer = null) {
+  if (!fs.existsSync(path.join(OCR_DATA_DIR, 'eng.traineddata.gz'))) return { text: '', confidence: 0, engine: '' };
   try {
     return await withImageProcessGate('qie-tesseract', async () => {
       const mod = await import('tesseract.js');
@@ -142,6 +147,9 @@ async function tryTesseractOcr(absPath, fileBuffer = null) {
         .toBuffer();
       const result = await Tesseract.recognize(prepared, 'eng', {
         logger: () => {},
+        errorHandler: () => {}, // without it tesseract.js throws outside this try
+        langPath: OCR_DATA_DIR,
+        cacheMethod: 'none',
       });
       const text = sanitizeOcrText(result?.data?.text || '');
       const conf = Number(result?.data?.confidence);

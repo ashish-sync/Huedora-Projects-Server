@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   extractCertificateFields,
   isLikelyBinaryGarbage,
   namesLikelyMatch,
+  runDocumentExtraction,
   sanitizeOcrText,
 } from './qieExtraction.js';
 import { deriveAssessmentOutcome, QIE_ASSESSMENT } from './qieForensics.js';
@@ -91,4 +96,19 @@ test('failed extraction and inconclusive identity require review, not automatic 
     }),
     QIE_ASSESSMENT.REVIEW_REQUIRED,
   );
+});
+
+test('reads text in a photo with the data shipped in the app, downloading and saving nothing', async () => {
+  const photo = fileURLToPath(new URL('../../../assets/greetings/birthday-card-without-name.jpg', import.meta.url));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'qie-ocr-'));
+  const before = process.cwd();
+  process.chdir(folder); // tesseract.js saves a downloaded copy in the current folder
+  try {
+    const result = await runDocumentExtraction(photo, 'card.jpg');
+    assert.match(JSON.stringify(result), /good health/i);
+    assert.deepEqual(fs.readdirSync(folder), []);
+  } finally {
+    process.chdir(before);
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 });
