@@ -1,6 +1,6 @@
 # Zen on WhatsApp
 
-A client's field person sends "Hi" to the WhatsApp Centre number and checks their own camps. Code: `src/modules/zen/zen.whatsapp.js`. No Meta template is needed, because they write first.
+A client's field person says hello to the WhatsApp Centre number, picks from a menu and checks their own camps. Code: `src/modules/zen/zen.whatsapp.js`. No Meta template is needed, because they write first.
 
 ## Who can ask
 
@@ -9,7 +9,7 @@ The sender's WhatsApp number must be in one of these:
 - **Client One User Base** (active member). They see the camps their Client One login shows, including the region and city limits and the Visibility Matrix.
 - **SPOC number in Client Master.** They see the whole programme.
 
-Anyone else who sends a greeting is told the number is not registered and asked to type their question for the team. If a programme's Client One access is switched off, Zen gives nothing for it.
+Anyone else who sends a greeting is asked how Zen can help, and to type their name, company and question. Their message goes to the team, and they are told so once. Zen never says whether a number is registered. If a programme's Client One access is switched off, Zen gives nothing for it.
 
 ## People who hide their number
 
@@ -27,11 +27,13 @@ Every message is kept in WhatsApp Centre. Zen answers camp questions from client
 
 The alert shows who wrote, what they said, the camp and the number to call. If they replied to one of our camp messages, it names that camp; otherwise the nearest one. This works even when Zen or sending is switched off. "Ok" and "thanks", reactions and STOP alert nobody.
 
-Health Care Workers and field persons are recognised by their number on a camp from 7 days back to 30 days ahead. On "Hi" they see only their own coming camps. Their first message gets one reply saying it was passed on. Doctors' numbers are not stored on camps, so a doctor shows as "not in our lists". Code: `src/modules/campOps/campWhatsAppReplies.js`.
+Health Care Workers and field persons are recognised by their number on a camp from 7 days back to 30 days ahead. On a greeting, a Health Care Worker gets three buttons: **My coming camps** (only their own), **I can't attend** (asks which camp, then alerts the coordinator; the camp itself is not changed) and **Message coordinator**. A field person gets the first and last. Their first message gets one reply saying it was passed on. Doctors' numbers are not stored on camps, so a doctor shows as "not in our lists". Code: `src/modules/campOps/campWhatsAppReplies.js`.
 
 ## What they can do
 
-- "Hi" or "Menu": camps from yesterday to the next 7 days, numbered, with a **Choose a camp** list to tap
+- Any greeting ("Hi", "Hello", "Namaste", "Good morning", "Kem cho", 👋) or "Menu": a menu with **Today's camps**, **Coming camps**, **Find a camp**, **Photos and forms**, **Camp summary** and **Talk to my coordinator**. Only what is switched on for them is listed. A greeting never shows camp details
+- **My camps** (typed or tapped): camps from yesterday to the next 7 days, numbered, with a **Choose a camp** list to tap
+- A greeting with a question in it ("Hello, status of Dr Mehta camp") is answered at once. A message Zen does not understand gets the menu
 - Tap a camp, or type its number: status, Health Care Worker and number, GPS selfie, in and out time, patients screened
 - A doctor's name, camp ID or date (15-01, 15 jan, today, aaj, kal): finds camps from 45 days back to 90 days ahead
 - "Selfie aaya kya", "HCW kaun hai": answers for the camp just viewed, or today's only camp
@@ -75,7 +77,7 @@ Colleagues open a photo, voice note or PDF inside the conversation. It comes fro
 
 ## When Zen stays silent
 
-- For 2 hours after a colleague writes in the conversation or the coordinator is asked for, unless the person sends "Hi" or "Menu"
+- For 2 hours after a colleague writes in the conversation or the coordinator is asked for, unless the person sends a greeting or "Menu"
 - For "ok" and "thanks", photos and voice notes
 - After 40 replies to one person in an hour
 

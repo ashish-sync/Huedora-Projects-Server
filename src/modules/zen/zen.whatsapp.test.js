@@ -75,8 +75,9 @@ async function world(backend = 'file') {
 
 test('a field person says Hi, picks a camp and asks about others', (t) => bothBackends(t, 'conversation', async (backend) => {
   await world(backend);
-  const list = await say(TERRITORY, 'Hi');
-  assert.match(list, /^Hello Vikram Shah, I am Zen, the Tylo assistant\.\n\n\*Your Camps\*\n1\. Today, 10:00 AM, Dr\. Rao, Pune\n2\. Tomorrow, 10:00 AM, Dr\. Mehta, Pune\n\n/);
+  assert.equal(await say(TERRITORY, 'Hi'), 'Hello Vikram Shah, I am Zen, the Tylo assistant. How can I help you today?');
+  const list = await say(TERRITORY, 'my camps');
+  assert.match(list, /^\*Your Camps\*\n1\. Today, 10:00 AM, Dr\. Rao, Pune\n2\. Tomorrow, 10:00 AM, Dr\. Mehta, Pune\n\n/);
   assert.doesNotMatch(list, /Kulkarni|Secret/);
 
   const rao = await say(TERRITORY, '1');
@@ -87,7 +88,8 @@ test('a field person says Hi, picks a camp and asks about others', (t) => bothBa
   assert.match(await say(TERRITORY, 'bmd 0101'), /BMD-0101/);
   assert.match(await say(TERRITORY, '20-02'), /BMD-0103/);
   assert.match(await say(TERRITORY, 'dr kulkarni'), /could not find that camp/, 'another city');
-  assert.match(await say(TERRITORY, 'OTH-0001'), /Your Camps/, 'another client');
+  assert.match(await say(TERRITORY, 'OTH-0001'), /did not understand/, 'another client');
+  await say(TERRITORY, 'my camps');
   assert.equal(await say(TERRITORY, 'Thanks!'), null);
   assert.match(await say(TERRITORY, '9'), /number from 1 to 2/);
 }));
@@ -107,7 +109,12 @@ test('finds camps the way people type', () => {
 test('greetings, thanks, questions and change requests in everyday words', async () => {
   await world();
   assert.match(await say(TERRITORY, 'selfie aaya kya'), /BMD-0101/, 'the only camp today');
-  for (const hello of ['Hello sir', 'Good morning', 'hii zen', 'नमस्ते']) assert.match(await say(TERRITORY, hello), /I am Zen/, hello);
+  for (const hello of ['Hello sir', 'Good morning', 'hii zen', 'नमस्ते']) assert.match(await say(TERRITORY, hello), /How can I help/, hello);
+  // Written quickly, so not to reach the limit of replies in an hour.
+  const openings = ['Hiiii', 'Heyyy', 'Hellooo!!', 'Hlo', 'Helo ji', 'Namaste ji', 'Namaskaram', 'Vanakkam', 'Kem cho', 'Ram Ram', 'Sat Sri Akal', 'Assalamualaikum', 'Salaam',
+    'नमस्कार', 'வணக்கம்', '👋', 'Good evening team', 'Hello, how are you?', 'Kaise ho', 'Anyone there?', 'I need help', 'Can you help me?'];
+  for (const hello of openings) assert.match(await say(TERRITORY, hello, { minutes: 3 }), /How can I help/, hello);
+  for (const other of ['Hello, status of Dr Mehta camp', 'Hi, aaj ka camp']) assert.match(await say(TERRITORY, other, { minutes: 3 }), /BMD-010/, 'a real question is answered at once');
   for (const ack of ['ok sir', 'Thank you Zen', 'theek hai', '👍']) assert.equal(await say(TERRITORY, ack), null, ack);
   assert.match(await say(TERRITORY, 'is my camp cancelled'), /Your Camps|BMD-/);
   assert.match(await say(TERRITORY, 'please cancel dr mehta camp'), /I have told your Tylo coordinator/);
@@ -118,28 +125,32 @@ test('greetings, thanks, questions and change requests in everyday words', async
 
 test('SPOC sees the whole programme; unknown numbers see nothing', async () => {
   const { access, master, member } = await world();
-  assert.match(await say(SPOC, 'hello'), /^Hello Meera Nair[\s\S]*Dr\. Kulkarni, Nagpur/);
-  assert.match(await say(STRANGER, 'Hi'), /I am Zen.*not registered/);
-  assert.equal(await say(STRANGER, 'Dr Rao'), null);
+  assert.match(await say(SPOC, 'hello'), /^Hello Meera Nair/);
+  assert.match(await say(SPOC, 'my camps'), /Dr\. Kulkarni, Nagpur/);
+  assert.equal(await say(STRANGER, 'Hi'), 'Hello, I am Zen, the Tylo assistant. How can I help you today? Please type your name, company and question.');
+  assert.equal((await alerts()).length, 0, 'a greeting needs nobody');
+  assert.equal(await say(STRANGER, 'Ravi from ABC, status of Dr Rao camp'), 'Thank you. I have passed your message to the Tylo team, who will reply here during working hours.');
+  assert.match((await alerts()).at(-1).body, /Ravi from ABC/);
+  assert.equal(await say(STRANGER, 'Dr Rao'), null, 'told once');
   assert.match((await alerts()).at(-1).title, /not in our lists/, 'WhatsApp managers hear about it');
 
   access.moduleVisibility = { territory: { campTracker: false } };
   await access.save();
-  assert.match(await say(TERRITORY, 'Hi'), /not registered/, 'Camps hidden for this level in Client One');
-  assert.match(await say(SPOC, 'Hi'), /Your Camps/);
+  assert.match(await say(TERRITORY, 'Hi'), /type your name, company/, 'Camps hidden for this level in Client One');
+  assert.match(await say(SPOC, 'my camps'), /Your Camps/);
   access.moduleVisibility = null;
   access.isActive = false;
   await access.save();
-  assert.match(await say(SPOC, 'Hi'), /not registered/, 'access switched off');
+  assert.match(await say(SPOC, 'Hi'), /type your name, company/, 'access switched off');
   await ClientOneAccess.deleteOne({ _id: access._id });
-  assert.match(await say(SPOC, 'Hi'), /Your Camps/, 'SPOC without a Client One login');
-  assert.match(await say(TERRITORY, 'Hi'), /not registered/);
+  assert.match(await say(SPOC, 'my camps'), /Your Camps/, 'SPOC without a Client One login');
+  assert.match(await say(TERRITORY, 'Hi'), /type your name, company/);
   void master; void member;
 });
 
 test('asking for the coordinator alerts them once and Zen steps back', async () => {
   await world();
-  await say(TERRITORY, 'Hi');
+  await say(TERRITORY, 'my camps');
   await say(TERRITORY, '1');
   assert.match(await say(TERRITORY, '0'), /I have told your Tylo coordinator/);
   assert.match(await say(TERRITORY, '0'), /already has your request/);
@@ -147,7 +158,8 @@ test('asking for the coordinator alerts them once and Zen steps back', async () 
   const notes = await Notification.find({ type: 'WHATSAPP_CLIENT_WAITING' });
   assert.equal(notes.length, 1);
   assert.match(`${notes[0].title} ${notes[0].body}`, /vikram shah.*About Dr\. Rao/i);
-  assert.match(await say(TERRITORY, 'menu'), /^\*Your Camps/);
+  assert.match(await say(TERRITORY, 'menu'), /^Please choose an option/);
+  assert.match(await say(TERRITORY, 'my camps'), /^\*Your Camps/);
   assert.match(await say(TERRITORY, '1'), /BMD-0101/);
 });
 
@@ -161,8 +173,8 @@ test('Zen is silent while a colleague is replying, after STOP, for media, and wh
     actor: userActor(), idempotencyKey: 'k1', to: { waContactId: contact._id }, type: 'text', purpose: 'service', text: 'Hello, Coord here',
   });
   assert.equal(await say(TERRITORY, 'Dr Rao'), null);
-  assert.match(await say(TERRITORY, 'Hi'), /Your Camps/);
-  assert.match(await say(TERRITORY, '1'), /BMD-0101/, 'asked for Zen again');
+  assert.match(await say(TERRITORY, 'Hi'), /How can I help/);
+  assert.match(await say(TERRITORY, 'bmd-0101'), /BMD-0101/, 'asked for Zen again');
 
   assert.equal(await say(TERRITORY, 'hi', { extra: { type: 'image', image: { id: 'm1', caption: 'hi' } } }), null);
   assert.equal(await say(TERRITORY, 'STOP'), null);
@@ -183,7 +195,8 @@ test('Zen asks someone who hides their number to share it, then shows their camp
 
   const card = (origin) => ({ ...hidden, type: 'contacts', contacts: [{ origin, phones: [{ wa_id: `91${TERRITORY}` }] }] });
   assert.equal(await say(TERRITORY, '', { extra: card('other') }), null, 'a card anyone could forward proves nothing');
-  assert.match(await say(TERRITORY, '', { extra: card('contact_request') }), /Vikram Shah[\s\S]*Your Camps/);
+  assert.match(await say(TERRITORY, '', { extra: card('contact_request') }), /Vikram Shah.*How can I help/);
+  await say(TERRITORY, 'my camps', { extra: hidden });
   assert.match(await say(TERRITORY, '1', { extra: hidden }), /BMD-0101/, 'remembered without the number');
 });
 
@@ -196,7 +209,7 @@ const tap = (id, title) => ({ extra: { type: 'interactive', interactive: { type:
 
 test('camps and the coordinator can be tapped instead of typed', async () => {
   await world();
-  await say(TERRITORY, 'Hi');
+  await say(TERRITORY, 'my camps');
   const { interactive } = await lastSent();
   assert.equal(interactive.type, 'list');
   const [camps, results, help] = interactive.action.sections;
@@ -220,6 +233,52 @@ test('camps and the coordinator can be tapped instead of typed', async () => {
   assert.match(await say(TERRITORY, '', tap(`zen:camp:${secret._id}`, 'Dr. Secret')), /no longer in your list/, 'another client');
   assert.equal(help.rows[0].title, 'Ask coordinator');
   assert.match(await say(TERRITORY, '', tap(results.rows[0].id, results.rows[0].title)), /^\*Your Camp Results/, 'a tap is answered while they wait');
+});
+
+test('a client greeting shows a menu, and each option works', async () => {
+  const { access } = await world();
+  const rows = async () => (await lastSent()).interactive.action.sections[0].rows;
+  await say(TERRITORY, 'Namaste');
+  const menu = await rows();
+  assert.deepEqual(menu.map((r) => r.title), ["Today's camps", 'Coming camps', 'Find a camp', 'Photos and forms', 'Camp summary', 'Talk to my coordinator']);
+  const pick = (title) => say(TERRITORY, '', tap(menu.find((r) => r.title === title).id, title));
+  assert.match(await pick("Today's camps"), /^\*Today's Camps\*\n1\. Today, 10:00 AM, Dr\. Rao, Pune\n\n/);
+  assert.match(await pick('Coming camps'), /^\*Coming Camps\*\n1\. Tomorrow, 10:00 AM, Dr\. Mehta, Pune\n\n/);
+  assert.match(await say(TERRITORY, '1'), /BMD-0102/);
+  assert.match(await pick('Find a camp'), /type a doctor's name, a camp ID or a date/);
+  assert.match(await say(TERRITORY, 'iyer'), /BMD-0103/);
+  assert.match(await pick('Photos and forms'), /no camp with photos or forms yet/, 'asks about all camps, not the one just viewed');
+  assert.match(await pick('Camp summary'), /^\*Your Camp Results/);
+  assert.match(await pick('Talk to my coordinator'), /told your Tylo coordinator/);
+  assert.match(await pick("Today's camps"), /Dr\. Rao/, 'a tap is answered while they wait');
+
+  await CampOpsCamp.deleteOne({ campId: 'BMD-0101' });
+  assert.match(await pick("Today's camps"), /^You have no camps today\./);
+  await ClientOneAccess.findOneAndUpdate({ _id: access._id }, { $set: { features: { dashboard: false, clinicInsights: false } } });
+  await say(TERRITORY, 'Hello');
+  assert.deepEqual((await rows()).map((r) => r.title), ["Today's camps", 'Coming camps', 'Find a camp', 'Talk to my coordinator'], 'only what is switched on');
+});
+
+test('a Health Care Worker picks from three buttons, and "I can\'t attend" names the camp', async () => {
+  await world();
+  await say(WORKER, 'Hello');
+  const buttons = (await lastSent()).interactive.action.buttons.map((b) => b.reply);
+  assert.deepEqual(buttons.map((b) => b.title), ['My coming camps', "I can't attend", 'Message coordinator']);
+  const [mine, absent, message] = buttons.map((b) => () => say(WORKER, '', tap(b.id, b.title)));
+  assert.equal(await mine(), '*Your Coming Camps*\n- Today, 10:00 AM, Dr. Rao, Pune');
+  assert.match(await absent(), /Which camp can you not attend/);
+  assert.equal((await alerts()).length, 0, 'nobody is told before the camp is chosen');
+  const { sections } = (await lastSent()).interactive.action;
+  assert.deepEqual(sections.map((x) => x.rows.map((r) => r.title)), [['Dr. Rao']]);
+  assert.match(await say(WORKER, '', tap(sections[0].rows[0].id, 'Dr. Rao')), /told your Tylo coordinator[\s\S]*Today, 10:00 AM, Dr\. Rao[\s\S]*stays in your name/);
+  const [note] = await alerts();
+  assert.match(`${note.title} ${note.body}`, /Asha Patil \(Health Care Worker\).*I can't attend this camp.*About Dr\. Rao/);
+  assert.equal((await CampOpsCamp.findOne({ campId: 'BMD-0101' })).hcwName, 'asha patil', 'Zen changes nothing');
+
+  const other = await CampOpsCamp.findOne({ campId: 'BMD-0103' });
+  assert.match(await say(WORKER, '', tap(`zen:absent:${other._id}`, 'Dr. Iyer')), /no longer in your list/, 'someone else\'s camp');
+  assert.match(await message(), /type your message here/);
+  assert.match(await say(WORKER, 'Running 10 minutes late'), /passed your message/);
 });
 
 test('a client can ask for the month’s results, limited to their own camps and to logins with the Dashboard', async () => {
@@ -259,7 +318,7 @@ const userId = async (email) => String((await User.findOne({ email }))._id);
 
 test('a Health Care Worker reply reaches the camp coordinator, and they are told so once', async () => {
   await world();
-  assert.match(await say(WORKER, 'Hi'), /Hello Asha Patil[\s\S]*Today, 10:00 AM, Dr\. Rao[\s\S]*pass it to your coordinator/);
+  assert.match(await say(WORKER, 'Hi'), /^Hello Asha Patil, I am Zen, the Tylo assistant\. How can I help you today\?$/);
   assert.equal((await alerts()).length, 0, 'a greeting needs nobody');
   assert.match(await say(WORKER, 'I cannot come today, fever'), /passed your message to your Tylo coordinator/);
   const [note, ...rest] = await alerts();

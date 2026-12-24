@@ -1,6 +1,7 @@
 /**
- * Zen on WhatsApp: a client's field person sends "Hi" and checks their camps (status, healthcare
- * worker, GPS selfie) without calling the coordinator. Off unless ZEN_WHATSAPP_ENABLED=true.
+ * Zen on WhatsApp: a client's field person says hello, picks from a menu and checks their camps (status,
+ * Health Care Worker, GPS selfie) without calling the coordinator. Off unless ZEN_WHATSAPP_ENABLED=true.
+ * A greeting never shows camp details, and never tells anyone whether a number is registered.
  *
  * Who may ask: numbers in the Client One User Base or the Client Master SPOC list. They see exactly
  * the camps their Client One login shows. Fixed replies only, no AI; anything else goes to a person.
@@ -28,7 +29,7 @@ const SOURCE_MODULE = 'zen';
 const MINUTE = 60_000;
 /** A list or camp the person is choosing from is forgotten after this. */
 const SESSION_MS = 30 * MINUTE;
-/** After a person from Tylo writes, or is asked for, Zen answers only "Hi" and "Menu". */
+/** After a person from Tylo writes, or is asked for, Zen answers only greetings, "Menu" and taps. */
 const HUMAN_MS = 120 * MINUTE;
 /** Messages delivered late by Meta are left for the team instead of being answered out of turn. */
 const LATE_MS = 30 * MINUTE;
@@ -45,12 +46,17 @@ const MAX_CAMPS = 1000;
 const words = (list) => new Set(list.split(' '));
 /** Ignored around a greeting or a thank-you: "Hello sir", "ok thanks Zen". */
 const FILLER = words('sir madam maam mam team zen tylo ji all dear there bhai good morning afternoon evening सर जी');
-const GREETINGS = words('hi hii hiii hello helo hey namaste namaskar menu start help नमस्ते नमस्कार हाय हेलो');
+/** Compared with repeated letters removed, so "hiii", "heyyy" and "hellooo" match too. */
+const GREETINGS = words('hi hie hy hye hey heya helo hlo hlw halo menu start help greetings gm namaste namasthe namastey namaskar namaskaram namaskara vanakam pranam suprabhat salam salaam asalamualaikum adab नमस्ते नमस्कार हाय हेलो हैलो हलो प्रणाम सुप्रभात নমস্কার નમસ્તે ਨਮਸਤੇ வணக்கம் నమస్కారం నమస్తే ನಮಸ್ಕಾರ നമസ്കാരം سلام');
+/** Openings of more than one word. */
+const OPENINGS = /\b(?:how (?:are|r) (?:you|u)(?: doing)?|how do you do|good day|kaise (?:ho|hain?)(?: aap)?|aap kaise (?:ho|hain?)|kem cho|sat sri akal|ram ram|radhe radhe|jai (?:hind|jinendra|shree? krishna|shree? ram|mata di)|as+al+am[uo]? ?al[ae]i?kum|(?:is )?(?:any ?one|any ?body) there|(?:i )?need (?:some )?help|(?:can|could) you (?:please )?help(?: me)?|(?:please )?help me)\b/g;
 const ACKS = words('ok okay k thanks thank you thankyou thx noted yes no done sure haan nahi theek thik hai dhanyavaad shukriya great welcome ठीक है धन्यवाद');
 /** Needs no answer from anyone. "yes" and "no" are not here: they may answer a question from the team. */
 const THANKS = words('ok okay k thanks thank you thankyou thx noted done sure theek thik hai dhanyavaad shukriya great welcome ठीक है धन्यवाद');
 /** Zen changes nothing, so these go to the coordinator. "cancelled" is not here: it asks for a status. */
 const HUMAN_WORDS = words('0 coordinator human agent call callback cancel reschedule postpone prepone change changes shift complaint complain problem issue urgent badal badalna badlo कॉल कैंसल शिकायत');
+/** Asks for the camp list without naming a camp. */
+const CAMP_WORDS = words('camp camps clinic clinics list schedule कैंप कैम्प');
 /** Short questions about the camp just viewed. */
 const FOLLOW_UPS = words('selfie gps photo hcw worker nurse technician status reached reach name naam time started start patients patient kaun kahan aaya aayi aaye pahucha pahuncha pahunch who where cancelled confirmed सेल्फी कौन कहाँ नाम');
 
@@ -63,12 +69,17 @@ const SELECT = [
 ].join(' ');
 
 const text = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
-const plain = (value) => text(value).toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s/-]/gu, ' ').replace(/\s+/g, ' ').trim();
+const plain = (value) => text(value).toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s/-]/gu, ' ').replace(/\s+/g, ' ').trim() || (/👋/u.test(text(value)) ? 'hi' : '');
 const campDay = (camp) => String(camp.campDate || '').slice(0, 10);
 const wordsOf = (value) => plain(value).split(' ').filter(Boolean);
 /** Every word is a greeting or thanks, give or take filler, with at least one that is not filler. */
 const isOnly = (list, set) => list.every((w) => set.has(w) || FILLER.has(w)) && list.some((w) => set.has(w));
-const isGreeting = (list) => isOnly(list, GREETINGS) || (list.length > 0 && list.every((w) => FILLER.has(w)) && list.some((w) => ['good', 'zen'].includes(w)));
+const isOpening = (word) => GREETINGS.has(word) || GREETINGS.has(word.replace(/([a-z])\1+/g, '$1'));
+/** Any opening message: "Hello sir", "Namaste ji", "heyyy", "good morning, how are you". */
+function isGreeting(input) {
+  const list = plain(input).replace(OPENINGS, ' hi ').split(' ').filter(Boolean);
+  return list.length > 0 && list.every((w) => isOpening(w) || FILLER.has(w)) && list.some((w) => isOpening(w) || ['good', 'zen'].includes(w));
+}
 const last10 = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 
 function addDays(iso, days) {
@@ -191,7 +202,11 @@ function dayLabel(iso, now) {
 }
 
 // Ids come back when a button or list line is tapped. A camp id only opens a camp this person may see.
-const TAP = { menu: 'zen:menu', person: 'zen:person', camp: 'zen:camp:', summary: 'zen:summary', files: 'zen:files:' };
+const TAP = {
+  menu: 'zen:menu', today: 'zen:today', coming: 'zen:coming', find: 'zen:find', photos: 'zen:photos', person: 'zen:person',
+  camp: 'zen:camp:', summary: 'zen:summary', files: 'zen:files:', message: 'zen:message', absent: 'zen:absent',
+};
+const MENU_TAPS = new Set([TAP.menu, TAP.today, TAP.coming, TAP.find, TAP.photos, TAP.summary]);
 const MY_CAMPS = { id: TAP.menu, title: 'My camps' };
 const askCoordinator = (camp) => ({ id: camp ? `${TAP.person}:${camp._id}` : TAP.person, title: 'Ask coordinator' });
 const BOTH = { buttons: [MY_CAMPS, askCoordinator()] };
@@ -241,7 +256,7 @@ function listText(heading, camps, now, purpose = 'to see its status, HCW and GPS
 const CHOOSE = 'Choose a camp';
 
 /** The same camps as a list to tap. Typing the number still works. */
-function listChoices(camps, now, { summary = false, idFor = (c) => `${TAP.camp}${c._id}` } = {}) {
+function listChoices(camps, now, { summary = false, help = true, idFor = (c) => `${TAP.camp}${c._id}` } = {}) {
   const { ROW_TITLE, ROW_DETAIL } = CHOICE_LIMITS;
   return {
     list: {
@@ -256,7 +271,7 @@ function listChoices(camps, now, { summary = false, idFor = (c) => `${TAP.camp}$
           })),
         },
         ...(summary ? [{ title: 'Results', rows: [{ ...SUMMARY, description: 'Camps completed, and what we need from you' }] }] : []),
-        { title: 'Need help?', rows: [{ ...askCoordinator(), description: 'We will tell your coordinator to reply here' }] },
+        ...(help ? [{ title: 'Need help?', rows: [{ ...askCoordinator(), description: 'We will tell your coordinator to reply here' }] }] : []),
       ],
     },
   };
@@ -348,15 +363,68 @@ async function summaryText(person, input, now) {
 const wantsSummary = (list) => list.some((w) => ['summary', 'monthly', 'total', 'mahina', 'mahine', 'results'].includes(w))
   || (list.includes('month') && list.some((w) => ['this', 'last', 'is', 'iss', 'pichle', 'previous'].includes(w)));
 
-/** A Health Care Worker or field person who says hello sees their own coming camps, nothing else. */
-function workerGreeting({ name, camps }, now) {
-  const coming = camps.filter((c) => c.status === 'approved' && campDay(c) >= istTodayIso(now)).slice(0, LIST_SIZE);
-  return [
-    `Hello${name ? ` ${name}` : ''}, I am Zen, the Tylo assistant.`,
-    ...(coming.length ? ['', '*Your Coming Camps*', ...coming.map((c) => `- ${dayLabel(campDay(c), now)}, ${formatTime(c.startTime)}, ${doctorOf(c)}${text(c.city) ? `, ${text(c.city)}` : ''}`)] : []),
-    '',
-    'Type your message here, for example if you cannot attend, and I will pass it to your coordinator.',
-  ].join('\n');
+const HOW_TO_FIND = 'type a doctor\'s name, a camp ID or a date like 15-01';
+const helloFrom = (name) => `Hello${name ? ` ${toProperTitleCase(name)}` : ''}, I am Zen, the Tylo assistant. How can I help you today?`;
+
+/** What a client may ask for, as one list to tap. Only what is switched on for them. */
+function clientMenu(person) {
+  return {
+    list: {
+      label: 'Choose an option',
+      sections: [{
+        title: 'Options',
+        rows: [
+          { id: TAP.today, title: 'Today\'s camps' },
+          { id: TAP.coming, title: 'Coming camps', description: `The next ${LIST_DAYS.ahead} days` },
+          { id: TAP.find, title: 'Find a camp', description: 'By doctor, camp ID or date' },
+          ...(person.fileFilters.length ? [{ id: TAP.photos, title: 'Photos and forms', description: 'Selfies and forms of a camp' }] : []),
+          ...(person.summaryFilters.length ? [{ id: TAP.summary, title: 'Camp summary', description: 'This month, and what we need from you' }] : []),
+          { id: TAP.person, title: 'Talk to my coordinator', description: 'We will tell your coordinator to reply here' },
+        ],
+      }],
+    },
+  };
+}
+
+const WORKER_CAMPS = { id: TAP.menu, title: 'My coming camps' };
+const WORKER_MESSAGE = { id: TAP.message, title: 'Message coordinator' };
+const isWorker = (contact) => contact.role === 'Health Care Worker';
+const workerMenu = (contact) => ({ buttons: [WORKER_CAMPS, ...(isWorker(contact) ? [{ id: TAP.absent, title: 'I can\'t attend' }] : []), WORKER_MESSAGE] });
+
+/** The menu of a Health Care Worker or field person. null when the message is for their coordinator. */
+async function contactAnswer({ contact, choice, word, greeting, conversation, phoneE164, state, now }) {
+  const at = now.toISOString();
+  if (greeting) return { reply: word === 'menu' ? 'Please choose an option.' : helloFrom(contact.name), choices: workerMenu(contact), state: { at } };
+  const coming = contact.camps.filter((c) => c.status === 'approved' && campDay(c) >= istTodayIso(now)).slice(0, LIST_SIZE);
+  const campLine = (c) => `${dayLabel(campDay(c), now)}, ${formatTime(c.startTime)}, ${doctorOf(c)}${text(c.city) ? `, ${text(c.city)}` : ''}`;
+
+  if (choice === TAP.menu || ['my camps', 'coming camps', 'my coming camps'].includes(word)) {
+    return {
+      reply: coming.length ? ['*Your Coming Camps*', ...coming.map((c) => `- ${campLine(c)}`)].join('\n') : 'You have no coming camps.',
+      choices: { buttons: workerMenu(contact).buttons.slice(1) },
+      state: { ...state, at },
+    };
+  }
+  // A new request, so the next message is acknowledged again.
+  if (choice === TAP.message) return { reply: 'Please type your message here, and I will pass it to your coordinator.', state: { at } };
+  if (choice === TAP.absent && isWorker(contact)) {
+    if (!coming.length) return { reply: 'You have no coming camps. To tell your coordinator something, please type it here.', choices: { buttons: [WORKER_MESSAGE] }, state: { at } };
+    return {
+      reply: 'Which camp can you not attend? Tap *Choose a camp*, and I will tell your coordinator.',
+      choices: listChoices(coming, now, { idFor: (c) => `${TAP.absent}:${c._id}`, help: false }),
+      state: { ...state, at },
+    };
+  }
+  if (choice.startsWith(`${TAP.absent}:`) && isWorker(contact)) {
+    const camp = coming.find((c) => `${TAP.absent}:${c._id}` === choice);
+    if (!camp) return { reply: 'That camp is no longer in your list.', choices: workerMenu(contact), state: { ...state, at } };
+    await alertTeam({ conversationId: conversation._id, name: contact.name, role: contact.role, phone: `+${phoneE164}`, message: 'I can\'t attend this camp', camp, now });
+    return {
+      reply: `Thank you for telling us. I have told your Tylo coordinator that you can't attend this camp:\n\n${campLine(camp)}\n\nIt stays in your name until they confirm the change. If it is urgent, please call your coordinator.`,
+      state: { at, handedOffAt: at },
+    };
+  }
+  return null;
 }
 
 // ── what they asked ─────────────────────────────────────────────────────────
@@ -424,11 +492,11 @@ async function teamIsWriting(conversation, state, now) {
   return Boolean(await whatsapp.countOutbound({ conversationId: conversation._id, byTeam: true, since }));
 }
 
-/** Works out the answer: { reply, files, state }. With neither a reply nor files Zen stays silent, and the team is alerted instead. */
+/** Works out the answer: { reply, files, state, passOn }, passOn meaning the team is alerted as well. With neither a reply nor files Zen stays silent, and the team is alerted instead. */
 async function respond({ input, choice, pressed, phoneE164, person, contact, conversation, camp: quoted, patientFormsAllowed, now }) {
   const word = plain(input);
   const list = wordsOf(input);
-  const greeting = isGreeting(list);
+  const greeting = isGreeting(input);
   const wantsPerson = list.some((w) => HUMAN_WORDS.has(w));
   const state = conversation.zen || {};
   const active = state.at && now.getTime() - Date.parse(state.at) < SESSION_MS ? state : {};
@@ -446,16 +514,18 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
     };
   }
   if (!person) {
-    if (greeting) {
-      return {
-        reply: contact
-          ? workerGreeting(contact, now)
-          : 'Hello, I am Zen, the Tylo assistant. This mobile number is not registered for a Tylo programme, so I cannot share camp details. Please type your name and your question, and the Tylo team will reply here during working hours.',
-      };
-    }
+    const answer = contact && await contactAnswer({ contact, choice, word, greeting, conversation, phoneE164, state, now });
+    if (answer) return answer;
+    // Someone we do not know is never told whether their number is registered.
+    if (greeting) return { reply: `${helloFrom('')} Please type your name, company and question.`, state: { at } };
     // Told once that the message was passed on; the team is alerted about every message.
     // Someone who pressed a button is always answered, or it looks broken.
-    if (!contact || (!pressed && (waiting || await teamIsWriting(conversation, state, now)))) return { reply: null };
+    if (!pressed && (waiting || await teamIsWriting(conversation, state, now))) return { reply: null };
+    if (!contact) {
+      return {
+        reply: 'Thank you. I have passed your message to the Tylo team, who will reply here during working hours.', state: { at, handedOffAt: at }, passOn: true,
+      };
+    }
     await alertTeam({
       conversationId: conversation._id, name: contact.name, role: contact.role, phone: `+${phoneE164}`, message: input, camp: quoted || contact.camps[0], now,
     });
@@ -467,10 +537,13 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   const pressedPerson = word === '0' || (pressed && wantsPerson);
   const tappedSummary = choice === TAP.summary;
   const [tappedKinds, tappedFilesOf] = choice.startsWith(TAP.files) ? choice.slice(TAP.files.length).split(':') : [];
-  if (!greeting && !tappedCamp && !pressedPerson && !tappedSummary && !tappedFilesOf) {
+  if (!greeting && !tappedCamp && !pressedPerson && !tappedFilesOf && !MENU_TAPS.has(choice)) {
     if (waiting) return { reply: null };
     if (await teamIsWriting(conversation, state, now)) return { reply: null };
   }
+
+  if (greeting) return { reply: word === 'menu' ? 'Please choose an option.' : helloFrom(person.name), choices: clientMenu(person), state: { at } };
+  if (choice === TAP.find) return { reply: `Please ${HOW_TO_FIND}.`, state: { ...active, at } };
 
   const all = await campsFor(person, SEARCH_DAYS, now);
   const byId = new Map(all.map((camp) => [String(camp._id), camp]));
@@ -488,6 +561,11 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   const showFiles = async (camp, { kinds, menu }) => ({
     ...await campFilesAnswer({ person, camp, kinds, menu, patientFormsAllowed, now }), state: { ...kept, campId: String(camp._id), at },
   });
+  const showDays = (heading, none, from, to) => {
+    const today = istTodayIso(now);
+    const found = all.filter((c) => campDay(c) >= addDays(today, from) && campDay(c) <= addDays(today, to));
+    return found.length ? showList([heading], found) : { reply: `${none}\n\nTo find another camp, ${HOW_TO_FIND}.`, choices: BOTH, state: { at } };
+  };
   const gone = { reply: 'That camp is no longer in your list.', choices: BOTH, state: { ...active, at } };
 
   if (tappedCamp) return byId.has(tappedCamp) ? showCamp(byId.get(tappedCamp)) : gone;
@@ -495,6 +573,9 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
     const kinds = tappedKinds.split('-').filter((kind) => Object.hasOwn(FILE_KINDS, kind));
     return byId.has(tappedFilesOf) ? showFiles(byId.get(tappedFilesOf), { kinds, menu: !kinds.length }) : gone;
   }
+
+  if (choice === TAP.today) return showDays('*Today\'s Camps*', 'You have no camps today.', 0, 0);
+  if (choice === TAP.coming) return showDays('*Coming Camps*', `You have no camps in the next ${LIST_DAYS.ahead} days.`, 1, LIST_DAYS.ahead);
 
   if (person.summaryFilters?.length && (tappedSummary || (!wantsPerson && wantsSummary(list)))) {
     return { reply: await summaryText(person, input, now), choices: BOTH, state: { ...active, at } };
@@ -526,13 +607,15 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
     return { reply: `Please reply with a number from 1 to ${active.list.length}.`, choices: BOTH, state: { ...active, at } };
   }
 
-  const asked = greeting ? null : askedFiles(word);
+  // From the menu, always ask which camp.
+  const fromMenu = choice === TAP.photos;
+  const asked = fromMenu ? { kinds: [], menu: true, rest: '' } : askedFiles(word);
   if (asked) {
     const found = searchCamps(all, asked.rest, now);
     if (found && !found.length) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.`, choices: BOTH, state: { ...active, at } };
     const today = all.filter((c) => campDay(c) === istTodayIso(now));
     const about = found ? found.length === 1 && found[0]
-      : (quoted && byId.get(String(quoted._id))) || byId.get(active.campId) || (today.length === 1 && today[0]);
+      : !fromMenu && ((quoted && byId.get(String(quoted._id))) || byId.get(active.campId) || (today.length === 1 && today[0]));
     if (about) return showFiles(about, asked);
     const { kinds, menu } = asked;
     if (kinds.join() === 'pf' && !patientFormsAllowed) return { reply: PATIENT_FORMS_WITHHELD, choices: BOTH, state: { ...active, at } };
@@ -545,7 +628,8 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
     };
   }
 
-  if (!greeting) {
+  const myCamps = choice === TAP.menu;
+  if (!myCamps) {
     const found = searchCamps(all, input, now);
     if (found?.length === 1) return showCamp(found[0]);
     if (found?.length) return showList(['*Camps Found*'], found);
@@ -555,6 +639,8 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
       const todays = all.filter((c) => campDay(c) === istTodayIso(now));
       const camp = byId.get(active.campId) || (todays.length === 1 && todays[0]);
       if (camp) return showCamp(camp);
+    } else if (!list.some((w) => CAMP_WORDS.has(w))) {
+      return { reply: `Sorry, I did not understand that. Please choose an option, or ${HOW_TO_FIND}.`, choices: clientMenu(person), state: { ...active, at } };
     }
   }
 
@@ -562,11 +648,9 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   const near = all.filter((c) => campDay(c) >= addDays(today, -LIST_DAYS.back) && campDay(c) <= addDays(today, LIST_DAYS.ahead));
   // Today and later first, so yesterday never pushes today's camps off the list.
   const ordered = [...near.filter((c) => campDay(c) >= today), ...near.filter((c) => campDay(c) < today)];
-  // "Menu" is asked mid-conversation, so no second introduction.
-  const hello = greeting && word !== 'menu' ? `Hello${person.name ? ` ${toProperTitleCase(person.name)}` : ''}, I am Zen, the Tylo assistant.` : '';
-  if (ordered.length) return showList([...(hello ? [hello, ''] : []), '*Your Camps*'], ordered);
+  if (ordered.length) return showList(['*Your Camps*'], ordered);
   return {
-    reply: `${hello ? `${hello}\n\n` : ''}You have no camps from yesterday to the next ${LIST_DAYS.ahead} days.\n\nTo find another camp, type a doctor's name, a camp ID or a date like 15-01.`,
+    reply: `You have no camps from yesterday to the next ${LIST_DAYS.ahead} days.\n\nTo find another camp, ${HOW_TO_FIND}.`,
     choices: ONLY_COORDINATOR,
     state: { at },
   };
@@ -607,14 +691,13 @@ export async function handleWhatsAppReply({ sendingOn, contextWamid, senderName,
   return 'team_alerted';
 }
 
-async function answerOnWhatsApp({ wamid, at, type, input: typed, choice = '', phoneE164, person, contact, waContactId, conversation, camp, patientFormsAllowed = false }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
+async function answerOnWhatsApp({ wamid, at, type, input, choice = '', phoneE164, person, contact, waContactId, conversation, camp, patientFormsAllowed = false }, { now = new Date(), enabled = env.zenWhatsAppEnabled } = {}) {
   if (!enabled || !WRITTEN.has(type) || now.getTime() - Date.parse(at) > LATE_MS) return 'ignored';
   const recent = await whatsapp.countOutbound({
     conversationId: conversation._id, sourceModule: SOURCE_MODULE, since: new Date(now.getTime() - 60 * MINUTE).toISOString(),
   });
   if (recent >= MAX_REPLIES_PER_HOUR) return 'limited';
-  const input = choice === TAP.menu ? 'menu' : typed;
-  const { reply, files = [], state, choices, askNumber = false } = await respond({
+  const { reply, files = [], state, choices, askNumber = false, passOn = false } = await respond({
     input, choice, pressed: type !== 'text', phoneE164, person, contact, conversation, camp, patientFormsAllowed, now,
   });
   if (!reply && !files.length) return 'silent';
@@ -630,5 +713,5 @@ async function answerOnWhatsApp({ wamid, at, type, input: typed, choice = '', ph
   for (const [i, { key, name, text: caption }] of files.entries()) await send(`file${i}`, { type: 'file', file: { key, name }, text: caption });
   if (reply) await send('reply', { type: 'text', text: reply, askNumber, choices });
   if (state) await whatsapp.saveAssistantState(conversation._id, state);
-  return 'replied';
+  return passOn ? 'replied_and_passed_on' : 'replied';
 }
