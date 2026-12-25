@@ -4,6 +4,7 @@ import { asyncHandler, AppError } from '../../utils/helpers.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
 import { Asset } from '../assets/asset.model.js';
+import { isUnderRepair } from '../assets/assetRepair.js';
 import { CampOpsClient } from '../campOps/campOps.model.js';
 import {
   BOOKABLE_ASSET_STATUSES,
@@ -34,7 +35,7 @@ function publicBookingConfig(asset) {
     serialNumber: asset.serialNumber || '',
     deviceNameSnapshot: asset.deviceNameSnapshot || '',
     status: asset.status || '',
-    statusBookable: BOOKABLE_ASSET_STATUSES.some(
+    statusBookable: !isUnderRepair(asset) && BOOKABLE_ASSET_STATUSES.some(
       (s) => s.toLowerCase() === String(asset.status || '').toLowerCase(),
     ),
     operationalHqId: asset.operationalHqId || null,

@@ -16,6 +16,13 @@ export const Asset = defineCollection('assets', {
   openMovementId: null,
   openRepairId: null,
   openMaintenanceId: null,
+  /** Repair in progress — see assetRepair.js. Dates are YYYY-MM-DD. */
+  repairExpectedReturn: '',
+  repairFromAgreementStatus: '',
+  repairRequestId: null,
+  repairStartedAt: null,
+  /** asset (Asset One) | request (Request One) */
+  repairStartedBy: '',
   /** Device Scheduling — operational geography (not warehouse). */
   operationalHqId: null,
   /** Geo master State(s) for booking coverage (Asset One Device booking). */

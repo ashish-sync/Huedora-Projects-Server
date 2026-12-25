@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import { AppError } from '../../utils/helpers.js';
 import { idsEqual } from '../../utils/entityIds.js';
 import { Asset } from '../assets/asset.model.js';
+import { isUnderRepair } from '../assets/assetRepair.js';
 import { CampOpsClient } from '../campOps/campOps.model.js';
 import { DEVICE_BOOKING_DEFAULTS } from './deviceBooking.constants.js';
 import { assertAssetBookableForClientGeo } from './deviceBooking.eligibility.js';
@@ -272,12 +273,27 @@ async function loadActiveHoldByToken(token) {
   return active;
 }
 
+/** A device can go for repair while a client is still filling in the booking form. */
+export async function assertHeldDevicesNotInRepair(rows) {
+  for (const row of rows || []) {
+    const asset = await Asset.findOne({ _id: row.assetId, isDeleted: false });
+    if (isUnderRepair(asset)) {
+      throw new AppError(
+        'A device in this booking has just gone for repair. Please choose your devices again.',
+        409,
+        'DEVICE_UNDER_REPAIR',
+      );
+    }
+  }
+}
+
 /**
  * Convert soft_lock → confirmed (camp bridge is Stage 4).
  */
 export async function confirmSoftLockHold({ softLockToken, campId = null } = {}) {
   const rows = await loadActiveHoldByToken(softLockToken);
   const nowIso = new Date().toISOString();
+  await assertHeldDevicesNotInRepair(rows);
 
   for (const row of rows) {
     const slot = await assertSerialWindowFree({

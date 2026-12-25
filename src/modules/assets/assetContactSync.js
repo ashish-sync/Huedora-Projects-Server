@@ -2,6 +2,7 @@ import { Contact } from '../contacts/contact.model.js';
 import { Asset } from './asset.model.js';
 import { AgreementAsset } from '../agreements/agreement.model.js';
 import { agreementHasStoredDocument } from './assetAgreementDocument.js';
+import { agreementStatusPatch } from './assetRepair.js';
 
 /** Link asset inventory custodian to the agreement's Contact Directory entry. */
 export async function syncAssetContactFromAgreement(asset, agreement) {
@@ -42,7 +43,7 @@ export async function lockAssetsForSignedAgreement(agreement) {
     if (!current || current === String(agreement._id)) {
       asset.activeAgreementId = agreement._id;
       if (hasDocument) {
-        asset.agreementStatus = 'Agreement Signed';
+        Object.assign(asset, agreementStatusPatch(asset, 'Agreement Signed'));
       }
     }
     await syncAssetContactFromAgreement(asset, agreement);

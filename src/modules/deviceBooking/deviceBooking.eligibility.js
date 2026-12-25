@@ -1,4 +1,5 @@
 import { idsEqual } from '../../utils/entityIds.js';
+import { isUnderRepair } from '../assets/assetRepair.js';
 import {
   BOOKABLE_ASSET_STATUSES,
   BOOKING_ALLOCATION_TYPES,
@@ -91,6 +92,9 @@ export function assertAssetBookableForClient({
   }
   if (!isAssetStatusBookable(asset.status)) {
     reasons.push('STATUS_NOT_BOOKABLE');
+  }
+  if (isUnderRepair(asset)) {
+    reasons.push('UNDER_REPAIR');
   }
   if (requireHq) {
     const hasState = Boolean(

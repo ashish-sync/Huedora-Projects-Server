@@ -8,6 +8,7 @@ import {
 } from '../campOps/campOps.helpers.js';
 import { createCampEnsuringNoDuplicate, CampDuplicateError } from '../campOps/campDuplicate.js';
 import {
+  assertHeldDevicesNotInRepair,
   confirmSoftLockHold,
   cancelReservationsForCamp,
   publicReservationDto,
@@ -66,6 +67,7 @@ export async function confirmHoldAsCamp({
   bookingNoticeHours,
 } = {}) {
   const holdRows = await loadHoldRows(softLockToken);
+  await assertHeldDevicesNotInRepair(holdRows);
   const sample = holdRows[0];
   const clientId = trimStr(campInput.clientId || sample.clientId);
   if (!clientId) throw new AppError('clientId is required', 400, 'VALIDATION_ERROR');

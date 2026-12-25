@@ -11,6 +11,16 @@ import { env } from '../../config/env.js';
 import { Asset } from './asset.model.js';
 import { AssetEvent } from './assetEvent.model.js';
 import { createAsset, transitionAsset } from './asset.service.js';
+import {
+  REPAIR_KEYS,
+  agreementStatusPatch,
+  bookingsDuringRepair,
+  isUnderRepairsStatus,
+  readRepairReturnDate,
+  repairClearedPatch,
+  repairStartPatch,
+} from './assetRepair.js';
+import { AssetRequest } from '../assetRequests/assetRequest.model.js';
 import { notifyRmAssetChanged } from '../users/rmNotify.js';
 import { assertSerialNumberAvailable } from './serialNumber.js';
 import { DeviceMaster } from '../devices/device.model.js';
@@ -26,6 +36,7 @@ import {
 import { nextAgreementNumber } from '../agreements/agreementNumbering.js';
 import { normalizeDocumentType } from '../templates/documentTypes.js';
 import { writeAudit } from '../../utils/audit.js';
+import { formatDate } from '../../utils/dateFormat.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { assertValidPhoneOrEmail } from '../../utils/identityNormalize.js';
 import {
@@ -55,6 +66,17 @@ import { createUploadStorage } from '../../storage/createUploadStorage.js';
 import { ensureUploadCommit } from '../../storage/uploadLifecycle.js';
 
 const agreementUploadRoot = uploadDir('agreements');
+
+/** Asset fields that describe the person holding it. */
+const CUSTODIAN_KEYS = [
+  'contactId',
+  'hcwId',
+  'hcwBusinessId',
+  'custodianName',
+  'custodianContact',
+  'custodianCity',
+  'custodianState',
+];
 
 const agreementUpload = multer({
   storage: createUploadStorage({
@@ -425,7 +447,10 @@ router.post(
     });
 
     asset.activeAgreementId = agreement._id;
-    asset.agreementStatus = normalizeAgreementStatus('Agreement Signed') || 'Agreement Signed';
+    Object.assign(
+      asset,
+      agreementStatusPatch(asset, normalizeAgreementStatus('Agreement Signed') || 'Agreement Signed')
+    );
     await asset.save();
 
     await AgreementActivity.create({
@@ -532,7 +557,10 @@ router.post(
     await agreement.save();
 
     asset.activeAgreementId = agreement._id;
-    asset.agreementStatus = normalizeAgreementStatus('Agreement Signed') || 'Agreement Signed';
+    Object.assign(
+      asset,
+      agreementStatusPatch(asset, normalizeAgreementStatus('Agreement Signed') || 'Agreement Signed')
+    );
     await asset.save();
 
     await AgreementActivity.create({
@@ -589,6 +617,21 @@ router.get(
       .populate('updatedBy', 'fullName email');
     if (!asset) throw new AppError('Asset not found', 404);
     res.json({ data: stripValue(asset, req) });
+  })
+);
+
+/** Bookings that staff need to cover with another machine while this one is away. */
+router.get(
+  '/:id/repair-bookings',
+  requirePermission(PERMISSIONS.ASSETS_READ),
+  asyncHandler(async (req, res) => {
+    const asset = await Asset.findOne({ _id: req.params.id, isDeleted: false });
+    if (!asset) throw new AppError('Asset not found', 404);
+    const returnDate = String(req.query.returnDate || asset.repairExpectedReturn || '').trim();
+    if (returnDate && !/^\d{4}-\d{2}-\d{2}$/.test(returnDate)) {
+      throw new AppError('returnDate must be YYYY-MM-DD', 400, 'VALIDATION_ERROR');
+    }
+    res.json({ data: await bookingsDuringRepair(asset._id, returnDate) });
   })
 );
 
@@ -658,6 +701,7 @@ router.patch(
     const previousSerial = asset.serialNumber;
     const previousCustody = asset.custody;
     const previousContactId = asset.contactId ? String(asset.contactId) : '';
+    const previousLocation = asset.location || null;
 
     const masterPatch = {};
 
@@ -782,6 +826,46 @@ router.patch(
       masterPatch.agreementStatus = asset.agreementStatus;
     }
 
+    // Going for repair needs a return date; coming back clears the repair details.
+    const wasUnderRepair = isUnderRepairsStatus(previousAgreementStatus);
+    const isNowUnderRepair = isUnderRepairsStatus(asset.agreementStatus);
+    const previousReturnDate = asset.repairExpectedReturn || '';
+    const sentReturnDate = req.body.repairExpectedReturn;
+    const repairEnded = wasUnderRepair && !isNowUnderRepair;
+    if (isNowUnderRepair && !wasUnderRepair) {
+      Object.assign(
+        asset,
+        repairStartPatch(
+          { ...asset, agreementStatus: previousAgreementStatus, repairExpectedReturn: '' },
+          { returnDate: readRepairReturnDate(sentReturnDate) }
+        )
+      );
+    } else if (
+      isNowUnderRepair
+      && sentReturnDate !== undefined
+      && String(sentReturnDate || '').trim() !== previousReturnDate
+    ) {
+      asset.repairExpectedReturn = readRepairReturnDate(sentReturnDate);
+    } else if (repairEnded) {
+      const openRequest = asset.repairRequestId
+        ? await AssetRequest.findOne({
+            _id: asset.repairRequestId,
+            isDeleted: false,
+            status: { $in: ['REQUESTED', 'APPROVED'] },
+          })
+        : null;
+      if (openRequest) {
+        throw new AppError(
+          `This asset has an open repair request (${openRequest.requestNumber}). Complete or cancel it in Request One first.`,
+          409,
+          'REPAIR_REQUEST_OPEN'
+        );
+      }
+      Object.assign(asset, repairClearedPatch());
+    }
+    const returnDateChanged =
+      isNowUnderRepair && String(asset.repairExpectedReturn || '') !== previousReturnDate;
+
     if (
       req.body.custody != null ||
       req.body.assetCustody != null ||
@@ -799,6 +883,41 @@ router.patch(
       }
       asset.custody = custody;
       masterPatch.custody = custody;
+    }
+
+    // Tylo Office and Client / Rented have no person holding the asset, so moving there (or
+    // removing the contact) drops the previous custodian. Details sent in this request are set below.
+    const custodianReleased =
+      !custodyRequiresCustodianContact(asset.custody)
+      && (
+        // Old labels such as "TCPL - HO" mean Tylo Office, so compare what they stand for
+        (normalizeDeviceCustody(asset.custody) || asset.custody)
+          !== (normalizeDeviceCustody(previousCustody) || previousCustody)
+        || (req.body.contactId !== undefined && !req.body.contactId && Boolean(previousContactId))
+      );
+    let releasedCustodian = '';
+    if (custodianReleased) {
+      const contact = previousContactId ? await Contact.findOne({ _id: previousContactId }) : null;
+      releasedCustodian = [
+        asset.custodianName || contact?.name,
+        previousLocation?.city || contact?.city,
+      ].filter(Boolean).join(', ');
+      Object.assign(asset, {
+        contactId: null,
+        hcwId: null,
+        hcwBusinessId: null,
+        custodianName: '',
+        custodianContact: '',
+        custodianCity: '',
+        custodianState: '',
+        location: {},
+      });
+      Object.assign(masterPatch, {
+        custodianName: '',
+        custodianContact: '',
+        custodianCity: '',
+        custodianState: '',
+      });
     }
 
     if (req.body.custodianName != null) {
@@ -894,7 +1013,8 @@ router.patch(
       || req.body.assetCustody != null
       || req.body.deviceCustody != null
     );
-    const contactTouched = req.body.contactId !== undefined || req.body.custodianContact != null;
+    const contactTouched =
+      custodianReleased || req.body.contactId !== undefined || req.body.custodianContact != null;
     const custodyChanged =
       custodyTouched && String(asset.custody || '') !== String(previousCustody || '');
     const nextContactId = asset.contactId ? String(asset.contactId) : '';
@@ -922,7 +1042,19 @@ router.patch(
     }
 
     asset.updatedBy = req.user._id;
-    await asset.save();
+    // Blank values are ignored on save unless named here
+    await asset.save({
+      clearKeys: [
+        ...(custodianReleased ? CUSTODIAN_KEYS : []),
+        ...(repairEnded ? REPAIR_KEYS : []),
+      ],
+    });
+    if (returnDateChanged && asset.repairRequestId) {
+      await AssetRequest.updateOne(
+        { _id: asset.repairRequestId, isDeleted: false },
+        { $set: { expectedDate: asset.repairExpectedReturn } }
+      );
+    }
 
     if (asset.deviceMasterId && Object.keys(masterPatch).length) {
       await DeviceMaster.findOneAndUpdate(
@@ -939,10 +1071,18 @@ router.patch(
     if (statusChanged) {
       auditBits.push(`Status: ${previousAgreementStatus || '—'} → ${asset.agreementStatus || '—'}`);
     }
+    if (returnDateChanged) {
+      auditBits.push(
+        `Expected return date: ${previousReturnDate ? `${formatDate(previousReturnDate)} → ` : ''}${formatDate(asset.repairExpectedReturn)}`
+      );
+    }
     if (custodyChanged) {
       auditBits.push(`Custody: ${previousCustody || '—'} → ${asset.custody || '—'}`);
     }
-    if (contactChanged) {
+    if (releasedCustodian) {
+      auditBits.push(`Custodian removed: ${releasedCustodian}`);
+    }
+    if (contactChanged && nextContactId) {
       auditBits.push('Custodian contact updated');
     }
     if (serialChanged) {
@@ -980,6 +1120,7 @@ router.patch(
         toCustody: custodyChanged ? asset.custody || undefined : undefined,
         fromContactId: contactChanged ? previousContactId || undefined : undefined,
         toContactId: contactChanged ? nextContactIdAfterSave || undefined : undefined,
+        fromLocation: custodianReleased ? previousLocation || undefined : undefined,
         reason: auditBits.join('; '),
         actorId: req.user._id,
         actorName: req.user.fullName || req.user.email || undefined,

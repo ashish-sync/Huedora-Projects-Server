@@ -28,6 +28,13 @@ import {
 } from './assetRequest.model.js';
 import { Asset } from '../assets/asset.model.js';
 import { AssetEvent } from '../assets/assetEvent.model.js';
+import {
+  isUnderRepairsStatus,
+  readRepairReturnDate,
+  repairEndPatch,
+  repairStartPatch,
+} from '../assets/assetRepair.js';
+import { DeviceMaster } from '../devices/device.model.js';
 import { Contact } from '../contacts/contact.model.js';
 import {
   LogisticsExpenseCategory,
@@ -47,7 +54,7 @@ import { scopeApproversToSubjectManagers } from '../notifications/notificationRe
 import { User } from '../users/user.model.js';
 import { Role } from '../users/role.model.js';
 import { sendExcel } from '../../utils/excelExport.js';
-import { normalizeTimeOfDay } from '../../utils/dateFormat.js';
+import { formatDate, normalizeTimeOfDay } from '../../utils/dateFormat.js';
 import {
   productPhotoUpload,
   reimbursementBillUpload,
@@ -616,6 +623,9 @@ function validateTypeDetails(requestType, details) {
   if (requestType === 'REPAIR' && !details.issueCategory) {
     throw new AppError('Issue category is required for Repair', 400, 'VALIDATION_ERROR');
   }
+  if (requestType === 'REPAIR') {
+    details.expectedDate = readRepairReturnDate(details.expectedDate);
+  }
   if (requestType === 'MAINTENANCE' && !details.maintenanceKind) {
     throw new AppError('Maintenance kind is required', 400, 'VALIDATION_ERROR');
   }
@@ -872,6 +882,79 @@ async function revokePendingUploadInvites(requestId) {
     { requestId, status: 'PENDING' },
     { $set: { status: 'REVOKED' } }
   );
+}
+
+function repairedEntry(actor, at) {
+  const entry = buildHiringUpdateEntry({
+    kind: 'STATUS',
+    message: 'Marked repaired',
+    actor,
+    progress: 'FULFILLED',
+  });
+  entry.at = at;
+  return entry;
+}
+
+async function saveRepairPatch({ asset, patch, row, actor, reason }) {
+  const saved = await Asset.findOneAndUpdate({ _id: asset._id }, { $set: patch });
+  const statusChanged =
+    patch.agreementStatus && patch.agreementStatus !== asset.agreementStatus;
+  if (statusChanged && asset.deviceMasterId) {
+    await DeviceMaster.updateOne(
+      { _id: asset.deviceMasterId, isDeleted: false },
+      { $set: { agreementStatus: patch.agreementStatus } }
+    );
+  }
+  await AssetEvent.create({
+    assetId: asset._id,
+    at: new Date().toISOString(),
+    eventType: 'FIELD_UPDATE',
+    fromStatus: statusChanged ? asset.agreementStatus || undefined : undefined,
+    toStatus: statusChanged ? patch.agreementStatus : undefined,
+    relatedEntityType: 'AssetRequest',
+    relatedEntityId: row._id,
+    reason,
+    actorId: actor._id,
+    actorName: actor.fullName || actor.email || undefined,
+    actorEmail: actor.email || undefined,
+    actorType: 'USER',
+  });
+  return saved;
+}
+
+/** The asset is out for repair from the moment the request is raised, not once it is approved. */
+async function startRequestRepair(row, actor) {
+  if (row.requestType !== 'REPAIR' || !row.assetId) return;
+  const asset = await Asset.findOne({ _id: row.assetId, isDeleted: false });
+  if (!asset || String(asset.repairRequestId || '') === String(row._id)) return;
+  await saveRepairPatch({
+    asset,
+    patch: repairStartPatch(asset, { returnDate: row.expectedDate, request: row }),
+    row,
+    actor,
+    reason: `Repair raised in ${row.requestNumber}${
+      row.expectedDate ? `; expected return date: ${formatDate(row.expectedDate)}` : ''
+    }`,
+  });
+}
+
+/** Repaired, or the request was refused, cancelled or deleted. */
+async function endRequestRepair(row, actor, { repaired = false } = {}) {
+  if (row.requestType !== 'REPAIR' || !row.assetId) return;
+  const asset = await Asset.findOne({ _id: row.assetId, isDeleted: false });
+  if (!asset || String(asset.repairRequestId || '') !== String(row._id)) return;
+  // Asset One had already put it in repair, so refusing this request does not bring it back
+  const stillInRepair =
+    !repaired && asset.repairStartedBy === 'asset' && isUnderRepairsStatus(asset.agreementStatus);
+  await saveRepairPatch({
+    asset,
+    patch: stillInRepair ? { repairRequestId: null } : await repairEndPatch(asset),
+    row,
+    actor,
+    reason: repaired
+      ? `Repair completed in ${row.requestNumber}`
+      : `Repair request ${row.requestNumber} closed without repair`,
+  });
 }
 
 async function releaseRequestAssetLock(row, { restoreServiceStatus = false } = {}) {
@@ -1542,7 +1625,10 @@ router.post(
     }
     if (
       requestType === 'REPAIR' &&
-      (asset?.openRepairId || asset?.openMaintenanceId || asset?.openMovementId)
+      (asset?.repairRequestId ||
+        asset?.openRepairId ||
+        asset?.openMaintenanceId ||
+        asset?.openMovementId)
     ) {
       throw new AppError('Asset already has an open request', 400, 'ASSET_LOCKED');
     }
@@ -1699,6 +1785,7 @@ router.post(
     if (requestType === 'HIRING') {
       await markCampHiringRequested(row);
     }
+    await startRequestRepair(row, req.user);
 
     await notifyApprovers({ request: row, actorId: req.user._id, reason });
 
@@ -1921,6 +2008,8 @@ router.post(
           { _id: asset._id },
           { $set: { status: 'Repair', openRepairId: row._id } }
         );
+        // Requests raised before repairs were marked at once
+        await startRequestRepair(row, req.user);
       } else if (row.requestType === 'MAINTENANCE') {
         await Asset.findOneAndUpdate(
           { _id: asset._id },
@@ -1997,6 +2086,7 @@ router.post(
       }
     );
     if (!row) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
+    await endRequestRepair(row, req.user);
     await revokePendingUploadInvites(row._id);
 
     await writeAudit({
@@ -2084,6 +2174,7 @@ router.post(
     if (current.status === 'APPROVED') {
       await releaseRequestAssetLock(current, { restoreServiceStatus: true });
     }
+    await endRequestRepair(current, req.user);
     await revokePendingUploadInvites(current._id);
     await writeAudit({
       actorId: req.user._id,
@@ -2114,9 +2205,6 @@ async function softDeleteAssetRequest(req, res) {
 
   const before = current.toObject ? current.toObject() : { ...current };
 
-  if (current.status === 'APPROVED') {
-    await releaseRequestAssetLock(current, { restoreServiceStatus: true });
-  }
   await revokePendingUploadInvites(current._id);
 
   const { commitUserSoftDeletion } = await import('../deletion/deletionRemark.js');
@@ -2129,6 +2217,14 @@ async function softDeleteAssetRequest(req, res) {
     entityType: 'AssetRequest',
     action: 'ASSET_REQUEST.DELETE',
   });
+
+  // Only once the delete went through: it is refused without a remark
+  if (before.status === 'APPROVED') {
+    await releaseRequestAssetLock(current, { restoreServiceStatus: true });
+  }
+  if (['REQUESTED', 'APPROVED'].includes(before.status)) {
+    await endRequestRepair(current, req.user);
+  }
 
   res.json({ data: { ok: true, id: current._id } });
 }
@@ -2227,13 +2323,23 @@ router.post(
         status: 'APPROVED',
         fulfillmentPendingLineIds: { $nin: requestProductLineIds(row) },
       },
-      { $set: { status: 'COMPLETED', completedAt, hiringProgress: 'FULFILLED' } }
+      {
+        $set: {
+          status: 'COMPLETED',
+          completedAt,
+          hiringProgress: 'FULFILLED',
+          ...(row.requestType === 'REPAIR'
+            ? { hiringUpdates: [...hiringUpdatesOf(row), repairedEntry(req.user, completedAt)] }
+            : {}),
+        },
+      }
     );
     if (!row) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
 
     if (asset) {
       if (row.requestType === 'REPAIR' || row.requestType === 'MAINTENANCE') {
         await releaseRequestAssetLock(row, { restoreServiceStatus: true });
+        await endRequestRepair(row, req.user, { repaired: true });
       }
       if (isLogistics(row.requestType)) {
         const before = {
@@ -2428,6 +2534,27 @@ router.post(
       processEntry,
     ];
 
+    // Naming who will repair it is not the end of the repair: "Mark repaired" (/complete) is.
+    if (row.requestType === 'REPAIR') {
+      processEntry.progress = 'IN_PROGRESS';
+      row = await AssetRequest.findOneAndUpdate(
+        { _id: row._id, isDeleted: false, status: 'APPROVED' },
+        { $set: { hiringProgress: 'IN_PROGRESS', hiringUpdates: updates, ...outcome.patch } }
+      );
+      if (!row) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
+      await writeAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'ASSET_REQUEST.PROCESS',
+        entityType: 'AssetRequest',
+        entityId: row._id,
+        after: { status: row.status, ...outcome.patch },
+        requestId: req.requestId,
+      });
+      res.json({ data: row });
+      return;
+    }
+
     row = await AssetRequest.findOneAndUpdate(
       {
         _id: row._id,
@@ -2453,6 +2580,7 @@ router.post(
     if (asset) {
       if (row.requestType === 'REPAIR' || row.requestType === 'MAINTENANCE') {
         await releaseRequestAssetLock(row, { restoreServiceStatus: true });
+        await endRequestRepair(row, req.user, { repaired: true });
       }
       if (isLogistics(row.requestType)) {
         const before = {

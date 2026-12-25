@@ -1,5 +1,6 @@
 import { DEVICE_SCHEDULE_DEFAULTS } from './deviceSchedule.config.js';
 import { idsEqual } from '../../utils/entityIds.js';
+import { isUnderRepair } from '../assets/assetRepair.js';
 
 /**
  * V1 auto-allocation gate for a single asset candidate (HQ pool model).
@@ -19,6 +20,9 @@ export async function assertAssetEligibleForAutoAllocation({
   const status = String(asset.status || '');
   if (!allowedStatuses.includes(status)) {
     reasons.push('STATUS_NOT_ALLOCATABLE');
+  }
+  if (isUnderRepair(asset)) {
+    reasons.push('UNDER_REPAIR');
   }
 
   if (!asset.operationalHqId) {

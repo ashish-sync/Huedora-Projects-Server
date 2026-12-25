@@ -55,6 +55,7 @@ import { requireSafeUploads, UPLOAD_RULES } from '../../utils/rejectUnsafeUpload
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
 import { ensureUploadCommit } from '../../storage/uploadLifecycle.js';
 import { copyLocalUpload } from '../../storage/persistUpload.js';
+import { agreementStatusPatch } from '../assets/assetRepair.js';
 import { sendUploadFile } from '../../storage/serveUpload.js';
 import { buildStoredUploadFileName } from '../../storage/uploadKeys.js';
 
@@ -84,6 +85,16 @@ const canReadAgreements = requirePermission(
   PERMISSIONS.AGREEMENTS_READ,
   PERMISSIONS.AGREEMENTS_WRITE,
 );
+
+/** The agreement no longer covers this asset. */
+async function releaseAssetFromAgreement(assetId, agreementId) {
+  const asset = await Asset.findOne({ _id: assetId, activeAgreementId: agreementId });
+  if (!asset) return;
+  await Asset.updateOne(
+    { _id: assetId, activeAgreementId: agreementId },
+    { $set: { activeAgreementId: null, ...agreementStatusPatch(asset, 'Not Initiated') } }
+  );
+}
 
 async function logActivity(agreementId, req, action, message, meta = null) {
   await AgreementActivity.create({
@@ -1315,7 +1326,7 @@ router.post(
       if (!asset) continue;
       asset.activeAgreementId = agreement._id;
       if (hasAgreementDocument) {
-        asset.agreementStatus = 'Agreement Signed';
+        Object.assign(asset, agreementStatusPatch(asset, 'Agreement Signed'));
       }
       await syncAssetContactFromAgreement(asset, agreement);
       await asset.save();
@@ -1356,10 +1367,7 @@ router.post(
       link.isActive = false;
       link.unlinkedAt = new Date();
       await link.save();
-      await Asset.updateOne(
-        { _id: link.assetId, activeAgreementId: agreement._id },
-        { $set: { activeAgreementId: null, agreementStatus: 'Not Initiated' } }
-      );
+      await releaseAssetFromAgreement(link.assetId, agreement._id);
     }
     await logActivity(agreement._id, req, 'TERMINATED', 'Agreement terminated');
     try {
@@ -1395,10 +1403,7 @@ async function softDeleteAgreement(req, res) {
     link.isActive = false;
     link.unlinkedAt = new Date();
     await link.save();
-    await Asset.updateOne(
-      { _id: link.assetId, activeAgreementId: agreement._id },
-      { $set: { activeAgreementId: null, agreementStatus: 'Not Initiated' } }
-    );
+    await releaseAssetFromAgreement(link.assetId, agreement._id);
   }
 
   await AgreementDocument.updateMany(
@@ -1477,7 +1482,7 @@ router.post(
         if (['ACTIVE', 'COMPLETED'].includes(agreement.status)) {
           asset.activeAgreementId = agreement._id;
           if (await agreementHasStoredDocument(agreement._id)) {
-            asset.agreementStatus = 'Agreement Signed';
+            Object.assign(asset, agreementStatusPatch(asset, 'Agreement Signed'));
           }
           await syncAssetContactFromAgreement(asset, agreement);
           await asset.save();

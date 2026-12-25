@@ -28,6 +28,7 @@ import {
   isAgreementSignedStatus,
 } from './device.constants.js';
 import { assertCanSetAgreementSigned } from '../assets/assetAgreementDocument.js';
+import { isUnderRepairsStatus, readRepairReturnDate } from '../assets/assetRepair.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
 import { formatTextValue, cleanSpaces } from '../../utils/textFormat.js';
 import { assertSerialNumberAvailable, normalizeSerialNumber } from '../assets/serialNumber.js';
@@ -322,6 +323,13 @@ async function createDeviceRecord(input, user, requestId) {
       addedMonth: withContact.purchaseMonth,
       remarks: withContact.description || undefined,
       agreementStatus: withContact.agreementStatus,
+      ...(isUnderRepairsStatus(withContact.agreementStatus)
+        ? {
+            repairExpectedReturn: resolved.repairExpectedReturn || '',
+            repairStartedAt: new Date().toISOString(),
+            repairStartedBy: 'asset',
+          }
+        : {}),
       custody: withContact.custody,
       assetType: withContact.assetType,
       productType: withContact.productType || 'Medical Device',
@@ -435,8 +443,14 @@ router.post(
   canWriteDevicesOrAssets,
   asyncHandler(async (req, res) => {
     const purchaseMonth = normalizePurchaseMonth(req.body.purchaseMonth || req.body.purchase);
+    const repairExpectedReturn = isUnderRepairsStatus(
+      normalizeAgreementStatus(req.body.agreementStatus ?? req.body.assetStatus)
+    )
+      ? readRepairReturnDate(req.body.repairExpectedReturn)
+      : '';
     const data = await createDeviceRecord(
       {
+        repairExpectedReturn,
         productId: req.body.productId,
         productType: req.body.productType,
         name: req.body.name || req.body.deviceName,
