@@ -502,6 +502,14 @@ export function campSnapshotPricing(camp) {
   return campDuration ? { campDuration } : null;
 }
 
+/** What a camp pays out, and what is still due. */
+export function campPayoutAmounts(camp = {}) {
+  const totalPayout = Math.round(
+    (num(camp.campAmount) + num(camp.travelling) + num(camp.overtimeExpense) + num(camp.otherExpenses)) * 100,
+  ) / 100;
+  return { totalPayout, balance: Math.round((totalPayout - num(camp.paidAmount)) * 100) / 100 };
+}
+
 export function computeLifecycleDerived(camp = {}, { pricing = null } = {}) {
   const startTime = localTrim(camp.startTime);
   const endTime = localTrim(camp.endTime);
@@ -541,14 +549,7 @@ export function computeLifecycleDerived(camp = {}, { pricing = null } = {}) {
   const otherRevenueDistance = autoRevenue ? autoRevenue.otherRevenueDistance : 0;
   const totalRevenue = Math.round((campRevenue + travelRevenue + overtimeRevenue + otherRevenue) * 100) / 100;
 
-  const campAmount = num(camp.campAmount);
-  const travelling = num(camp.travelling);
-  const overtimeExpense = num(camp.overtimeExpense);
-  const otherExpenses = num(camp.otherExpenses);
-  const totalPayout = Math.round((campAmount + travelling + overtimeExpense + otherExpenses) * 100) / 100;
-
-  const paidAmount = num(camp.paidAmount);
-  const balance = Math.round((totalPayout - paidAmount) * 100) / 100;
+  const { totalPayout, balance } = campPayoutAmounts(camp);
   const netContribution = Math.round((totalRevenue - totalPayout) * 100) / 100;
 
   const kmRoundTrip = num(camp.kmRoundTrip);

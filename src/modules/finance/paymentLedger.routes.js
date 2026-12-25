@@ -13,7 +13,7 @@ const canRead = requirePermission(PERMISSIONS.FINANCE_READ, PERMISSIONS.FINANCE_
 const canWrite = requirePermission(PERMISSIONS.FINANCE_WRITE);
 
 /** Full PAN only for people who work in Finance; view-only users see the last four characters. */
-function panOptions(req) {
+export function panOptions(req) {
   return {
     showPan: hasPermission(req, PERMISSIONS.FINANCE_WRITE) || hasPermission(req, PERMISSIONS.FINANCE_PAY),
   };

@@ -6,6 +6,7 @@
  * Source records keep a running paid total, so each row is the change in that total.
  * A lower total is stored as a negative correction, never by deleting history.
  */
+import { readFields } from '../../store/readFields.js';
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import { AssetRequest } from '../assetRequests/assetRequest.model.js';
 import { Contact } from '../contacts/contact.model.js';
@@ -106,10 +107,12 @@ function paymentDetails(sourceType, doc) {
   };
 }
 
-export async function loadByIds(model, ids) {
+/** With `fields`, only those are read and the rows cannot be saved. */
+export async function loadByIds(model, ids, fields = '') {
   const unique = [...new Set(ids.map(str).filter(Boolean))];
   if (!unique.length) return new Map();
-  const rows = await model.find({ _id: { $in: unique } });
+  const filter = { _id: { $in: unique } };
+  const rows = fields ? await readFields(model, filter, fields) : await model.find(filter);
   return new Map(rows.map((row) => [String(row._id), row]));
 }
 
@@ -249,25 +252,41 @@ export async function recordSourcePayment(params) {
   }
 }
 
+/** `amountFields`: what paidTotalOf reads for that type. */
 const SOURCES = [
   {
     sourceType: 'camp',
-    load: () => CampOpsCamp.find({ isDeleted: false, submittedToFinanceAt: { $ne: null } }).select(
-      'campId clientName campaignName hcwContactId hcwName paidAmount totalPayout financePaymentStatus financeProcessedAt transactionId paymentRemark createdAt updatedAt',
-    ),
+    model: CampOpsCamp,
+    filter: { isDeleted: false, submittedToFinanceAt: { $ne: null } },
+    fields: 'campId clientName campaignName hcwContactId hcwName paidAmount totalPayout financePaymentStatus financeProcessedAt transactionId paymentRemark createdAt updatedAt',
+    amountFields: 'paidAmount totalPayout financePaymentStatus',
   },
-  { sourceType: 'vendor_bill', load: () => FinanceInvoice.find({ isDeleted: false }) },
+  {
+    sourceType: 'vendor_bill',
+    model: FinanceInvoice,
+    filter: { isDeleted: false },
+    amountFields: 'paidAmount totalAmount status',
+  },
   {
     sourceType: 'reimbursement',
-    load: () => AssetRequest.find({ isDeleted: false, requestType: 'REIMBURSEMENT', status: 'COMPLETED' }),
+    model: AssetRequest,
+    filter: { isDeleted: false, requestType: 'REIMBURSEMENT', status: 'COMPLETED' },
+    amountFields: 'processAmount status',
   },
 ];
 
-/** Source records whose paid total differs from the ledger. */
-async function findGaps() {
-  const entries = await FinancePayment.find({}).select(
-    'sourceType sourceId amount sequence kind createdAt paidOn financialYear payeeName payeeContactId payeeSupplierId payeeUserId pan',
-  );
+function loadSourceDocs({ model, filter, fields, amountFields }, amountsOnly) {
+  if (amountsOnly) return readFields(model, filter, amountFields);
+  return fields ? model.find(filter).select(fields) : model.find(filter);
+}
+
+/** Source records whose paid total differs from the ledger. `amountsOnly` is enough to count them, not to add them. */
+async function findGaps({ amountsOnly = false } = {}) {
+  const entries = amountsOnly
+    ? await readFields(FinancePayment, {}, 'sourceType sourceId amount payeeContactId payeeSupplierId pan')
+    : await FinancePayment.find({}).select(
+      'sourceType sourceId amount sequence kind createdAt paidOn financialYear payeeName payeeContactId payeeSupplierId payeeUserId pan',
+    );
   const bySource = new Map();
   for (const entry of entries) {
     const key = `${entry.sourceType}:${entry.sourceId}`;
@@ -277,8 +296,9 @@ async function findGaps() {
     bySource.set(key, bucket);
   }
   const gaps = [];
-  for (const { sourceType, load } of SOURCES) {
-    for (const doc of await load()) {
+  for (const source of SOURCES) {
+    const { sourceType } = source;
+    for (const doc of await loadSourceDocs(source, amountsOnly)) {
       const bucket = bySource.get(`${sourceType}:${doc._id}`) || { total: 0, rows: [] };
       const amount = round2(paidTotalOf(sourceType, doc) - bucket.total);
       if (amount) gaps.push({ sourceType, doc, amount, rows: bucket.rows });
@@ -290,8 +310,8 @@ async function findGaps() {
 async function findFillablePans(entries) {
   const missing = entries.filter((row) => !row.pan && (row.payeeContactId || row.payeeSupplierId));
   const [contacts, suppliers] = await Promise.all([
-    loadByIds(Contact, missing.map((row) => row.payeeContactId)),
-    loadByIds(LogisticsSupplier, missing.map((row) => row.payeeSupplierId)),
+    loadByIds(Contact, missing.map((row) => row.payeeContactId), 'panNumber'),
+    loadByIds(LogisticsSupplier, missing.map((row) => row.payeeSupplierId), 'panCard'),
   ]);
   return missing
     .map((row) => ({
@@ -303,7 +323,7 @@ async function findFillablePans(entries) {
 }
 
 export async function pendingLedgerWork() {
-  const { gaps, entries } = await findGaps();
+  const { gaps, entries } = await findGaps({ amountsOnly: true });
   const pans = await findFillablePans(entries);
   return {
     payments: gaps.length,

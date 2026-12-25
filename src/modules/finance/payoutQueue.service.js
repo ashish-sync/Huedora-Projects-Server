@@ -3,7 +3,9 @@
  * Rows use the camp payout field names so one table, panel and download fit all types.
  * Paying still goes through each source's own route, so its rules always apply.
  */
+import { ObjectId } from 'mongodb';
 import { PERMISSIONS } from '../../config/constants.js';
+import { readFields } from '../../store/readFields.js';
 import { AppError } from '../../utils/helpers.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
 import { AssetRequest } from '../assetRequests/assetRequest.model.js';
@@ -14,7 +16,7 @@ import { LogisticsSupplier } from '../logistics/logistics.model.js';
 import { User } from '../users/user.model.js';
 import { commercialDocumentDateRange } from './commercialDocumentDateRange.js';
 import { FinanceInvoice } from './finance.model.js';
-import { PAYMENT_SOURCE_LABELS, loadByIds, paidTotalOf } from './paymentLedger.service.js';
+import { PAYMENT_SOURCE_LABELS, loadByIds, maskPan, normalizePan, paidTotalOf } from './paymentLedger.service.js';
 import { assertVendorBillPaySegregationOfDuties } from './vendorBill.sod.js';
 import { normalizeVendorBillStatus } from './vendorBill.constants.js';
 
@@ -33,6 +35,10 @@ const BILL_FIELDS = 'billNumber invoiceNumber invoiceKey billDate invoiceDate ve
 const REIMBURSEMENT_FIELDS = 'requestNumber expenseDate raisedFor raisedForContactId requestorId payeeName '
   + 'associateWithClient clientName divisionTherapy expenseCategory expenseSubCategory amount status processAmount '
   + 'processReference processRemark processPaidOn completedAt approvedAt createdAt updatedAt';
+/** Enough to order the queue, add up its totals and name the groups. */
+const BILL_SUMMARY_FIELDS = 'totalAmount paidAmount status approvedAt createdAt vendorName';
+const REIMBURSEMENT_SUMMARY_FIELDS = 'amount status processAmount approvedAt createdAt associateWithClient clientName '
+  + 'divisionTherapy payeeName raisedFor raisedForContactId requestorId';
 
 const REQUEST_STATUSES = { not_paid: ['APPROVED'], under_review: [], paid: ['COMPLETED'] };
 
@@ -85,19 +91,26 @@ function billPayBlock(bill, actor) {
   }
 }
 
-export async function findVendorBills({ q, status, range }) {
-  return FinanceInvoice.find({
-    isDeleted: false,
-    status: statusFilter(BILL_STATUSES, status),
-    $and: [
-      searchFilter(q, ['billNumber', 'invoiceNumber', 'invoiceKey', 'vendorName', 'transactionId', 'expenseCategory']),
-      billDateFilter(range),
-    ],
-  }).select(BILL_FIELDS);
+export function vendorBillSource({ q, status, range }, actor) {
+  return {
+    model: FinanceInvoice,
+    filter: {
+      isDeleted: false,
+      status: statusFilter(BILL_STATUSES, status),
+      $and: [
+        searchFilter(q, ['billNumber', 'invoiceNumber', 'invoiceKey', 'vendorName', 'transactionId', 'expenseCategory']),
+        billDateFilter(range),
+      ],
+    },
+    fields: BILL_FIELDS,
+    toRows: (docs) => vendorBillPayouts(docs, { actor }),
+    summaryFields: () => BILL_SUMMARY_FIELDS,
+    toSummaries: (docs) => vendorBillPayouts(docs, { actor, details: false }),
+  };
 }
 
-/** `details: false` skips the payee lookups, for counting and sorting the whole queue. */
-export async function vendorBillPayouts(bills, { actor, details = true }) {
+/** `details: false` skips the payee lookups. */
+async function vendorBillPayouts(bills, { actor, details = true }) {
   const [contacts, suppliers] = !details ? [new Map(), new Map()] : await Promise.all([
     loadByIds(Contact, bills.map((row) => row.contactId)),
     loadByIds(LogisticsSupplier, bills.map((row) => row.vendorMasterId)),
@@ -136,17 +149,25 @@ export async function vendorBillPayouts(bills, { actor, details = true }) {
   });
 }
 
-export async function findReimbursements({ q, status, range }) {
-  return AssetRequest.find({
-    isDeleted: false,
-    requestType: 'REIMBURSEMENT',
-    status: statusFilter(REQUEST_STATUSES, status),
-    ...(range ? { expenseDate: range } : {}),
-    ...searchFilter(q, ['requestNumber', 'payeeName', 'clientName', 'divisionTherapy', 'processReference', 'expenseCategory']),
-  }).select(REIMBURSEMENT_FIELDS);
+export function reimbursementSource({ q, status, range }, actor) {
+  return {
+    model: AssetRequest,
+    filter: {
+      isDeleted: false,
+      requestType: 'REIMBURSEMENT',
+      status: statusFilter(REQUEST_STATUSES, status),
+      ...(range ? { expenseDate: range } : {}),
+      ...searchFilter(q, ['requestNumber', 'payeeName', 'clientName', 'divisionTherapy', 'processReference', 'expenseCategory']),
+    },
+    fields: REIMBURSEMENT_FIELDS,
+    toRows: (docs) => reimbursementPayouts(docs, { actor }),
+    summaryFields: () => REIMBURSEMENT_SUMMARY_FIELDS,
+    // The payee's name comes from their live record
+    toSummaries: (docs, groupBy) => reimbursementPayouts(docs, { actor, details: groupBy === 'hcw' }),
+  };
 }
 
-export async function reimbursementPayouts(requests, { actor, details = true }) {
+async function reimbursementPayouts(requests, { actor, details = true }) {
   const [contacts, users] = !details ? [new Map(), new Map()] : await Promise.all([
     loadByIds(Contact, requests.map((row) => (row.raisedFor === 'OTHER' ? row.raisedForContactId : ''))),
     loadByIds(User, requests.map((row) => row.requestorId)),
@@ -188,6 +209,36 @@ export async function reimbursementPayouts(requests, { actor, details = true }) 
   });
 }
 
+/** Contact Directory associations as Accounts names them. Anything else is Others. */
+const ASSOCIATION_LABELS = {
+  'full-time': 'Full Timer',
+  'full timer': 'Full Timer',
+  individual: 'Individual',
+  'service provider': 'Service Provider',
+};
+
+function associationOf(row, contact) {
+  if (row.payeeIsServiceProvider) return 'Service Provider';
+  // A camp worker with no directory record: unknown, so left blank
+  if ((row.payoutType || 'camp') === 'camp' && !contact) return '';
+  return ASSOCIATION_LABELS[str(contact?.resourceType).toLowerCase()] || 'Others';
+}
+
+/** Adds the payee's association and PAN, for the downloads only: the page never sends a PAN. */
+export async function withPayeeTaxDetails(rows, { showPan = false } = {}) {
+  const [contacts, suppliers] = await Promise.all([
+    loadByIds(Contact, rows.map((row) => row.payeeContactId), 'resourceType panNumber'),
+    loadByIds(LogisticsSupplier, rows.map((row) => row.payeeSupplierId), 'panCard'),
+  ]);
+  return rows.map((row) => {
+    const contact = contacts.get(str(row.payeeContactId));
+    const pan = normalizePan(contact?.panNumber) || normalizePan(suppliers.get(str(row.payeeSupplierId))?.panCard);
+    return { ...row, payeeAssociation: associationOf(row, contact), panNumber: showPan ? pan : maskPan(pan) };
+  });
+}
+
+/** Made once: passing these options to localeCompare sets them up again on every comparison. */
+const GROUP_ORDER = new Intl.Collator(undefined, { sensitivity: 'base' });
 const GROUP_KEYS = {
   type: (row) => row.payoutTypeLabel,
   client: (row) => row.clientName,
@@ -196,8 +247,6 @@ const GROUP_KEYS = {
   hcw: (row) => row.payeeName || row.hcwName,
   division: (row) => row.campaignType,
 };
-/** These names come from the live client and contact records, so every row needs its details first. */
-const GROUPS_NEEDING_DETAILS = new Set(['client', 'hcw']);
 
 /** Same rules as the page: part payments already made are not counted as due. */
 function totalsOf(rows) {
@@ -211,43 +260,57 @@ function totalsOf(rows) {
   };
 }
 
+/** Full details for the rows on the page. Older records can hold their id as an ObjectId. */
+async function loadPageRows(source, ids) {
+  if (!ids.length) return new Map();
+  const either = ids.flatMap((id) => (/^[0-9a-f]{24}$/i.test(id) ? [id, new ObjectId(id)] : [id]));
+  const docs = await readFields(source.model, { $and: [source.filter, { _id: { $in: either } }] }, source.fields);
+  const rows = await source.toRows(docs);
+  return new Map(rows.map((row) => [str(row._id), row]));
+}
+
 /**
  * One page of the queue, plus totals for everything that matches the filters.
- * Bank details are looked up only for the rows sent, unless `limit` is left out (the download).
- * `sources`: [{ docs, toRows(docs, { details }) }], one per payout type.
+ * Only a few fields are read for the whole queue; the rest is loaded for the rows sent.
+ * Without `limit` (the download) every row is loaded in full.
+ *
+ * `sources`, one per payout type: `filter` on `model`; `fields` and `toRows(docs)` make the rows sent;
+ * `summaryFields(groupBy)` and `toSummaries(docs, groupBy)` give the amounts, date and group name.
  */
 export async function payoutQueuePage(sources, { page = 1, limit = 0, groupBy = '' } = {}) {
   if (groupBy && !Object.hasOwn(GROUP_KEYS, groupBy)) throw new AppError('Select a valid group', 400, 'VALIDATION_ERROR');
-  const details = !limit || GROUPS_NEEDING_DETAILS.has(groupBy);
   const entries = (await Promise.all(sources.map(async (source) => {
-    const rows = await source.toRows(source.docs, { details });
-    return rows.map((row, i) => ({ row, source, doc: source.docs[i] }));
+    const rows = limit
+      ? await source.toSummaries(await readFields(source.model, source.filter, source.summaryFields(groupBy)), groupBy)
+      : await source.toRows(await readFields(source.model, source.filter, source.fields));
+    return rows.map((row) => ({
+      row, source, id: str(row._id), sentAt: str(row.submittedToFinanceAt), key: str(GROUP_KEYS[groupBy]?.(row)) || '—',
+    }));
   }))).flat();
-  const keyOf = (entry) => str(GROUP_KEYS[groupBy]?.(entry.row)) || '—';
   // The id settles ties, so a row never repeats or goes missing between pages.
   entries.sort((a, b) =>
-    (groupBy ? keyOf(a).localeCompare(keyOf(b), undefined, { sensitivity: 'base' }) || keyOf(a).localeCompare(keyOf(b)) : 0)
-    || str(b.row.submittedToFinanceAt).localeCompare(str(a.row.submittedToFinanceAt))
-    || str(a.row._id).localeCompare(str(b.row._id)));
+    (groupBy ? GROUP_ORDER.compare(a.key, b.key) || a.key.localeCompare(b.key) : 0)
+    || b.sentAt.localeCompare(a.sentAt)
+    || a.id.localeCompare(b.id));
 
   const total = entries.length;
   const pages = limit ? Math.ceil(total / limit) : Math.min(1, total);
   const current = Math.min(Math.max(1, page), pages || 1);
   const shown = limit ? entries.slice((current - 1) * limit, current * limit) : entries;
-  if (!details) {
-    await Promise.all(sources.map(async (source) => {
-      const mine = shown.filter((entry) => entry.source === source);
-      const rows = await source.toRows(mine.map((entry) => entry.doc), { details: true });
-      mine.forEach((entry, i) => { entry.row = rows[i]; });
-    }));
+  let rows = shown.map((entry) => entry.row);
+  if (limit) {
+    const loaded = new Map(await Promise.all(sources.map(async (source) =>
+      [source, await loadPageRows(source, shown.filter((entry) => entry.source === source).map((entry) => entry.id))])));
+    // A record deleted, returned or paid between the two reads may no longer match, so it is left out
+    rows = shown.map((entry) => loaded.get(entry.source).get(entry.id)).filter(Boolean);
   }
   let groups;
   if (groupBy) {
-    groups = Object.fromEntries([...new Set(shown.map(keyOf))].map((key) =>
-      [key, totalsOf(entries.filter((entry) => keyOf(entry) === key).map((entry) => entry.row))]));
+    groups = Object.fromEntries([...new Set(shown.map((entry) => entry.key))].map((key) =>
+      [key, totalsOf(entries.filter((entry) => entry.key === key).map((entry) => entry.row))]));
   }
   return {
-    rows: shown.map((entry) => entry.row),
+    rows,
     meta: { page: current, limit: limit || total, total, pages, totals: totalsOf(entries.map((entry) => entry.row)), groups },
   };
 }

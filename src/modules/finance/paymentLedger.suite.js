@@ -217,6 +217,35 @@ export function runPaymentLedgerSuite({ connect }) {
     assert.equal((await payeeOf(PAN_A)).total, 1900);
   });
 
+  test('the check counts exactly what adding past payments then adds, for every payment type', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    const supplier = await LogisticsSupplier.create({ name: 'Supplier', panCard: 'pqrsx 5678 k', isDeleted: false });
+    const lowered = await makeCamp('C-1', worker._id, 1000);
+    await payCamp(lowered, 1000, 'UTR-1');
+    lowered.paidAmount = 400.25;
+    lowered.financePaymentStatus = 'under_review';
+    await lowered.save();
+    await makeCamp('C-2', worker._id, 500);
+    await makeCamp('C-3', worker._id, 250, { paidAmount: 250, financePaymentStatus: 'paid', isDeleted: true });
+    const bill = { vendorName: 'Supplier', vendorMasterId: String(supplier._id), isDeleted: false };
+    // Older bills were marked paid without an amount, and use the older status names
+    await FinanceInvoice.create({ ...bill, billNumber: 'B-1', totalAmount: 2000, status: 'Paid' });
+    await FinanceInvoice.create({ ...bill, billNumber: 'B-2', totalAmount: 800, paidAmount: 300.5, status: 'partially_paid' });
+    await FinanceInvoice.create({ ...bill, billNumber: 'B-3', totalAmount: 900, status: 'approved' });
+    const request = { requestType: 'REIMBURSEMENT', raisedFor: 'OTHER', raisedForContactId: String(worker._id), payeeName: 'Worker A', isDeleted: false };
+    await AssetRequest.create({ ...request, requestNumber: 'F-1', amount: 700, processAmount: 650, status: 'COMPLETED' });
+    await AssetRequest.create({ ...request, requestNumber: 'F-2', amount: 700, status: 'APPROVED' });
+    // Paid to the supplier before their PAN was known
+    await FinancePayment.create({ sourceType: 'vendor_bill', sourceId: 'old', amount: 10, payeeSupplierId: String(supplier._id), pan: '', isDeleted: false });
+
+    const check = async () => (await call('GET', '/finance/payment-ledger/pending')).data;
+    const counted = await check();
+    assert.deepEqual(counted, { payments: 4, amount: 2350.75, pans: 1 });
+    assert.deepEqual((await call('POST', '/finance/payment-ledger/sync')).data, counted);
+    assert.deepEqual(await check(), { payments: 0, amount: 0, pans: 0 });
+    assert.deepEqual((await entriesFor(lowered)).map((row) => row.amount), [1000, -599.75]);
+  });
+
   test('view-only users see a masked PAN, cannot sync, and outsiders see nothing', async () => {
     const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
     await payCamp(await makeCamp('C-1', worker._id, 1000), 1000, 'UTR-1');
@@ -290,7 +319,7 @@ export function runPaymentLedgerSuite({ connect }) {
       const sheet = XLSX.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' }).Sheets['Payout Queue'];
       return XLSX.utils.sheet_to_json(sheet, { defval: '' });
     };
-    const money = ['Bank Account Number', 'IFSC Code', 'Net Amount', 'Paid Amount', 'Balance Amount', 'TDS Rate %', 'TDS Amount', 'Accounts Comment'];
+    const money = ['Payee Association', 'PAN Card', 'Bank Account Number', 'IFSC Code', 'Net Amount', 'Paid Amount', 'Balance Amount', 'TDS Rate %', 'TDS Amount', 'Accounts Comment'];
     const headers = async (query) => Object.keys((await download(query))[0]);
     assert.deepEqual(await headers('?type=camp'), ['Camp ID', 'Client Name', 'Division / Therapy', 'Method', 'Camp Date', 'Payee Name', ...money]);
     assert.deepEqual(await headers('?type=vendor_bill'), ['Bill Number', 'Category', 'Bill Date', 'Vendor Name', ...money]);
@@ -353,6 +382,31 @@ export function runPaymentLedgerSuite({ connect }) {
     const december = await excelRows('dateFrom=2026-12-01&dateTo=2026-12-15');
     assert.equal(december.length, 47);
     assert.ok(december.every((row) => /-12-2026$/.test(row.Date)));
+  });
+
+  test('the download shows who each payee is and their PAN, masked for view-only users', async () => {
+    const contact = (name, resourceType, extra = {}) => Contact.create({ name, resourceType, contactCategory: 'Healthcare Worker', panNumber: PAN_A, isDeleted: false, ...extra });
+    const agency = await contact('Agency', 'Service Provider', { panNumber: 'pqrsx 5678 k' });
+    await makeCamp('FULL', (await contact('Full', 'Full-Time'))._id, 1);
+    await makeCamp('SOLO', (await contact('Solo', 'Individual'))._id, 1);
+    await makeCamp('AGENCY', (await contact('Staff', 'Individual', { serviceProviderContactId: String(agency._id) }))._id, 1);
+    await makeCamp('OTHER', (await contact('Other', 'Consultant', { panNumber: '' }))._id, 1);
+    await makeCamp('UNKNOWN', '', 1, { hcwName: 'Not in directory' });
+    const supplier = await LogisticsSupplier.create({ name: 'Supplier', panCard: PAN_B, isDeleted: false });
+    await FinanceInvoice.create({ billNumber: 'BILL', vendorName: 'Supplier', vendorMasterId: String(supplier._id), totalAmount: 1, status: 'approved', isDeleted: false });
+
+    const sheet = async (as) => {
+      const res = await fetch(`${base}/finance/payout-queue/export`, { headers: { authorization: `Bearer ${tokens[as]}` } });
+      const rows = XLSX.utils.sheet_to_json(XLSX.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' }).Sheets['Payout Queue'], { defval: '' });
+      return Object.fromEntries(rows.map((row) => [row.Reference, [row['Payee Association'], row['PAN Card']]]));
+    };
+    assert.deepEqual(await sheet('accounts'), {
+      FULL: ['Full Timer', PAN_A], SOLO: ['Individual', PAN_A], AGENCY: ['Service Provider', PAN_B],
+      OTHER: ['Others', ''], UNKNOWN: ['', ''], BILL: ['Others', PAN_B],
+    });
+    assert.deepEqual((await sheet('viewer')).FULL, ['Full Timer', 'XXXXXX234F']);
+    const { data } = await call('GET', '/finance/payout-queue');
+    assert.equal(data.some((row) => 'panNumber' in row), false, 'the page itself never sends a PAN');
   });
 
   test('the older invoice payment address also needs the Pay permission', async () => {

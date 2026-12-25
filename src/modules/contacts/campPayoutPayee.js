@@ -134,12 +134,17 @@ export function resolveCampPayoutPayee({
   };
 }
 
-async function loadContactsByIds(ids = [], { includeDeleted = false } = {}) {
+/** What the payee rules read. Bank details, documents and the rest stay in the database. */
+const PAYEE_NAME_FIELDS = 'name contact mobile contactCategory resourceType isDeleted '
+  + 'serviceProviderContactId serviceProviderName providerEmployees';
+
+async function loadContactsByIds(ids = [], { includeDeleted = false, fields = '' } = {}) {
   const unique = [...new Set(ids.map((id) => String(id || '').trim()).filter(Boolean))];
   if (!unique.length) return new Map();
   const filter = { _id: { $in: unique } };
   if (!includeDeleted) filter.isDeleted = false;
-  const rows = await Contact.find(filter);
+  const query = Contact.find(filter);
+  const rows = await (fields ? query.select(fields) : query);
   return new Map(rows.map((row) => [String(row._id), row]));
 }
 
@@ -147,14 +152,16 @@ async function loadContactsByIds(ids = [], { includeDeleted = false } = {}) {
  * Enrich camp payout summaries with payee identity + bank/KYC from Contact Directory.
  * Deleted contacts are still read here (flagged payeeContactDeleted) so a payout that
  * is already due can be paid even if the worker was later removed from the directory.
+ * `bank: false` leaves out bank details and documents, for lists that only need names.
  */
-export async function enrichCampPayoutsWithPayee(summaries = []) {
+export async function enrichCampPayoutsWithPayee(summaries = [], { bank = true } = {}) {
+  const loadOptions = { includeDeleted: true, fields: bank ? '' : PAYEE_NAME_FIELDS };
   const assignmentIds = summaries
     .map((row) => String(row?.hcwContactId || '').trim())
     .filter(Boolean);
 
   const directIds = assignmentIds.filter((id) => !id.startsWith('spe:'));
-  const contactsById = await loadContactsByIds(directIds, { includeDeleted: true });
+  const contactsById = await loadContactsByIds(directIds, loadOptions);
 
   const providerIds = new Set();
   for (const id of assignmentIds) {
@@ -166,10 +173,17 @@ export async function enrichCampPayoutsWithPayee(summaries = []) {
     if (linked) providerIds.add(linked);
   }
 
-  const providersById = await loadContactsByIds([...providerIds], { includeDeleted: true });
+  const providersById = await loadContactsByIds([...providerIds], loadOptions);
   for (const [id, contact] of providersById.entries()) {
     contactsById.set(id, contact);
   }
+
+  // One person can have many camps: work out their bank details once.
+  const bankByPayee = new Map();
+  const bankFieldsOf = (payee) => {
+    if (!bankByPayee.has(payee)) bankByPayee.set(payee, payeeBankFieldsFromContact(payee, { signUrls: true }));
+    return bankByPayee.get(payee);
+  };
 
   return summaries.map((row) => {
     const assignmentId = String(row?.hcwContactId || '').trim();
@@ -211,7 +225,7 @@ export async function enrichCampPayoutsWithPayee(summaries = []) {
       assignedHcwName: liveAssignedName,
       payeeContactDeleted: Boolean(payee?.isDeleted),
       assignedContactDeleted: Boolean(resolved.assignedContact?.isDeleted),
-      ...payeeBankFieldsFromContact(payee, { signUrls: true }),
+      ...(bank ? bankFieldsOf(payee) : {}),
     };
   });
 }
