@@ -8,6 +8,7 @@ import { Asset } from '../assets/asset.model.js';
 import { CampOpsClient } from '../campOps/campOps.model.js';
 import { HqMaster } from '../deviceSchedule/hq.model.js';
 import { ClientHq } from '../clientOne/clientHq.model.js';
+import { getTypeAvailabilityCalendar } from './deviceBooking.availability.js';
 import { DeviceBookingReservation } from './deviceBooking.model.js';
 import {
   confirmSoftLockHold,
@@ -86,6 +87,40 @@ describe('deviceBooking Stage 3 allocate + soft lock', () => {
       isDeleted: false,
     });
   });
+
+  for (const agreementStatus of ['Lost/Stolen', 'Untraceable', 'End of Life']) {
+    it(`never offers or confirms a machine marked ${agreementStatus} in Asset One`, async () => {
+      const booking = {
+        clientId: client._id,
+        clientHqIds: [clientHq._id],
+        campDate: '2026-12-20',
+        startTime: '09:00',
+        endTime: '11:00',
+        requirements: [{ deviceMasterId: 'type-bp', quantity: 1 }],
+      };
+      const calendar = async () => (await getTypeAvailabilityCalendar({
+        clientId: client._id, clientHqIds: [clientHq._id], deviceMasterId: 'type-bp',
+        fromDate: '2026-12-21', toDate: '2026-12-21',
+      })).days[0].available;
+      const mark = (asset, status) => Asset.updateOne({ _id: asset._id }, { $set: { agreementStatus: status } });
+
+      assert.equal(await calendar(), 2);
+      const hold = await createSoftLockHold(booking);
+      const heldId = hold.reservations[0].assetId;
+      const [held, other] = String(assetA._id) === heldId ? [assetA, assetB] : [assetB, assetA];
+
+      await mark(held, agreementStatus);
+      assert.equal(await calendar(), 1);
+      await assert.rejects(confirmSoftLockHold({ softLockToken: hold.softLockToken }), { code: 'DEVICE_OUT_OF_USE' });
+
+      await mark(other, agreementStatus);
+      assert.equal(await calendar(), 0);
+      await assert.rejects(createSoftLockHold(booking), { code: 'INSUFFICIENT_SERIALS' });
+
+      await mark(other, 'Tylo Office');
+      assert.equal(await calendar(), 1);
+    });
+  }
 
   it('auto-picks serials and soft-locks the window', async () => {
     const hold = await createSoftLockHold({

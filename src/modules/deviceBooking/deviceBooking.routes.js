@@ -14,6 +14,7 @@ import {
 } from './deviceBooking.constants.js';
 import {
   assertAssetBookableForClient,
+  isAssetOutOfUse,
   normalizeBookingAllocationPayload,
   normalizeBookingAllocationType,
 } from './deviceBooking.eligibility.js';
@@ -35,7 +36,7 @@ function publicBookingConfig(asset) {
     serialNumber: asset.serialNumber || '',
     deviceNameSnapshot: asset.deviceNameSnapshot || '',
     status: asset.status || '',
-    statusBookable: !isUnderRepair(asset) && BOOKABLE_ASSET_STATUSES.some(
+    statusBookable: !isUnderRepair(asset) && !isAssetOutOfUse(asset) && BOOKABLE_ASSET_STATUSES.some(
       (s) => s.toLowerCase() === String(asset.status || '').toLowerCase(),
     ),
     operationalHqId: asset.operationalHqId || null,

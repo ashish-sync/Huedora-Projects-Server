@@ -5,7 +5,7 @@ import { Asset } from '../assets/asset.model.js';
 import { isUnderRepair } from '../assets/assetRepair.js';
 import { CampOpsClient } from '../campOps/campOps.model.js';
 import { DEVICE_BOOKING_DEFAULTS } from './deviceBooking.constants.js';
-import { assertAssetBookableForClientGeo } from './deviceBooking.eligibility.js';
+import { assertAssetBookableForClientGeo, isAssetOutOfUse } from './deviceBooking.eligibility.js';
 import {
   assertSerialWindowFree,
   buildBookingUtcWindow,
@@ -273,8 +273,8 @@ async function loadActiveHoldByToken(token) {
   return active;
 }
 
-/** A device can go for repair while a client is still filling in the booking form. */
-export async function assertHeldDevicesNotInRepair(rows) {
+/** A device can go for repair, or be marked lost, while a client is still filling in the booking form. */
+export async function assertHeldDevicesAvailable(rows) {
   for (const row of rows || []) {
     const asset = await Asset.findOne({ _id: row.assetId, isDeleted: false });
     if (isUnderRepair(asset)) {
@@ -282,6 +282,13 @@ export async function assertHeldDevicesNotInRepair(rows) {
         'A device in this booking has just gone for repair. Please choose your devices again.',
         409,
         'DEVICE_UNDER_REPAIR',
+      );
+    }
+    if (isAssetOutOfUse(asset)) {
+      throw new AppError(
+        'A device in this booking is no longer available. Please choose your devices again.',
+        409,
+        'DEVICE_OUT_OF_USE',
       );
     }
   }
@@ -293,7 +300,7 @@ export async function assertHeldDevicesNotInRepair(rows) {
 export async function confirmSoftLockHold({ softLockToken, campId = null } = {}) {
   const rows = await loadActiveHoldByToken(softLockToken);
   const nowIso = new Date().toISOString();
-  await assertHeldDevicesNotInRepair(rows);
+  await assertHeldDevicesAvailable(rows);
 
   for (const row of rows) {
     const slot = await assertSerialWindowFree({

@@ -6,6 +6,7 @@ import {
   BOOKING_ALLOCATION_TYPE_LIST,
   DEVICE_BOOKING_DEFAULTS,
   NON_BOOKABLE_ASSET_STATUSES,
+  OUT_OF_USE_ASSET_STATUSES,
 } from './deviceBooking.constants.js';
 
 function trimStr(value) {
@@ -44,6 +45,12 @@ export function isAssetStatusBookable(status) {
     return false;
   }
   return false;
+}
+
+/** Lost, untraceable or end of life in Asset One, whatever the lifecycle status still says. */
+export function isAssetOutOfUse(asset) {
+  const status = trimStr(asset?.agreementStatus).toLowerCase();
+  return OUT_OF_USE_ASSET_STATUSES.some((s) => s.toLowerCase() === status);
 }
 
 /**
@@ -95,6 +102,9 @@ export function assertAssetBookableForClient({
   }
   if (isUnderRepair(asset)) {
     reasons.push('UNDER_REPAIR');
+  }
+  if (isAssetOutOfUse(asset)) {
+    reasons.push('OUT_OF_USE');
   }
   if (requireHq) {
     const hasState = Boolean(

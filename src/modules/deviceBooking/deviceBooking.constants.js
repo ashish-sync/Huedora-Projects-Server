@@ -16,6 +16,18 @@ export const BOOKING_ALLOCATION_TYPE_LIST = Object.freeze([
   BOOKING_ALLOCATION_TYPES.GENERAL,
 ]);
 
+/** Asset One statuses (agreementStatus) that mean the machine is gone, with their older spellings. */
+export const OUT_OF_USE_ASSET_STATUSES = Object.freeze([
+  'Lost/Stolen',
+  'Lost',
+  'Stolen',
+  'Untraceable',
+  'Non Traceable',
+  'Non-traceable',
+  'Nontraceable',
+  'End of Life',
+]);
+
 /**
  * Statuses that must never appear on the Client One booking calendar.
  * Includes canonical Asset One values plus legacy / display aliases.

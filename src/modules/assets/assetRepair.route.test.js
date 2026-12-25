@@ -15,7 +15,7 @@ import { AssetRequest } from '../assetRequests/assetRequest.model.js';
 import assetRequestRoutes from '../assetRequests/assetRequest.routes.js';
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import { DeviceBookingReservation } from '../deviceBooking/deviceBooking.model.js';
-import { assertHeldDevicesNotInRepair } from '../deviceBooking/deviceBooking.allocate.js';
+import { assertHeldDevicesAvailable } from '../deviceBooking/deviceBooking.allocate.js';
 import { assertAssetBookableForClient } from '../deviceBooking/deviceBooking.eligibility.js';
 import { assertAssetEligibleForAutoAllocation } from '../deviceSchedule/allocationEligibility.js';
 import { Agreement, AgreementAsset, AgreementDocument } from '../agreements/agreement.model.js';
@@ -257,7 +257,7 @@ test('bookings before the return date are listed and never cancelled', async () 
 
 test('a booking still being filled in cannot be confirmed once the machine goes for repair', async () => {
   const asset = await machine();
-  await assertHeldDevicesNotInRepair([{ assetId: asset._id }]);
+  await assertHeldDevicesAvailable([{ assetId: asset._id }]);
   await raise(asset);
-  await assert.rejects(assertHeldDevicesNotInRepair([{ assetId: asset._id }]), { code: 'DEVICE_UNDER_REPAIR' });
+  await assert.rejects(assertHeldDevicesAvailable([{ assetId: asset._id }]), { code: 'DEVICE_UNDER_REPAIR' });
 });
