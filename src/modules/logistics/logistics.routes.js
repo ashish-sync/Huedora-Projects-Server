@@ -99,6 +99,7 @@ import {
   LogisticsUsageEntry,
 } from './logistics.model.js';
 import { buildDashboard } from './logistics.dashboard.js';
+import { loadDashboardRows } from './logistics.dashboardRows.js';
 import { listUsageMerged, syncUsageFromCamps } from './logistics.usage.js';
 import { applyUsageInventoryEffect } from './logistics.usageInventory.js';
 import { assertActiveMasterRef } from '../../utils/masterIntegrity.js';
@@ -4005,21 +4006,15 @@ router.get(
   '/dashboard',
   canRead,
   asyncHandler(async (req, res) => {
-    const { queryCollection } = await import('../../store/persistence.js');
-    const [{ data: rows }, usageRows, warehouses] = await Promise.all([
-      queryCollection('logistics_in_out_entries', {
-        filter: { isDeleted: false },
-        // Cap dashboard scan — UI aggregates; full history belongs in movement lists
-        limit: 5000,
-        sort: { createdAt: -1 },
-      }),
+    const [rows, usageRows, warehouses] = await Promise.all([
+      loadDashboardRows(),
       listUsageMerged(),
       LogisticsWarehouse.find({ isDeleted: false }).select('_id name city state').lean(),
     ]);
     const warehouseById = new Map(
       (warehouses || []).map((wh) => [String(wh._id), wh]),
     );
-    const enrichedRows = (rows || []).map((row) => {
+    const enrichedRows = rows.map((row) => {
       if (String(row.fromCity || '').trim()) return row;
       const whId = String(row.sourceWarehouseId || row.warehouseId || '').trim();
       const wh = whId ? warehouseById.get(whId) : null;

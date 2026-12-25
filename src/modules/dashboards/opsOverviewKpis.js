@@ -30,6 +30,7 @@ import {
 import { periodKeyFromDate } from '../verifications/verification.condition.js';
 import { VerificationCampaign } from '../verifications/verification.model.js';
 import { buildDashboard } from '../logistics/logistics.dashboard.js';
+import { loadDashboardRows } from '../logistics/logistics.dashboardRows.js';
 import { listUsageMerged } from '../logistics/logistics.usage.js';
 import { AppError } from '../../utils/helpers.js';
 import { buildCampTrend, previousPeriod } from './opsOverviewTrend.js';
@@ -474,16 +475,8 @@ async function loadMasterModule({ fromDate, toDate, fromIso, toIso }) {
 }
 
 async function loadMovementModule({ fromIso, toIso }) {
-  const { queryCollection } = await import('../../store/persistence.js');
-  const [{ data: rows }, usageRows] = await Promise.all([
-    queryCollection('logistics_in_out_entries', {
-      filter: { isDeleted: false },
-      limit: 5000,
-      sort: { createdAt: -1 },
-    }),
-    listUsageMerged(),
-  ]);
-  const board = buildDashboard(rows || [], usageRows || [], {
+  const [rows, usageRows] = await Promise.all([loadDashboardRows(), listUsageMerged()]);
+  const board = buildDashboard(rows, usageRows || [], {
     dateFrom: fromIso || undefined,
     dateTo: toIso || undefined,
   });
