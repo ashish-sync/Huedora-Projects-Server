@@ -6,9 +6,15 @@ import {
   OWNERSHIP_TYPE_OPTIONS,
   AGREEMENT_STATUS_OPTIONS,
   DEVICE_CUSTODY_OPTIONS,
+  isAgreementSignedStatus,
 } from './device.constants.js';
 
 export const ASSET_REGISTER_PRODUCT_TYPES = ['Medical Device', 'Non-Medical Device'];
+
+/** Agreement Signed needs an uploaded document, so a new asset cannot be imported with it. */
+export const ASSET_IMPORT_STATUS_OPTIONS = AGREEMENT_STATUS_OPTIONS.filter(
+  (status) => !isAgreementSignedStatus(status)
+);
 
 export const ASSET_MASTER_HEADERS = [
   'Asset Type (Product Type)',
@@ -24,8 +30,8 @@ export const ASSET_MASTER_HEADERS = [
 ];
 
 /**
- * Example rows — every allowed Product Type, Ownership Type, Asset Status, and
- * Asset Custody value appears at least once. Use these strings exactly on import.
+ * Example rows — every Product Type, Ownership Type, Asset Status, and Asset
+ * Custody value that import accepts appears at least once. Use these strings exactly on import.
  * Display Name must already exist in Product Master.
  * Individual / Service Provider custody requires a matching Healthcare Worker
  * contact (phone or email) in Contact Directory.
@@ -62,7 +68,7 @@ export const ASSET_SAMPLE_ROWS = [
     '03/2025',
     125000,
     'Rented Asset',
-    'Agreement Signed',
+    'Not Initiated',
     'Tylo Office',
     '',
     '',
@@ -150,7 +156,7 @@ export function assetAllowedValueRows() {
   for (const value of OWNERSHIP_TYPE_OPTIONS) {
     rows.push(['Ownership Type', value]);
   }
-  for (const value of AGREEMENT_STATUS_OPTIONS) {
+  for (const value of ASSET_IMPORT_STATUS_OPTIONS) {
     rows.push(['Asset Status', value]);
   }
   for (const value of DEVICE_CUSTODY_OPTIONS) {

@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   OWNERSHIP_TYPE_OPTIONS,
-  AGREEMENT_STATUS_OPTIONS,
   DEVICE_CUSTODY_OPTIONS,
 } from './device.constants.js';
 import {
   ASSET_MASTER_HEADERS,
   ASSET_SAMPLE_ROWS,
   ASSET_REGISTER_PRODUCT_TYPES,
+  ASSET_IMPORT_STATUS_OPTIONS,
   assetAllowedValueRows,
 } from './device.excel.js';
 
@@ -30,7 +30,7 @@ test('sample rows use only allowed picklist values', () => {
       `ownership ${row[COL.ownership]}`
     );
     assert.ok(
-      AGREEMENT_STATUS_OPTIONS.includes(row[COL.status]),
+      ASSET_IMPORT_STATUS_OPTIONS.includes(row[COL.status]),
       `status ${row[COL.status]}`
     );
     assert.ok(
@@ -48,11 +48,16 @@ test('sample covers every ownership, status, custody, and product type option', 
 
   for (const v of ASSET_REGISTER_PRODUCT_TYPES) assert.ok(productTypes.has(v), v);
   for (const v of OWNERSHIP_TYPE_OPTIONS) assert.ok(ownerships.has(v), v);
-  for (const v of AGREEMENT_STATUS_OPTIONS) assert.ok(statuses.has(v), v);
+  for (const v of ASSET_IMPORT_STATUS_OPTIONS) assert.ok(statuses.has(v), v);
   for (const v of DEVICE_CUSTODY_OPTIONS) assert.ok(custodies.has(v), v);
 });
 
-test('allowed values sheet lists every form option exactly once', () => {
+test('Agreement Signed is left out, because import rejects it', () => {
+  assert.ok(!ASSET_IMPORT_STATUS_OPTIONS.includes('Agreement Signed'));
+  assert.ok(ASSET_IMPORT_STATUS_OPTIONS.includes('Not Initiated'));
+});
+
+test('allowed values sheet lists every value import accepts exactly once', () => {
   const byField = Object.fromEntries(
     ['Asset Type (Product Type)', 'Ownership Type', 'Asset Status', 'Asset Custody'].map((f) => [
       f,
@@ -64,6 +69,6 @@ test('allowed values sheet lists every form option exactly once', () => {
   }
   assert.deepEqual(byField['Asset Type (Product Type)'], ASSET_REGISTER_PRODUCT_TYPES);
   assert.deepEqual(byField['Ownership Type'], [...OWNERSHIP_TYPE_OPTIONS]);
-  assert.deepEqual(byField['Asset Status'], [...AGREEMENT_STATUS_OPTIONS]);
+  assert.deepEqual(byField['Asset Status'], [...ASSET_IMPORT_STATUS_OPTIONS]);
   assert.deepEqual(byField['Asset Custody'], [...DEVICE_CUSTODY_OPTIONS]);
 });
