@@ -49,6 +49,30 @@ function clone(v) {
   return v == null ? v : JSON.parse(JSON.stringify(v));
 }
 
+/**
+ * Give a record fresh from MongoDB the same shape clone() would (dates and ids become text,
+ * undefined is dropped), without copying it. Only for records nothing else holds.
+ */
+export function toPlain(value) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value !== 'object') return clone(value);
+  if (typeof value.toJSON === 'function') return toPlain(value.toJSON());
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      value[i] = value[i] === undefined ? null : toPlain(value[i]);
+    }
+    return value;
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) return clone(value);
+  for (const key of Object.keys(value)) {
+    const child = value[key];
+    if (child === undefined) delete value[key];
+    else if (child !== null && typeof child !== 'string') value[key] = toPlain(child);
+  }
+  return value;
+}
+
 function get(obj, key) {
   return key.split('.').reduce((a, k) => (a == null ? a : a[k]), obj);
 }
@@ -268,10 +292,7 @@ function sanitizePopulated(value) {
   return out;
 }
 
-function project(doc, select, { sanitize = false } = {}) {
-  const source = sanitize ? sanitizePopulated(clone(doc)) : clone(doc);
-  if (!select) return source;
-
+function parseSelect(select) {
   const spec =
     typeof select === 'string'
       ? Object.fromEntries(
@@ -282,21 +303,40 @@ function project(doc, select, { sanitize = false } = {}) {
         )
       : select;
   const entries = Object.entries(spec || {});
-  const included = entries.filter(([, flag]) => Boolean(flag)).map(([field]) => field);
-  const excluded = entries.filter(([, flag]) => !flag).map(([field]) => field);
+  return {
+    included: entries.filter(([, flag]) => Boolean(flag)).map(([field]) => field),
+    excluded: entries.filter(([, flag]) => !flag).map(([field]) => field),
+    keepId: spec?._id !== 0,
+  };
+}
 
-  if (included.length) {
-    const out = {};
-    if (source._id != null && spec._id !== 0) out._id = source._id;
-    for (const field of included) {
-      if (field === '_id') continue;
-      const value = get(source, field);
-      if (value !== undefined) setPath(out, field, value);
-    }
-    return sanitize ? sanitizePopulated(out) : out;
+/** Keep only the selected fields. Changes `source`, so pass a copy the caller owns. */
+function pickSelected(source, { included, excluded, keepId }) {
+  if (!included.length) {
+    for (const field of excluded) unsetPath(source, field);
+    return source;
   }
-  for (const field of excluded) unsetPath(source, field);
-  return sanitize ? sanitizePopulated(source) : source;
+  const out = {};
+  if (source._id != null && keepId) out._id = source._id;
+  for (const field of included) {
+    if (field === '_id') continue;
+    const value = get(source, field);
+    if (value !== undefined) setPath(out, field, value);
+  }
+  return out;
+}
+
+/** Query rows are already our own copies, so they are not copied again here. */
+function selectRows(rows, select) {
+  const spec = parseSelect(select);
+  return rows.map((row) => pickSelected(row, spec));
+}
+
+function project(doc, select, { sanitize = false } = {}) {
+  const source = sanitize ? sanitizePopulated(clone(doc)) : clone(doc);
+  if (!select) return source;
+  const out = pickSelected(source, parseSelect(select));
+  return sanitize ? sanitizePopulated(out) : out;
 }
 
 class Query {
@@ -382,11 +422,11 @@ class Query {
         projection: this._populate.length ? null : projection,
         maxTimeMS: this._maxTimeMS || undefined,
       });
-      let rows = data.map((r) => clone(r));
+      let rows = data.map(toPlain);
       for (const p of this._populate) {
         await this.model._populateMany(rows, p.field, p.select);
       }
-      if (this._select) rows = rows.map((row) => project(row, this._select));
+      if (this._select) rows = selectRows(rows, this._select);
       return rows.map((r) => this.model._wrap(r, { alreadyCloned: true }));
     }
 
@@ -423,7 +463,7 @@ class Query {
     for (const p of this._populate) {
       await this.model._populateMany(rows, p.field, p.select);
     }
-    if (this._select) rows = rows.map((row) => project(row, this._select));
+    if (this._select) rows = selectRows(rows, this._select);
     return rows.map((r) => this.model._wrap(r, { alreadyCloned: true }));
   }
 }

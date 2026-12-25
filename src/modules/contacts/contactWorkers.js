@@ -10,6 +10,7 @@ import { Contact } from './contact.model.js';
 import { isServiceProviderContact } from './contact.constants.js';
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import { Asset } from '../assets/asset.model.js';
+import { compareNames } from '../../utils/compareNames.js';
 import { Agreement } from '../agreements/agreement.model.js';
 import { embeddedServiceProviderEmployeeId, embeddedServiceProviderId } from './campPayoutPayee.js';
 import { DeletionHistory } from '../deletion/deletionHistory.model.js';
@@ -135,7 +136,7 @@ export function filterDirectoryRows(rows, { textPattern = null, phonePattern = n
 export function sortDirectoryRows(rows) {
   return [...rows].sort((a, b) =>
     Number(a.rowType === 'provider') - Number(b.rowType === 'provider')
-    || text(a.name).localeCompare(text(b.name), 'en', { sensitivity: 'base' })
+    || compareNames(text(a.name), text(b.name))
     || String(a._id).localeCompare(String(b._id)));
 }
 

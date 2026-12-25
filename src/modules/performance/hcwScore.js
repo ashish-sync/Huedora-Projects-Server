@@ -8,6 +8,7 @@ import { closureForClient } from '../campOps/campOps.closure.js';
 import { isCampExecutedForPayout, resolvePunctuality } from '../campOps/campOps.lifecycle.js';
 import { istMinutesOfDay, istTodayIso } from '../campOps/istTime.js';
 import { parseTimeToMinutes } from '../campOps/campOps.helpers.js';
+import { compareNames } from '../../utils/compareNames.js';
 
 /** Changing a target, floor or weight changes past months too, until months can be locked. */
 export const HCW_KPIS = Object.freeze([
@@ -177,6 +178,6 @@ export function scoreWorkers(campList = []) {
     camps: camps.sort((a, b) => (a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date < b.date ? 1 : -1)),
     ...scoreCamps(camps),
   }));
-  rows.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  rows.sort((a, b) => compareNames(a.name, b.name));
   return { rows, skipped };
 }

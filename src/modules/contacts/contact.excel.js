@@ -2,6 +2,7 @@
 
 import { isServiceProviderContact } from './contact.constants.js';
 import { QIE_INDICATORS } from '../qie/qieStatus.js';
+import { compareNames } from '../../utils/compareNames.js';
 import { formatDate } from '../../utils/dateFormat.js';
 import { cleanPhone, normalizePhone } from '../../utils/identityNormalize.js';
 
@@ -241,7 +242,7 @@ export function buildContactExportRows(contacts = []) {
     rows.push(contactToExportCells(c, null));
   }
 
-  return rows.sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'en', { sensitivity: 'base' }));
+  return rows.sort((a, b) => compareNames(String(a[0]), String(b[0])));
 }
 
 export const CONTACT_SAMPLE_ROWS = [

@@ -596,7 +596,18 @@ export async function ensureListIndexes({ only = null } = {}) {
         { key: { at: -1 }, name: 'list_at' },
         { key: { actorEmail: 1, at: -1 }, name: 'list_actor_at' },
         { key: { result: 1, at: -1 }, name: 'list_result_at' },
+        // Integrity check reads the log in order, 2,000 entries at a time.
+        { key: { seq: 1 }, name: 'list_seq', blocking: false },
       ],
+    },
+    {
+      name: 'geo_pin_codes',
+      indexes: [{ key: { pinCode: 1 }, name: 'lookup_pin', blocking: false }],
+    },
+    {
+      // Movement One lists: last changed first, the order parsePagination gives when none is asked for.
+      name: 'logistics_in_out_entries',
+      indexes: [{ key: { isDeleted: 1, updatedAt: -1 }, name: 'list_deleted_updated', blocking: false }],
     },
     {
       name: 'notifications',
