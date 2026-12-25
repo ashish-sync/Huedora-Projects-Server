@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import rateLimit from 'express-rate-limit';
 import * as authService from './auth.service.js';
 import { clearRefreshCookie, setRefreshCookie } from './auth.cookies.js';
+import { createRefreshRateLimiter } from './refreshRateLimit.js';
 import { authenticate } from '../../middleware/auth.js';
 import { asyncHandler, AppError } from '../../utils/helpers.js';
 import { env } from '../../config/env.js';
@@ -39,14 +40,7 @@ const resetLinkLimiter = rateLimit({
   message: { error: { message: 'Too many password reset attempts. Try again later.', code: 'RATE_LIMIT' } },
 });
 
-const refreshLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: env.isProd ? 120 : 300,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req) => req.ip || 'unknown',
-  message: { error: { message: 'Too many refresh attempts. Try again later.', code: 'RATE_LIMIT' } },
-});
+const refreshLimiter = createRefreshRateLimiter();
 
 const passwordChangeLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
