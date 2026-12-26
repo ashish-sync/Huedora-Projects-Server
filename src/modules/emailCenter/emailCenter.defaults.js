@@ -17,6 +17,43 @@ function shellHtml({ title, eyebrow, body }) {
   ].join('');
 }
 
+const REPORT_FONT = "font-family:'Segoe UI',Arial,sans-serif;";
+
+/**
+ * Wide layout for reports with a table. `cid:tylo-*` pictures are attached when the email is sent (emailImages.js).
+ * The <style> only rearranges it on phones; everything else is inline, because many mail apps drop <style>.
+ */
+function reportHtml({ title, period, intro, body, moduleImage, moduleName }) {
+  return [
+    '<!doctype html>',
+    '<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="color-scheme" content="light" />',
+    '<style>@media only screen and (max-width:620px){',
+    '.logo{width:86px !important;height:32px !important}.name{font-size:15px !important;padding-left:10px !important}.logocell{padding-right:10px !important}.module{width:98px !important;height:26px !important}',
+    '.pad{padding-left:14px !important;padding-right:14px !important}.hide,.gap,.camps thead{display:none !important}',
+    '.kpis,.kpis>tbody,.kpis>tbody>tr{display:block !important}.kpi{display:inline-block !important;width:48% !important;box-sizing:border-box;margin:0 1% 8px;vertical-align:top}',
+    '.camps,.camps tbody,.camp,.camp td{display:block !important}.camp{padding:8px 0;border-bottom:1px solid #DCE3EA}.camp td{padding:3px 12px !important;border:0 !important}',
+    '} </style></head>',
+    '<body style="margin:0;padding:0;background:#F1F4F7;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#F1F4F7" style="background:#F1F4F7;"><tr><td align="center" style="padding:16px 8px;">',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#FFFFFF" style="max-width:800px;background:#FFFFFF;border-radius:14px;">',
+    // Logo and module
+    '<tr><td class="pad" style="padding:16px 20px 12px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>',
+    `<td class="logocell" width="1" style="${REPORT_FONT}padding-right:14px;border-right:1px solid #27455F;color:#0B2239;font-weight:700;"><img class="logo" src="cid:tylo-logo" width="112" height="42" alt="Tylo Care" style="display:block;border:0;"></td>`,
+    `<td class="name" style="${REPORT_FONT}padding-left:14px;font-size:19px;font-weight:700;color:#0B2A47;white-space:nowrap;">TYLO ONE</td>`,
+    `<td align="right" style="${REPORT_FONT}font-size:14px;font-weight:700;color:#147370;"><img class="module" src="cid:tylo-${moduleImage}" width="136" height="36" alt="${moduleName}" style="border:0;vertical-align:middle;"></td>`,
+    '</tr></table></td></tr>',
+    // Banner
+    '<tr><td class="pad" style="padding:0 20px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#0B2A47" style="background:#0B2A47;border-radius:10px;overflow:hidden;"><tr>',
+    '<td class="hide" width="56" style="padding:0 18px 0 20px;"><img src="cid:tylo-clipboard" width="56" height="56" alt="" style="display:block;border:0;"></td>',
+    `<td style="${REPORT_FONT}padding:16px 12px 16px 18px;color:#FFFFFF;"><div style="font-size:12px;line-height:18px;letter-spacing:0.05em;color:#D3E0EA;">TYLO CARE | TYLO ONE</div><div style="font-size:26px;line-height:34px;font-weight:700;color:#FFFFFF;">${title}</div><div style="font-size:14px;line-height:20px;color:#D3E0EA;">${period}</div></td>`,
+    '<td class="hide" width="280" align="right" valign="bottom" style="font-size:0;line-height:0;"><img src="cid:tylo-waves" width="280" height="104" alt="" style="display:block;border:0;"></td>',
+    '</tr></table></td></tr>',
+    `<tr><td class="pad" style="${REPORT_FONT}padding:20px 20px 24px;color:#0B2239;"><p style="${REPORT_FONT}margin:0 0 4px;font-size:17px;line-height:24px;font-weight:700;color:#0B2239;">Hello {{recipientName}},</p><p style="${REPORT_FONT}margin:0 0 18px;font-size:15px;line-height:22px;color:#0B2239;">${intro}</p>${body}</td></tr>`,
+    `<tr><td class="pad" style="${REPORT_FONT}padding:14px 20px 18px;border-top:1px solid #DCE3EA;font-size:12px;line-height:18px;color:#51647A;">This email was sent automatically by <strong>TYLO ONE</strong>. For assistance, contact <a href="mailto:updates@tylocare.com" style="color:#0B625C;">updates@tylocare.com</a>.</td></tr>`,
+    '</table></td></tr></table></body></html>',
+  ].join('');
+}
+
 /**
  * The original wording. An admin can change it in Email Centre, but must keep the `required`
  * placeholders: without them the email would arrive without its message or link.
@@ -81,15 +118,18 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     required: { subject: ['subject'], html: ['message'], text: ['message'] },
   },
   {
-    code: 'important-digest',
-    name: 'Important Digest',
-    description: 'Digest email for non-urgent updates that still matter.',
+    code: 'camp-monitoring-digest',
+    name: 'Camp Monitoring report',
+    description: 'The daily Camp-wise Monitoring email.',
     category: 'important',
     subject: '{{subject}}',
-    html: shellHtml({
+    html: reportHtml({
       title: '{{title}}',
-      eyebrow: '{{periodLabel}} digest',
-      body: '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Hello {{recipientName}},</p><div style="font-size:14px;line-height:1.7;color:#374151;">{{digestHtml}}</div>',
+      period: '{{periodLabel}} Digest',
+      intro: 'Here’s the camp-wise monitoring summary for <strong style="white-space:nowrap;">{{periodLabel}}</strong>.',
+      body: '{{digestHtml}}',
+      moduleImage: 'camp-one',
+      moduleName: 'Camp One',
     }),
     text: 'Hello {{recipientName}},\n\n{{digestText}}\n',
     placeholders: ['subject', 'title', 'periodLabel', 'recipientName', 'digestHtml', 'digestText'],
@@ -257,7 +297,7 @@ export const DEFAULT_EMAIL_TRIGGERS = [
     emailMode: 'digest',
     digestCadence: 'daily',
     recipientRule: 'coordinators',
-    templateCode: 'important-digest',
+    templateCode: 'camp-monitoring-digest',
   },
   {
     code: 'support-request-staff',

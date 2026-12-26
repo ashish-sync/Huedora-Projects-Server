@@ -74,9 +74,9 @@ describe('Camp monitoring daily digest', () => {
     assert.equal(rendered.attentionCount, 2);
     assert.ok(rendered.analysis.some((line) => /2 camps need attention/i.test(line)));
     assert.ok(rendered.analysis.some((line) => /Missing In Selfie: 1/i.test(line)));
-    assert.match(rendered.digestHtml, /Needs attention \(2\)/);
+    assert.match(rendered.digestHtml, /Needs Attention \(2\)/);
     assert.match(rendered.digestHtml, /26-12-0001/);
-    assert.match(rendered.digestHtml, /On track \(1\)/);
+    assert.match(rendered.digestHtml, /On Track \(1\)/);
     assert.match(rendered.digestText, /Neha/);
     assert.match(rendered.digestText, /Irregular Punctuality/);
   });
@@ -96,6 +96,27 @@ describe('Camp monitoring daily digest', () => {
     assert.equal(rendered.total, 0);
     assert.equal(rendered.attentionCount, 0);
     assert.ok(rendered.analysis[0].includes('No assigned camps'));
+  });
+
+  it('keeps every attention camp, trims on-track camps to fit, and escapes names', () => {
+    const camp = (n, attentionRequired) => ({
+      campId: `26-12-${n}`, clientName: 'A <b>& Co', city: 'Pune', scheduledStartTime: '09:00', hcwName: 'Neha',
+      punctuality: 'Consistent', selfieStatus: 'uploaded', attentionRequired,
+      exceptions: attentionRequired ? [{ code: MONITORING_EXCEPTION.GPS_UNAVAILABLE, label: 'GPS Unavailable' }] : [],
+    });
+    const rows = [
+      ...Array.from({ length: 90 }, (_, i) => camp(1000 + i, true)),
+      ...Array.from({ length: 50 }, (_, i) => camp(2000 + i, false)),
+    ];
+    const { digestHtml } = renderMonitoringDigestBody({
+      date: '2026-12-09',
+      rows,
+      summary: { total: 140, selfiesUploaded: 140, attentionRequired: 90, byException: { [MONITORING_EXCEPTION.GPS_UNAVAILABLE]: 90 } },
+    });
+    assert.equal(digestHtml.match(/26-12-1\d{3}/g).length, 90);
+    assert.match(digestHtml, /of 50 on-track camps/);
+    assert.ok(!digestHtml.includes('A <b>& Co'));
+    assert.match(digestHtml, /\/sab-theek\?date=2026-12-09/);
   });
 
   it('gates the digest to after the IST hour unless forced externally', () => {

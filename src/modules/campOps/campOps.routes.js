@@ -1464,12 +1464,15 @@ router.get(
   }),
 );
 
-/** Preview today's camp monitoring digest body (no send). */
+/** Preview today's camp monitoring digest body for the camps this user may see (no send). */
 router.get(
   '/monitoring/digest/preview',
   canRead,
-  asyncHandler(async (_req, res) => {
-    const digest = await buildCampMonitoringDigest({ now: new Date() });
+  asyncHandler(async (req, res) => {
+    const digest = await buildCampMonitoringDigest({
+      now: new Date(),
+      assignments: await resolveCampClientScope(req.user),
+    });
     res.json({
       data: {
         date: digest.date,

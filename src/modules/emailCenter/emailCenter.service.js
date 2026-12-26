@@ -17,6 +17,7 @@ import {
   EmailTrigger,
 } from './emailCenter.model.js';
 import { DEFAULT_EMAIL_TEMPLATES, DEFAULT_EMAIL_TRIGGERS } from './emailCenter.defaults.js';
+import { inlineImagesFor } from './emailImages.js';
 
 const SETTINGS_ID = 'default';
 const MAX_QUEUE_ATTEMPTS = 3;
@@ -458,13 +459,14 @@ export async function sendNow({
   }
   const identity = getSystemEmailIdentity();
   const transport = getTransport();
+  const files = [...(attachments || []), ...(await inlineImagesFor(html))];
   return transport.sendMail({
     from: fromName ? { name: fromName, address: identity.fromEmail } : identity.from,
     replyTo: replyTo || identity.replyTo,
     to,
     ...(cc?.length ? { cc } : {}),
     ...(bcc?.length ? { bcc } : {}),
-    ...(attachments?.length ? { attachments } : {}),
+    ...(files.length ? { attachments: files } : {}),
     subject,
     html,
     text,

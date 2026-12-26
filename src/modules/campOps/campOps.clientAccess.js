@@ -64,7 +64,8 @@ export function parseAssignedUserEmails(raw) {
     .filter(Boolean))];
 }
 
-function collectAssignmentsForEmails(masters, allowedEmails) {
+/** Programmes that list any of these emails as an Assigned User. */
+export function collectAssignmentsForEmails(masters, allowedEmails) {
   const emailSet = new Set((allowedEmails || []).map(normalizeEmail).filter(Boolean));
   let anyAssignmentsConfigured = false;
   const assignments = [];
