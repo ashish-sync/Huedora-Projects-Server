@@ -4,12 +4,13 @@
  */
 
 import { User } from '../users/user.model.js';
-import { resolveTeamMemberEmails } from '../users/userTeamScope.js';
+import { requiresTeamDataScope, resolveTeamMemberEmails } from '../users/userTeamScope.js';
 import {
   collectAssignmentsForEmails,
   filterRowsByCampClientScope,
   parseAssignedUserEmails,
 } from './campOps.clientAccess.js';
+import { isCampAdmin } from './campOps.auth.js';
 import { CampOpsCamp, CampOpsClient, CampOpsClientMaster } from './campOps.model.js';
 import {
   MONITORING_EXCEPTION,
@@ -26,6 +27,7 @@ import { isEmailRuleOn, isEmailTransportConfigured, queueEmail } from '../emailC
 export const MONITORING_DIGEST_HOUR_IST = 18;
 
 export const MONITORING_DIGEST_TRIGGER = 'camp-monitoring-daily-digest';
+export const UNASSIGNED_CAMPS_TRIGGER = 'camp-monitoring-unassigned';
 
 /** Gmail cuts off an email over about 102 KB. On-track camps stop being listed before that; attention camps never do. */
 const DIGEST_BODY_LIMIT = 84_000;
@@ -193,26 +195,28 @@ function campRowHtml(row) {
   ].join('');
 }
 
-function campTableHtml(title, total, rowsHtml) {
+const CAMP_COLUMNS = [['Camp', '20%'], ['Client', '33%'], ['HCW / Timing', '27%'], ['Exception(s)', '20%']];
+
+function campTableHtml(title, total, rowsHtml, columns = CAMP_COLUMNS) {
   const heading = `<h2 style="${FONT}margin:24px 0 10px;font-size:19px;line-height:24px;font-weight:700;color:#0B2239;">${title} (${total})</h2>`;
   if (!total) return `${heading}<p style="${FONT}margin:0;font-size:14px;color:#3D5166;">None.</p>`;
-  const columns = [['Camp', '20%'], ['Client', '33%'], ['HCW / Timing', '27%'], ['Exception(s)', '20%']]
+  const head = columns
     .map(([name, width]) => `<th align="left" width="${width}" bgcolor="#27455F" style="${FONT}padding:10px 12px;background:#27455F;font-size:13px;color:#FFFFFF;">${name}</th>`)
     .join('');
   return [
     heading,
     '<table class="camps" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #DCE3EA;border-bottom:0;border-radius:8px;overflow:hidden;">',
-    `<thead><tr>${columns}</tr></thead><tbody>${rowsHtml.join('')}</tbody></table>`,
+    `<thead><tr>${head}</tr></thead><tbody>${rowsHtml.join('')}</tbody></table>`,
   ].join('');
 }
 
-function reportButtonHtml(date) {
+function buttonHtml(label, path) {
   const origin = String(primaryClientOrigin() || '').replace(/\/$/, '');
   if (!origin) return '';
   return [
     '<table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:24px;"><tr>',
     '<td bgcolor="#0B625C" style="background:#0B625C;border-radius:10px;">',
-    `<a href="${escapeHtml(`${origin}/sab-theek?date=${encodeURIComponent(date)}`)}" style="${FONT}display:inline-block;padding:13px 24px;font-size:15px;font-weight:700;color:#FFFFFF;text-decoration:none;">View Full Report &rarr;</a>`,
+    `<a href="${escapeHtml(`${origin}${path}`)}" style="${FONT}display:inline-block;padding:13px 24px;font-size:15px;font-weight:700;color:#FFFFFF;text-decoration:none;">${label} &rarr;</a>`,
     '</td></tr></table>',
   ].join('');
 }
@@ -248,7 +252,7 @@ export function renderMonitoringDigestBody(payload = {}) {
       top,
       listed.length || !clearRows.length ? campTableHtml('On Track', clearRows.length, listed) : '',
       listed.length < clearRows.length ? more : '',
-      reportButtonHtml(date),
+      buttonHtml('View Full Report', `/sab-theek?date=${encodeURIComponent(date)}`),
     ].join('');
   }
 
@@ -276,6 +280,74 @@ export function renderMonitoringDigestBody(payload = {}) {
     summary,
     attentionCount: attentionRows.length,
     total: rows.length,
+  };
+}
+
+/** Body of the Admin email: camps in nobody's digest, grouped by the Client Master programme to fix. */
+export function renderUnassignedCampsBody(camps = [], { now = new Date() } = {}) {
+  const date = istTodayIso(now);
+  const byId = new Map(camps.map((camp) => [String(camp._id), camp]));
+  const groups = new Map();
+  for (const row of buildMonitoringPayload(camps, { now }).rows) {
+    const camp = byId.get(String(row._id)) || {};
+    const client = trim(row.clientName) || 'Client not set';
+    const programme = [trim(camp.campaignType) || 'Division not set', trim(camp.campaignName) || 'Camp type not set'].join(' · ');
+    const key = `${client}\0${programme}`.toLowerCase();
+    if (!groups.has(key)) groups.set(key, { client, programme, camps: [] });
+    groups.get(key).camps.push({
+      id: trim(row.campId) || '—',
+      details: [
+        `${row.scheduledStartTime || '—'} – ${row.city || '—'}`,
+        row.hcwName,
+        formatExceptionList(row.exceptions),
+      ].filter((part) => part && part !== '—').join(' · '),
+    });
+  }
+  const total = [...groups.values()].reduce((sum, group) => sum + group.camps.length, 0);
+  const cell = `<td valign="top" style="${FONT}padding:10px 12px;border-bottom:1px solid #DCE3EA;font-size:13px;line-height:18px;color:#0B2239;">`;
+
+  const rowsHtml = [];
+  let size = 0;
+  let listed = 0;
+  for (const group of groups.values()) {
+    const lines = [];
+    for (const camp of group.camps) {
+      const line = `<div style="margin:0 0 6px;"><b>${escapeHtml(camp.id)}</b><br><span style="${MUTED}">${escapeHtml(camp.details)}</span></div>`;
+      size += Buffer.byteLength(line);
+      if (size > DIGEST_BODY_LIMIT) break;
+      lines.push(line);
+    }
+    if (!lines.length) break;
+    listed += lines.length;
+    const row = `<tr class="camp">${cell}<b>${escapeHtml(group.client)}</b><br><span style="${MUTED}">${escapeHtml(group.programme)}</span></td>${cell}${lines.join('')}</td></tr>`;
+    size += Buffer.byteLength(row) - Buffer.byteLength(lines.join(''));
+    rowsHtml.push(row);
+  }
+
+  const subject = `${total} camp${total === 1 ? '' : 's'} with no assigned user — ${date}`;
+  return {
+    date,
+    total,
+    subject,
+    title: 'Camps nobody is assigned to',
+    periodLabel: date,
+    digestHtml: [
+      campTableHtml('Camps', total, rowsHtml, [['Client Master programme', '45%'], ['Camps', '55%']]),
+      listed < total
+        ? `<p style="${FONT}margin:8px 0 0;${MUTED}">Showing ${listed} of ${total} camps. Open Sab Theek to see the rest.</p>`
+        : '',
+      buttonHtml('Open Client Master', '/camps/client-masters'),
+    ].join(''),
+    digestText: [
+      subject,
+      'These camps were in nobody’s Camp Monitoring email, because no active user is assigned to their programme.',
+      'To fix this, add an Assigned User to each programme in Client Master, and check its division and camp type are filled in.',
+      ...[...groups.values()].flatMap((group) => [
+        '',
+        `${group.client} | ${group.programme}`,
+        ...group.camps.map((camp) => `- ${camp.id} | ${camp.details}`),
+      ]),
+    ].join('\n'),
   };
 }
 
@@ -328,10 +400,10 @@ async function loadTodayMonitoringCamps(now = new Date()) {
  * Who gets the digest, each with only the camps they may see:
  * - Client Master assigned users: camps of their own programmes.
  * - Their reporting managers: their own camps plus those of everyone reporting to them, at any level.
- * People with no camps today are left out.
+ * People with no camps today are left out. `unassigned` is the camps nobody gets; `admins` are told about them.
  */
 export async function resolveDigestAudience(camps = []) {
-  if (!camps.length) return { recipients: [], unassigned: 0 };
+  if (!camps.length) return { recipients: [], unassigned: [], admins: [] };
   const [masters, users] = await Promise.all([
     CampOpsClientMaster.find({ isDeleted: false }),
     User.find({ isDeleted: false, isActive: true }),
@@ -354,7 +426,14 @@ export async function resolveDigestAudience(camps = []) {
     own.forEach((camp) => covered.add(camp));
     recipients.push({ email, name: trim(user.name || user.fullName) || email, camps: own });
   }
-  return { recipients, unassigned: camps.filter((camp) => !covered.has(camp)).length };
+  return {
+    recipients,
+    unassigned: camps.filter((camp) => !covered.has(camp)),
+    // Team Leaders are Admins too, but the app limits them to their own team's camps.
+    admins: users
+      .filter((user) => emailOf(user) && isCampAdmin(user) && !requiresTeamDataScope(user))
+      .map((user) => ({ email: emailOf(user), name: trim(user.name || user.fullName) || emailOf(user) })),
+  };
 }
 
 /**
@@ -369,6 +448,31 @@ export async function buildCampMonitoringDigest({ now = new Date(), assignments 
     payload,
     clientIds: [...new Set(payload.rows.map((row) => trim(row.clientId)).filter(Boolean))],
   };
+}
+
+/** Tell Admins about today's camps that nobody received. One email per Admin per IST date. */
+async function queueUnassignedCampsEmail({ camps, admins, now, actor }) {
+  if (!camps.length || !admins.length || !(await isEmailRuleOn(UNASSIGNED_CAMPS_TRIGGER))) return 0;
+  const { date, total, ...body } = renderUnassignedCampsBody(camps, { now });
+  let queued = 0;
+  for (const admin of admins) {
+    try {
+      const result = await queueEmail({
+        triggerCode: UNASSIGNED_CAMPS_TRIGGER,
+        templateCode: 'camp-monitoring-unassigned',
+        to: [admin.email],
+        payload: { ...body, recipientName: admin.name },
+        dedupeKey: `camp-monitoring-unassigned:${date}:${admin.email}`,
+        priority: 'important',
+        meta: { kind: 'camp_monitoring_unassigned', date, total },
+        actor,
+      });
+      if (result.queued) queued += 1;
+    } catch (err) {
+      console.error('[camp-monitoring-digest] admin list failed:', err.message);
+    }
+  }
+  return queued;
 }
 
 /**
@@ -401,7 +505,8 @@ export async function runCampMonitoringDigest({
   // Only camps the report itself counts, so nobody is sent an empty report.
   const camps = (await loadTodayMonitoringCamps(now)).filter((camp) => isMonitoringCohortCamp(camp, now));
   const digest = renderMonitoringDigestBody(buildMonitoringPayload(camps, { now }));
-  const { recipients, unassigned } = await resolveDigestAudience(camps);
+  const { recipients, unassigned, admins } = await resolveDigestAudience(camps);
+  const adminsQueued = await queueUnassignedCampsEmail({ camps: unassigned, admins, now, actor });
 
   if (!recipients.length) {
     return {
@@ -411,7 +516,8 @@ export async function runCampMonitoringDigest({
       date: digest.date,
       total: digest.total,
       attentionCount: digest.attentionCount,
-      unassigned,
+      unassigned: unassigned.length,
+      adminsQueued,
     };
   }
 
@@ -456,7 +562,8 @@ export async function runCampMonitoringDigest({
     total: digest.total,
     attentionCount: digest.attentionCount,
     recipients: recipients.length,
-    unassigned,
+    unassigned: unassigned.length,
+    adminsQueued,
     queued,
     duplicates,
     failed,
