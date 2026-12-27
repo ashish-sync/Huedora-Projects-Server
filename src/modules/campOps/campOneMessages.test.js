@@ -12,7 +12,7 @@ import { env } from '../../config/env.js';
 import { CampOpsCamp, CampOpsClientMaster } from './campOps.model.js';
 import { recordHcwAssignment } from './campAccountability.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
-import { dueCampOneMessages, runCampOneSweep } from './campOneMessages.js';
+import { dueCampOneMessages, lastTold, runCampOneSweep } from './campOneMessages.js';
 
 const at = (day, time) => new Date(`2027-01-${String(day).padStart(2, '0')}T${time}:00+05:30`);
 mock.timers.enable({ apis: ['Date'], now: at(12, '09:00') });
@@ -119,10 +119,10 @@ test('several camps tomorrow: one schedule for the HCW, one list for the contact
   const first = await assign(await book(10, '10:00', { campId: 'CMP-1', startTime: '15:00', endTime: '17:00', doctorName: 'Mehta' }), 10, '10:00');
   await assign(await book(10, '10:00', { campId: 'CMP-2' }), 10, '10:00');
   await assign(await book(10, '10:00', { campId: 'CMP-3', contactPersons: [{ name: 'Neha', phone: '9876522222' }] }), 10, '10:00', { hcwName: 'Meena', hcwContact: '9876500000' });
-  assert.deepEqual(await sweep(14, '10:00'), ['dayBefore 0000', 'dayBeforeList 3210']);
-  assert.match(body('dayBeforeList'), /\*Clinic Date:\* Friday, 15 January 2027\n\*Number of Camps:\* 2\n\*Schedule:\* 10:30 AM Dr\. Rao, Pune \(CMP-2\); 03:00 PM Dr\. Mehta, Pune \(CMP-1\)\n/);
-  assert.deepEqual(await sweep(14, '11:30'), ['hcwDetails 2222', 'hcwDetailsList 1111']);
-  assert.match(body('hcwDetailsList'), /10:30 AM Dr\. Rao, Pune, HCW Asha Patil 9876543210 \(CMP-2\); 03:00 PM Dr\. Mehta, Pune, HCW Asha Patil 9876543210 \(CMP-1\)/);
+  assert.deepEqual(await sweep(14, '10:00'), ['dayBefore 0000', 'dayBeforeList2 3210']);
+  assert.equal(body('dayBeforeList2'), `Good Morning, Asha Patil!\n\nThis is a reminder of your 2 camps tomorrow, Friday, 15 January 2027. Here are the details:\n\n*Camp 1*\n*Doctor Name:* Dr. Rao\n*Clinic Timing:* 10:30 AM – 01:30 PM\n*Clinic Address:* 12 MG Road, Pune\n*Contact Person:* Vikram Shah\n*Contact Number:* 98765 11111\n\n*Camp 2*\n*Doctor Name:* Dr. Mehta\n*Clinic Timing:* 03:00 PM – 05:00 PM\n*Clinic Address:* 12 MG Road, Pune\n*Contact Person:* Vikram Shah\n*Contact Number:* 98765 11111\n\nIf you cannot attend any of them, tap Cannot attend now and I'll inform your coordinator.${SIGN}`);
+  assert.deepEqual(await sweep(14, '11:30'), ['hcwDetails 2222', 'hcwDetailsList2 1111']);
+  assert.equal(body('hcwDetailsList2'), `Good Morning, Vikram Shah!\n\nHere are the details of the Health Care Workers for your 2 camps tomorrow, Friday, 15 January 2027:\n\n*Camp 1*\n*Doctor:* Dr. Rao\n*Camp Time:* 10:30 AM – 01:30 PM\n*Location:* Pune\n*HCW Name:* Asha Patil\n*HCW Number:* 9876543210\n*Booking ID:* CMP-2\n\n*Camp 2*\n*Doctor:* Dr. Mehta\n*Camp Time:* 03:00 PM – 05:00 PM\n*Location:* Pune\n*HCW Name:* Asha Patil\n*HCW Number:* 9876543210\n*Booking ID:* CMP-1\n\nIf anything is incorrect, tap Ask coordinator.${SIGN}`);
   assert.deepEqual(await sweep(14, '11:35'), []);
 
   // One HCW changes: the new HCW is told, and the contact person gets the new details, for that camp only.
@@ -132,16 +132,61 @@ test('several camps tomorrow: one schedule for the HCW, one list for the contact
   assert.deepEqual(await sweep(14, '16:10'), []);
 }));
 
-test('many camps are split into lists WhatsApp accepts', async () => {
-  await world('file');
-  for (let i = 1; i <= 11; i += 1) {
-    await assign(await book(10, '10:00', {
-      campId: `CMP-0000${10 + i}`, doctorName: `Dr. ${'Venkatanarasimharajuvaripeta '.repeat(3)}`, city: 'Thiruvananthapuram Rural District', bulkBooking: true,
-    }), 10, '10:00', { hcwName: `${'Lakshminarayanamma '.repeat(3)}`, hcwContact: `98765432${10 + i}` });
+/** Books camps for the 15th with one contact person and a different HCW each. */
+async function manyCamps(count, over = () => ({})) {
+  for (let i = 1; i <= count; i += 1) {
+    await assign(await book(10, '10:00', { campId: `CMP-${10 + i}`, bulkBooking: true, ...over(i) }), 10, '10:00', { hcwName: 'Meena Das', hcwContact: `98765432${10 + i}`, ...over(i) });
   }
-  assert.deepEqual((await sweep(14, '11:30')).filter((m) => m.startsWith('hcwDetails')), Array(3).fill('hcwDetailsList 1111'));
-  for (const m of sweep.last) assert.ok(m.renderedBody.length <= 1024, `${m.renderedBody.length}`);
-  assert.deepEqual(await sweep(14, '11:35'), []);
+}
+/** The combined and single HCW details sent now, and every camp they name. */
+async function detailsSent() {
+  const sent = (await sweep(14, '11:30')).filter((m) => m.startsWith('hcwDetails')).map((m) => m.split(' ')[0]);
+  const bodies = sweep.last.filter((m) => KIND[m.template.name].startsWith('hcwDetails')).map((m) => m.renderedBody);
+  for (const text of bodies) assert.ok(text.length <= 1024, `${text.length}`);
+  assert.deepEqual((await sweep(14, '11:35')), [], 'nothing twice');
+  return { sent, camps: bodies.flatMap((text) => text.match(/CMP-\d+/g)).sort() };
+}
+const ids = (count) => Array.from({ length: count }, (_, i) => `CMP-${11 + i}`);
+
+test('more camps than fit go in several messages, and none is left on its own', async () => {
+  for (const [count, expected] of [[3, [3]], [4, [4]], [5, [2, 3]], [6, [2, 4]], [9, [2, 3, 4]]]) {
+    await world('file');
+    await manyCamps(count);
+    assert.deepEqual(await detailsSent(), { sent: expected.map((n) => `hcwDetailsList${n}`), camps: ids(count) }, `${count} camps`);
+  }
+});
+
+test('long names: fewer camps in each message, still within what WhatsApp accepts', async () => {
+  await world('file');
+  await manyCamps(7, () => ({ doctorName: `Dr. ${'Venkatanarasimharajuvaripeta '.repeat(3)}`, city: 'Thiruvananthapuram Rural District', hcwName: 'Lakshminarayanamma '.repeat(3) }));
+  const { sent, camps } = await detailsSent();
+  assert.deepEqual(camps, ids(7));
+  assert.ok(sent.length > 2, sent.join());
+});
+
+test('an HCW with four camps gets two reminders of two', async () => {
+  await world('file');
+  await manyCamps(4, () => ({ hcwName: 'Meena Das', hcwContact: '9876500000' }));
+  assert.deepEqual(await sweep(14, '10:00'), ['dayBeforeList2 0000', 'dayBeforeList2 0000']);
+});
+
+test('a combined message sent before the new layout still counts as told', () => {
+  const camp = { _id: 'a1', campId: 'CMP-1' };
+  const old = { idempotencyKey: 'hcwDetailsList|2027-01-15|abc|9876511111', createdAt: '1', template: { params: ['Morning', 'V', 'd', '2', '10:30 AM Dr. Rao, Pune, HCW Asha 9876543210 (CMP-1); 03:00 PM Dr. Mehta, Pune, HCW Ravi 9876500000 (CMP-2)'] } };
+  assert.equal(lastTold([old], 'hcwDetails', camp, '9876511111'), old);
+  assert.equal(lastTold([old], 'hcwDetails', { _id: 'a3', campId: 'CMP-3' }, '9876511111'), null);
+  assert.equal(lastTold([old], 'dayBefore', camp, '9876511111'), null);
+});
+
+test('until Meta approves the combined messages, each camp goes on its own, and nothing is repeated after', async () => {
+  const single = Object.keys(CAMP_ONE_TEMPLATES).filter((kind) => !/List\d$/.test(kind));
+  await world('file', { only: single });
+  await manyCamps(3);
+  assert.deepEqual((await detailsSent()), { sent: Array(3).fill('hcwDetails'), camps: ids(3) });
+
+  await world('file', { only: [...single, 'hcwDetailsList2'] });
+  await manyCamps(3);
+  assert.deepEqual((await detailsSent()), { sent: ['hcwDetails', 'hcwDetailsList2'], camps: ids(3) });
 });
 
 test('bulk bookings get no message 1 or 2, but the HCW details still go', async () => {
@@ -223,7 +268,7 @@ test('nothing is sent while switched off or before Meta approves', async () => {
   await world('file', { only: [] });
   await book(12, '10:00');
   assert.deepEqual(await sweep(12, '10:05'), []);
-  assert.equal(sweep.result.notReady.length, 17);
+  assert.equal(sweep.result.notReady.length, 20);
 });
 
 test('which messages are due, and when', () => {

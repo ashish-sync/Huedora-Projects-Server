@@ -1344,34 +1344,6 @@ Samples:
 7. Vikram Shah
 8. 98765 43210
 
-### 64. `camp_tomorrow_schedule`
-
-To: HCW with two or more camps the next day. Automatic sending: built, switched off. Replaces `camp_day_plan`.
-
-```text
-Good {{1}}, {{2}}!
-
-This is a reminder of your camps tomorrow. Here is your schedule:
-
-*Clinic Date:* {{3}}
-*Number of Camps:* {{4}}
-*Schedule:* {{5}}
-
-If you cannot attend any of them, tap Cannot attend now and I'll inform your coordinator.
-
-– Zen, your Tylo Assistant
-```
-
-Quick reply: `Cannot attend`
-
-Samples:
-
-1. Morning
-2. Asha Patil
-3. Friday, 15 January 2027
-4. 2
-5. 10:30 AM Dr. Rao, Pune (CMP-1024); 03:00 PM Dr. Mehta, Pune (CMP-1025)
-
 ### 65. `camp_hcw_details`
 
 To: Contact person. Automatic sending: built, switched off. Message 4. Replaces `camp_hcw_confirmed`.
@@ -1407,34 +1379,6 @@ Samples:
 7. 10:30 AM – 01:30 PM
 8. 12 MG Road, Pune
 9. CMP-1024
-
-### 66. `camp_hcw_details_list`
-
-To: Contact person with two or more camps the next day. Automatic sending: built, switched off. Replaces `camp_day_plan_client`.
-
-```text
-Good {{1}}, {{2}}!
-
-Here are the details of the Health Care Workers for your camps tomorrow:
-
-*Clinic Date:* {{3}}
-*Number of Camps:* {{4}}
-*Camps and HCWs:* {{5}}
-
-If anything is incorrect, tap Ask coordinator.
-
-– Zen, your Tylo Assistant
-```
-
-Quick reply: `Ask coordinator`
-
-Samples:
-
-1. Morning
-2. Vikram Shah
-3. Friday, 15 January 2027
-4. 2
-5. 10:30 AM Dr. Rao, Pune, HCW Asha Patil 98765 43210 (CMP-1024); 03:00 PM Dr. Mehta, Pune, HCW Ravi Kumar 98765 43211 (CMP-1025)
 
 ### 67. `camp_starting_soon`
 
@@ -1732,6 +1676,302 @@ Samples:
 3. Rao
 4. Friday, 15 January 2027
 5. CMP-1024
+
+### 77. `camp_tomorrow_2_camps`
+
+To: HCW with 2 camps the next day. Automatic sending: built, switched off. Replaces `camp_tomorrow_schedule`. Until it is approved, each camp goes as its own message.
+
+```text
+Good {{1}}, {{2}}!
+
+This is a reminder of your 2 camps tomorrow, {{3}}. Here are the details:
+
+*Camp 1*
+*Doctor Name:* Dr. {{4}}
+*Clinic Timing:* {{5}}
+*Clinic Address:* {{6}}
+*Contact Person:* {{7}}
+*Contact Number:* {{8}}
+
+*Camp 2*
+*Doctor Name:* Dr. {{9}}
+*Clinic Timing:* {{10}}
+*Clinic Address:* {{11}}
+*Contact Person:* {{12}}
+*Contact Number:* {{13}}
+
+If you cannot attend any of them, tap Cannot attend now and I'll inform your coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Cannot attend`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. Friday, 15 January 2027
+4. Rao
+5. 10:00 AM – 11:30 AM
+6. 12 MG Road, Pune
+7. Vikram Shah
+8. 98765 43210
+9. Mehta
+10. 12:30 PM – 02:00 PM
+11. 4 FC Road, Pune
+12. Neha Joshi
+13. 98765 43212
+
+### 78. `camp_tomorrow_3_camps`
+
+To: HCW with 3 camps the next day. Automatic sending: built, switched off. Replaces `camp_tomorrow_schedule`. Until it is approved, each camp goes as its own message.
+
+```text
+Good {{1}}, {{2}}!
+
+This is a reminder of your 3 camps tomorrow, {{3}}. Here are the details:
+
+*Camp 1*
+*Doctor Name:* Dr. {{4}}
+*Clinic Timing:* {{5}}
+*Clinic Address:* {{6}}
+*Contact Person:* {{7}}
+*Contact Number:* {{8}}
+
+*Camp 2*
+*Doctor Name:* Dr. {{9}}
+*Clinic Timing:* {{10}}
+*Clinic Address:* {{11}}
+*Contact Person:* {{12}}
+*Contact Number:* {{13}}
+
+*Camp 3*
+*Doctor Name:* Dr. {{14}}
+*Clinic Timing:* {{15}}
+*Clinic Address:* {{16}}
+*Contact Person:* {{17}}
+*Contact Number:* {{18}}
+
+If you cannot attend any of them, tap Cannot attend now and I'll inform your coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Cannot attend`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. Friday, 15 January 2027
+4. Rao
+5. 10:00 AM – 11:30 AM
+6. 12 MG Road, Pune
+7. Vikram Shah
+8. 98765 43210
+9. Mehta
+10. 12:30 PM – 02:00 PM
+11. 4 FC Road, Pune
+12. Neha Joshi
+13. 98765 43212
+14. Iyer
+15. 03:00 PM – 04:30 PM
+16. 8 Baner Road, Pune
+17. Vikram Shah
+18. 98765 43210
+
+### 79. `camp_hcw_details_2_camps`
+
+To: Contact person with 2 camps the next day. Automatic sending: built, switched off. Message 4. Replaces `camp_hcw_details_list`. Until it is approved, each camp goes as its own message.
+
+```text
+Good {{1}}, {{2}}!
+
+Here are the details of the Health Care Workers for your 2 camps tomorrow, {{3}}:
+
+*Camp 1*
+*Doctor:* Dr. {{4}}
+*Camp Time:* {{5}}
+*Location:* {{6}}
+*HCW Name:* {{7}}
+*HCW Number:* {{8}}
+*Booking ID:* {{9}}
+
+*Camp 2*
+*Doctor:* Dr. {{10}}
+*Camp Time:* {{11}}
+*Location:* {{12}}
+*HCW Name:* {{13}}
+*HCW Number:* {{14}}
+*Booking ID:* {{15}}
+
+If anything is incorrect, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Friday, 15 January 2027
+4. Rao
+5. 10:30 AM – 01:30 PM
+6. Pune
+7. Asha Patil
+8. 98765 43211
+9. CMP-1024
+10. Mehta
+11. 03:00 PM – 05:00 PM
+12. Pune
+13. Ravi Kumar
+14. 98765 43213
+15. CMP-1025
+
+### 80. `camp_hcw_details_3_camps`
+
+To: Contact person with 3 camps the next day. Automatic sending: built, switched off. Message 4. Replaces `camp_hcw_details_list`. Until it is approved, each camp goes as its own message.
+
+```text
+Good {{1}}, {{2}}!
+
+Here are the details of the Health Care Workers for your 3 camps tomorrow, {{3}}:
+
+*Camp 1*
+*Doctor:* Dr. {{4}}
+*Camp Time:* {{5}}
+*Location:* {{6}}
+*HCW Name:* {{7}}
+*HCW Number:* {{8}}
+*Booking ID:* {{9}}
+
+*Camp 2*
+*Doctor:* Dr. {{10}}
+*Camp Time:* {{11}}
+*Location:* {{12}}
+*HCW Name:* {{13}}
+*HCW Number:* {{14}}
+*Booking ID:* {{15}}
+
+*Camp 3*
+*Doctor:* Dr. {{16}}
+*Camp Time:* {{17}}
+*Location:* {{18}}
+*HCW Name:* {{19}}
+*HCW Number:* {{20}}
+*Booking ID:* {{21}}
+
+If anything is incorrect, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Friday, 15 January 2027
+4. Rao
+5. 10:30 AM – 01:30 PM
+6. Pune
+7. Asha Patil
+8. 98765 43211
+9. CMP-1024
+10. Mehta
+11. 03:00 PM – 05:00 PM
+12. Pune
+13. Ravi Kumar
+14. 98765 43213
+15. CMP-1025
+16. Iyer
+17. 10:00 AM – 12:00 PM
+18. Nashik
+19. Meena Das
+20. 98765 43214
+21. CMP-1026
+
+### 81. `camp_hcw_details_4_camps`
+
+To: Contact person with 4 camps the next day. Automatic sending: built, switched off. Message 4. Replaces `camp_hcw_details_list`. Until it is approved, each camp goes as its own message.
+
+```text
+Good {{1}}, {{2}}!
+
+Here are the details of the Health Care Workers for your 4 camps tomorrow, {{3}}:
+
+*Camp 1*
+*Doctor:* Dr. {{4}}
+*Camp Time:* {{5}}
+*Location:* {{6}}
+*HCW Name:* {{7}}
+*HCW Number:* {{8}}
+*Booking ID:* {{9}}
+
+*Camp 2*
+*Doctor:* Dr. {{10}}
+*Camp Time:* {{11}}
+*Location:* {{12}}
+*HCW Name:* {{13}}
+*HCW Number:* {{14}}
+*Booking ID:* {{15}}
+
+*Camp 3*
+*Doctor:* Dr. {{16}}
+*Camp Time:* {{17}}
+*Location:* {{18}}
+*HCW Name:* {{19}}
+*HCW Number:* {{20}}
+*Booking ID:* {{21}}
+
+*Camp 4*
+*Doctor:* Dr. {{22}}
+*Camp Time:* {{23}}
+*Location:* {{24}}
+*HCW Name:* {{25}}
+*HCW Number:* {{26}}
+*Booking ID:* {{27}}
+
+If anything is incorrect, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Friday, 15 January 2027
+4. Rao
+5. 10:30 AM – 01:30 PM
+6. Pune
+7. Asha Patil
+8. 98765 43211
+9. CMP-1024
+10. Mehta
+11. 03:00 PM – 05:00 PM
+12. Pune
+13. Ravi Kumar
+14. 98765 43213
+15. CMP-1025
+16. Iyer
+17. 10:00 AM – 12:00 PM
+18. Nashik
+19. Meena Das
+20. 98765 43214
+21. CMP-1026
+22. Shah
+23. 02:00 PM – 04:00 PM
+24. Thane
+25. Gita Rane
+26. 98765 43215
+27. CMP-1027
 
 ## How often to send
 

@@ -254,7 +254,7 @@ async function week(backend) {
   await until(12, '09:30');
   await tap('Chetan', 'campAssigned');
   await until(12, '12:00');
-  await tap('Gita', 'dayBeforeList');
+  await tap('Gita', 'dayBeforeList2');
   await picks('Gita', last('Gita', 'reply:whichCamp').choices[1]);
   await until(12, '12:20');
   await staff('POST', `/camps/${camps['two-pm']}/hcw-backout/still-coming`);
@@ -321,8 +321,8 @@ const WEEK = {
   '12 09:00': ['Chetan button', 'Priya urgentAlert (replaced)', 'Chetan reply:cannotAttend', 'Priya cannotAttend (replaced)'],
   '12 09:15': ['Devi campAssigned (replaced)', 'Chetan hcwReleased (replaced)'],
   '12 09:30': ['Chetan button', 'Chetan reply:released'],
-  '12 10:00': ['Asha dayBefore (smooth)', 'Bina dayBefore (late)', 'Ella dayBefore (byTylo)', 'Faiz dayBefore (byClient)', 'Gita dayBeforeList (two-am)'],
-  '12 11:30': ['Vikram hcwDetails (smooth)', 'Neha hcwDetails (late)', 'Rohan hcwDetails (replaced)', 'Sana hcwDetails (byTylo)', 'Kiran hcwDetails (byClient)', 'Farah hcwDetailsList (two-am)'],
+  '12 10:00': ['Asha dayBefore (smooth)', 'Bina dayBefore (late)', 'Ella dayBefore (byTylo)', 'Faiz dayBefore (byClient)', 'Gita dayBeforeList2 (two-am)'],
+  '12 11:30': ['Vikram hcwDetails (smooth)', 'Neha hcwDetails (late)', 'Rohan hcwDetails (replaced)', 'Sana hcwDetails (byTylo)', 'Kiran hcwDetails (byClient)', 'Farah hcwDetailsList2 (two-am)'],
   '12 12:00': ['Gita button', 'Gita reply:whichCamp', 'Priya waiting', 'Gita interactive', 'Priya urgentAlert (two-pm)', 'Gita reply:cannotAttend', 'Priya cannotAttend (two-pm)'],
   '12 15:05': ['Sana cancelledByTylo (byTylo)', 'Ella hcwCancelled (byTylo)'],
   '12 15:10': ['Sana button', 'Sana reply:asked', 'Priya waiting', 'Sana button', 'Sana reply:askedAlready', 'Ella button', 'Ella reply:asked', 'Priya waiting', 'Ella button', 'Ella reply:cancelled'],
@@ -360,7 +360,8 @@ test('a made-up week: every message, alert and reply', { timeout: 600_000 }, (t)
   if (process.env.CAMP_ONE_TRANSCRIPT && backend === 'file') fs.writeFileSync(process.env.CAMP_ONE_TRANSCRIPT, JSON.stringify(log.map(({ payload, ...e }) => e), null, 1));
 
   const kinds = new Set(log.map((e) => e.kind));
-  assert.deepEqual([...Object.keys(CAMP_ONE_TEMPLATES), 'urgentAlert', ...Object.keys(REPLIES).map((k) => `reply:${k}`), ...Object.keys(COORDINATOR_ALERTS)]
+  // The larger combined messages are in campOneMessages.test.js.
+  assert.deepEqual([...Object.keys(CAMP_ONE_TEMPLATES).filter((kind) => !/List[34]$/.test(kind)), 'urgentAlert', ...Object.keys(REPLIES).map((k) => `reply:${k}`), ...Object.keys(COORDINATOR_ALERTS)]
     .filter((kind) => !kinds.has(kind)), [], 'never happened in this week');
 
   // Sorted within a moment: the order of camps in one sweep does not matter.
@@ -397,7 +398,7 @@ test('a made-up week: every message, alert and reply', { timeout: 600_000 }, (t)
   assert.match(log.find((e) => e.kind === 'dateUnread').text, /\nDr\. Roy, Date to be confirmed, /, 'not the guessed date');
   const text = (to, kind) => sent.find((e) => e.to === to && e.kind === kind).text;
   assert.match(text('Rohan', 'hcwDetails'), /\*HCW Name:\* Devi\n\*HCW Number:\* 9811100004\n/, 'the new HCW, not the one who backed out');
-  assert.match(text('Farah', 'hcwDetailsList'), /10:00 AM Dr\. Bose, Pune, HCW Gita 9811100007 \([^)]+\); 03:00 PM Dr\. Sen/);
+  assert.match(text('Farah', 'hcwDetailsList2'), /\*Camp 1\*\n\*Doctor:\* Dr\. Bose\n\*Camp Time:\* 10:00 AM – 12:00 PM\n\*Location:\* Pune\n\*HCW Name:\* Gita\n\*HCW Number:\* 9811100007\n[\s\S]*\*Camp 2\*\n\*Doctor:\* Dr\. Sen\n/);
   assert.match(text('Gopal', 'cancelledByTylo'), /\*Reason:\* Request Issue\n/);
   assert.match(text('Sana', 'cancelledByTylo'), /\*Reason:\* Resource Issue\n/);
   assert.match(text('Vikram', 'feedbackSmooth'), /and 42 people were screened/);

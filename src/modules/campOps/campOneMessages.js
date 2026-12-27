@@ -30,7 +30,7 @@ import {
 import { isBackoutOpen } from './campHcwBackout.js';
 import { CAMP_CLOSURE_TAXONOMY } from './campOps.closure.js';
 import { messagedClients, onlyMessaged } from './campOnePilot.js';
-import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
+import { CAMP_ONE_TEMPLATES, isListKind, singleKind } from './campOneTemplates.js';
 import { lateMinutes, peopleScreened } from './campOutcome.js';
 import { parseTimeToMinutes, resolveCampSchedule } from './campOps.helpers.js';
 import { isCampExecutedForPayout, isExecutionClosedOut, resolveInTimeSelfieUrl } from './campOps.lifecycle.js';
@@ -57,8 +57,10 @@ export const HCW_HOURS = { from: 6 * 60, until: 22 * 60 };
 const DAY_BEFORE_FROM = 10 * 60;
 const DAY_BEFORE_ASSIGNED_BY = '06:00';
 const HCW_DETAILS_FROM = 11 * 60 + 30;
-/** Keeps a combined message within WhatsApp's 1,024 characters. */
-const LIST_MAX = 5;
+/** The numbers of camps a combined message can have, largest first; not every kind has them all. */
+const LIST_SIZES = [4, 3, 2];
+/** WhatsApp's limit, with the values filled in. */
+const MAX_LENGTH = 1024;
 const MAX_CAMPS = 2000;
 
 export const SELECT = [
@@ -169,6 +171,7 @@ const DETAILS = {
   time: campTiming,
   start: (camp) => formatTime(camp.startTime),
   bookingId: (camp) => oneLine(camp.campId),
+  place: (camp) => toProperTitleCase(oneLine(camp.city || camp.clinicName || camp.hospitalName)) || NOT_GIVEN,
   address: (camp) => toProperTitleCase(oneLine(camp.campAddress || camp.hospitalName || camp.clinicName).replace(/[.,\s]+$/, '').slice(0, 300)),
   patients: (camp) => (Number(camp.expectedPatients) > 0 ? String(Number(camp.expectedPatients)) : NOT_GIVEN),
   contactName: (camp) => contactOf(camp).name || NOT_GIVEN,
@@ -189,7 +192,7 @@ const DETAILS = {
   },
 };
 const TO_CONTACT = new Set([
-  'received', 'hcwAssigned', 'hcwDetails', 'hcwDetailsList', 'cancelledByTylo', 'cancelledByClient',
+  'received', 'hcwAssigned', 'hcwDetails', 'cancelledByTylo', 'cancelledByClient',
   'feedbackSmooth', 'feedbackLate', 'feedbackProblem', 'feedbackNeutral',
 ]);
 const FIELDS = {
@@ -208,6 +211,12 @@ const FIELDS = {
   feedbackLate: ['lateBy', 'doctor', 'date', 'bookingId'],
   feedbackProblem: ['doctor', 'date', 'bookingId'],
   feedbackNeutral: ['doctor', 'date', 'bookingId'],
+};
+
+/** What each camp has in a combined message, in the order of its template. */
+const LIST_FIELDS = {
+  dayBefore: ['doctor', 'time', 'address', 'contactName', 'contactNumber'],
+  hcwDetails: ['doctor', 'time', 'place', 'hcwName', 'hcwNumber', 'bookingId'],
 };
 
 const recipientOf = (kind, camp) => (TO_CONTACT.has(kind) ? contactOf(camp) : { name: hcwName(camp), phone: firstPhone(camp.hcwContact) });
@@ -231,17 +240,31 @@ export function paramsFor(kind, camp, now) {
   return values.every(Boolean) ? [...greetingParams(recipientOf(kind, camp).name, now), ...values] : null;
 }
 
-const mark = (camp) => `(${oneLine(camp.campId)})`;
+const listValues = (kind, camp, now) => LIST_FIELDS[kind].map((field) => oneLine(DETAILS[field](camp, now)));
 
-/** One camp in a combined message; '' when something needed is missing. The booking ID is read back by lastTold. */
-function listEntry(kind, camp) {
-  const doctor = doctorOf(camp).slice(0, 40);
-  const time = camp.startTimeMissing ? 'Time to be confirmed' : formatTime(camp.startTime);
-  if (!doctor || !time || !oneLine(camp.campId)) return '';
-  const place = toProperTitleCase(oneLine(camp.city || camp.clinicName || camp.hospitalName)).slice(0, 30);
-  const hcw = kind === 'hcwDetailsList' ? `HCW ${hcwName(camp).slice(0, 40)} ${hcwNumber(camp)}` : '';
-  if (hcw && !hcwName(camp)) return '';
-  return [`${time} Dr. ${doctor}`, place, hcw].filter(Boolean).join(', ') + ` ${mark(camp)}`;
+/** The camps a combined message was about, in its order. */
+const listedCampIds = (message) => String(message.idempotencyKey).split('|')[3].split(',');
+
+/** The first combined messages had all camps in their last value: "…, HCW Asha 98… (CMP-1); … (CMP-2)". */
+const oldEntry = (message, camp) => message.template.params.at(-1).split('; ').find((entry) => entry.endsWith(` (${oneLine(camp.campId)})`));
+const isOldList = (message) => /^\w+List\|/.test(message.idempotencyKey);
+
+/** Whether a combined message was about this camp. */
+export const listsCamp = (message, camp) => (isOldList(message) ? Boolean(oldEntry(message, camp)) : listedCampIds(message).includes(String(camp._id)));
+
+function listParams(kind, camps, now) {
+  return [...greetingParams(recipientOf(kind, camps[0]).name, now), longDate(campDay(camps[0])), ...camps.flatMap((camp) => listValues(kind, camp, now))];
+}
+
+/** How many of these camps the next message takes: as many as fit, without leaving one on its own if that can be helped. */
+function nextListSize(kind, camps, ready, now) {
+  const fits = LIST_SIZES.filter((size) => {
+    const list = `${kind}List${size}`;
+    if (size > camps.length || !ready[list]) return false;
+    const params = listParams(kind, camps.slice(0, size), now);
+    return CAMP_ONE_TEMPLATES[list].body.replace(/\{\{(\d+)\}\}/g, (_, n) => params[n - 1]).length <= MAX_LENGTH;
+  });
+  return fits.find((size) => camps.length - size !== 1) ?? fits[0] ?? 1;
 }
 
 /** The newest message, single or combined, that told this person about this camp. */
@@ -249,7 +272,7 @@ export function lastTold(messages, kind, camp, phone) {
   return messages.filter((m) => {
     const [sent, id] = String(m.idempotencyKey).split('|');
     if (!String(m.idempotencyKey).endsWith(`|${phone}`)) return false;
-    return (sent === kind && id === String(camp._id)) || (sent === `${kind}List` && m.template?.params?.at(-1)?.includes(mark(camp)));
+    return sent === kind ? id === String(camp._id) : isListKind(sent) && singleKind(sent) === kind && listsCamp(m, camp);
   }).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0] || null;
 }
 
@@ -257,8 +280,12 @@ export function lastTold(messages, kind, camp, phone) {
 function alreadyTold(messages, kind, camp) {
   const told = lastTold(messages, kind, camp, recipientOf(kind, camp).phone);
   if (!told || kind !== 'hcwDetails') return Boolean(told);
-  if (!told.idempotencyKey.startsWith('hcwDetailsList|')) return told.template.params.includes(hcwNumber(camp));
-  return told.template.params.at(-1).split('; ').some((entry) => entry.endsWith(` ${hcwNumber(camp)} ${mark(camp)}`));
+  const { params } = told.template;
+  if (!isListKind(told.idempotencyKey.split('|')[0])) return params.includes(hcwNumber(camp));
+  if (isOldList(told)) return oldEntry(told, camp).includes(` ${hcwNumber(camp)} (`);
+  const size = LIST_FIELDS[kind].length;
+  const from = 3 + listedCampIds(told).indexOf(String(camp._id)) * size;
+  return params.slice(from, from + size).includes(hcwNumber(camp));
 }
 
 /** `buttonUrl` is needed only for a link other than the camp's Activity Form. */
@@ -277,7 +304,7 @@ export async function sendCampOneMessage({ kind, camp, idempotencyKey, phone, pa
     template: { name, language, params, buttonUrl },
     attestation: {
       basis: 'contractual_engagement',
-      evidence: TO_CONTACT.has(kind) ? 'Contact person given by the client for this camp in Camp One' : 'Health Care Worker assigned to this camp in Camp One',
+      evidence: TO_CONTACT.has(singleKind(kind)) ? 'Contact person given by the client for this camp in Camp One' : 'Health Care Worker assigned to this camp in Camp One',
     },
     allowExternal: true,
     sourceModule: SOURCE_MODULE,
@@ -366,24 +393,25 @@ export async function runCampOneSweep({ now = new Date(), enabled = env.campOneM
       }
     }
 
-    // Two or more camps tomorrow for one person make one message.
+    // Several camps tomorrow for one person make one message. Sizes Meta has not approved yet go camp by camp.
     for (const kind of ['dayBefore', 'hcwDetails']) {
-      const listKind = `${kind}List`;
       for (const [phone, group] of groupBy(due[kind], (camp) => recipientOf(kind, camp).phone)) {
-        const listed = phone && ready[listKind]
-          ? group.filter((camp) => campDay(camp) === tomorrow && listEntry(listKind, camp)).sort(startOrder) : [];
-        const combined = new Set(listed.length > 1 ? listed : []);
-        // Split evenly, so no list is left with a single camp.
-        const parts = Math.ceil(combined.size / LIST_MAX);
-        for (let i = 0; i < parts; i += 1) {
-          const part = listed.slice(Math.round((i * listed.length) / parts), Math.round(((i + 1) * listed.length) / parts));
-          const entries = part.map((camp) => listEntry(listKind, camp)).join('; ');
+        let left = phone ? group.filter((camp) => campDay(camp) === tomorrow && listValues(kind, camp, now).every(Boolean)).sort(startOrder) : [];
+        const combined = new Set();
+        while (left.length > 1) {
+          const part = left.slice(0, nextListSize(kind, left, ready, now));
+          left = left.slice(part.length);
+          if (part.length === 1) continue;
+          for (const camp of part) combined.add(camp);
+          const params = listParams(kind, part, now);
+          const listKind = `${kind}List${part.length}`;
           await attempt({
             kind: listKind,
             camp: part[0],
-            idempotencyKey: [listKind, tomorrow, sha256Hex(entries).slice(0, 16), phone].join('|'),
+            // The greeting is left out of the hash: it changes during the day.
+            idempotencyKey: [listKind, tomorrow, sha256Hex(params.slice(3).join('|')).slice(0, 16), part.map((camp) => camp._id).join(','), phone].join('|'),
             phone,
-            params: [...greetingParams(recipientOf(kind, part[0]).name, now), longDate(tomorrow), String(part.length), entries],
+            params,
           });
         }
         if (!ready[kind]) continue;

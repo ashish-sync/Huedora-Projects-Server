@@ -17,9 +17,9 @@ import { CHOICE_LIMITS } from '../whatsapp/whatsapp.constants.js';
 import { sendCoordinatorAlert } from './campCoordinatorAlerts.js';
 import { backoutText, recordBackout, saysCannotAttend } from './campHcwBackout.js';
 import { addDays, campDay, campStartMs, contactOf, doctorOf, firstPhone, oneLine } from './campMessageLayout.js';
-import { SOURCE_MODULE } from './campOneMessages.js';
+import { SOURCE_MODULE, listsCamp } from './campOneMessages.js';
 import { isMessagedCamp } from './campOnePilot.js';
-import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
+import { CAMP_ONE_TEMPLATES, isListKind, singleKind } from './campOneTemplates.js';
 import { resolveInTimeSelfieUrl } from './campOps.lifecycle.js';
 import { CampOpsCamp } from './campOps.model.js';
 import { alertTeam } from './campWhatsAppReplies.js';
@@ -35,7 +35,7 @@ const MAX_CHOICES = 9;
 /** Zen's own "I can't attend" list uses the same ids, so both lists end up here. */
 const ABSENT = 'zen:absent:';
 const ABSENT_ALL = `${ABSENT}all:`;
-const TO_HCW = new Set(['campAssigned', 'dayBefore', 'dayBeforeList', 'startSoon', 'formPending', 'hcwCancelled', 'hcwReleased']);
+const TO_HCW = new Set(['campAssigned', 'dayBefore', 'startSoon', 'formPending', 'hcwCancelled', 'hcwReleased']);
 
 export const REPLIES = Object.freeze({
   cannotAttend: 'Thank you for letting me know. I have informed your coordinator, who will call you shortly.',
@@ -91,14 +91,16 @@ async function answeredMessage(contextWamid) {
   const message = contextWamid ? await whatsapp.findByWamid(contextWamid) : null;
   if (message?.sourceModule !== SOURCE_MODULE) return null;
   const parts = String(message.idempotencyKey).split('|');
-  if (!Object.hasOwn(CAMP_ONE_TEMPLATES, parts[0])) return null;
+  // The first combined messages had no number in their kind, and the same button.
+  const kind = parts[0].replace(/List$/, 'List2');
+  if (!Object.hasOwn(CAMP_ONE_TEMPLATES, kind)) return null;
+  const isList = isListKind(kind);
   return {
-    kind: parts[0],
-    isList: parts[0].endsWith('List'),
+    kind,
+    isList,
     camp: plain(await CampOpsCamp.findOne({ _id: message.sourceRef, isDeleted: false })),
-    // The booking IDs of a combined message, "(CMP-1024)" at the end of each camp.
-    campIds: parts[0].endsWith('List') ? String(message.template?.params?.at(-1) || '').split('; ').map((entry) => /\(([^()]+)\)$/.exec(entry)?.[1]).filter(Boolean) : [],
-    phone: TO_HCW.has(parts[0]) ? parts.at(-1) : '',
+    lists: (camp) => isList && listsCamp(message, camp),
+    phone: TO_HCW.has(singleKind(kind)) ? parts.at(-1) : '',
   };
 }
 
@@ -145,7 +147,7 @@ export async function answerCampOneReply(reply, { now = new Date(), enabled = en
 
   /** The coordinator answers this one in WhatsApp Centre. */
   const askCoordinator = async (camp, message) => {
-    const isHcw = !answered || TO_HCW.has(answered.kind);
+    const isHcw = !answered || TO_HCW.has(singleKind(answered.kind));
     const contact = isHcw ? null : contactOf(camp || {});
     const name = (isHcw ? (camp && (!phone || isHcwOf(camp, phone)) && toProperTitleCase(oneLine(camp.hcwName))) : contact.name) || senderName;
     const role = isHcw ? 'Health Care Worker' : 'contact person';
@@ -203,14 +205,14 @@ export async function answerCampOneReply(reply, { now = new Date(), enabled = en
       if (!isHcwOf(camp, phone)) return say(REPLIES.released);
       return ahead.some((c) => String(c._id) === String(camp._id)) ? cannotAttend([camp]) : askCoordinator(camp, 'Tapped Cannot attend');
     }
-    const listed = ahead.filter((camp) => answered.campIds.includes(oneLine(camp.campId)));
+    const listed = ahead.filter(answered.lists);
     if (listed.length === 1) return cannotAttend(listed);
     if (!listed.length) return askCoordinator(answered.camp, 'Tapped Cannot attend on the list of camps');
     return askWhichCamp(listed, 'Cannot attend, and has not said which camp yet');
   }
 
   if (!ahead.length) return false;
-  const quoted = answered && ahead.filter((camp) => (answered.isList ? answered.campIds.includes(oneLine(camp.campId)) : String(camp._id) === String(answered.camp?._id)));
+  const quoted = answered && ahead.filter((camp) => (answered.isList ? answered.lists(camp) : String(camp._id) === String(answered.camp?._id)));
   const pool = quoted?.length ? quoted : ahead;
   // "kal", "15-01" or a doctor's name. A date with no camp of theirs goes to the coordinator instead of being guessed.
   const { searchCamps } = await import('../zen/zen.whatsapp.js');

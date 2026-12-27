@@ -85,7 +85,7 @@ function leftHcws(camp, messages, now) {
 
 /** The camp as this HCW was last told it, so they recognise it even when it has changed since. */
 function detailsTold([assigned, dayBefore]) {
-  const single = [dayBefore, assigned].filter((m) => m && !m.idempotencyKey.startsWith('dayBeforeList|'))
+  const single = [dayBefore, assigned].filter((m) => m && !m.idempotencyKey.startsWith('dayBeforeList'))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
   if (!single) return null;
   // Message 3 has the programme before the doctor.

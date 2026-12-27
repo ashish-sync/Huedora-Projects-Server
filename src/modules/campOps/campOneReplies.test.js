@@ -189,8 +189,8 @@ test('several camps: Zen asks which one, and the coordinator already knows', asy
   const one = await camp();
   const two = await camp({ campId: 'CMP-2', doctorName: 'Mehta', startTime: '15:00', endTime: '17:00' });
   const three = await camp({ campId: 'CMP-3', doctorName: 'Iyer', campDate: '2027-01-20' });
-  assert.ok((await main(12, '10:00')).includes('dayBeforeList'));
-  const asked = await tap(ASHA, 'Cannot attend', 'dayBeforeList', 12, '10:10');
+  assert.ok((await main(12, '10:00')).includes('dayBeforeList2'));
+  const asked = await tap(ASHA, 'Cannot attend', 'dayBeforeList2', 12, '10:10');
   assert.equal(asked.reply, REPLIES.whichCamp);
   assert.deepEqual(asked.alerts, []);
   assert.equal((await waiting()).length, 1);
@@ -205,6 +205,16 @@ test('several camps: Zen asks which one, and the coordinator already knows', asy
   assert.equal((await type(ASHA, 'I cannot come on 20-01', 12, '10:15')).alerts.length, 1, 'the date names the camp');
   assert.equal(isBackoutOpen(await reload(three)), true);
   assert.equal((await type(ASHA, 'I cannot come on 25-01', 12, '10:16')).reply, null, 'no camp that day: left to the coordinator');
+});
+
+test('a combined reminder about camps they no longer have: passed on as from the HCW', async () => {
+  await world();
+  const rows = [await camp(), await camp({ campId: 'CMP-2', doctorName: 'Mehta', startTime: '15:00', endTime: '17:00' })];
+  await main(12, '10:00');
+  for (const row of rows) await assign(row, 12, '10:05', { hcwName: 'Meena', hcwContact: '9876500000' });
+  assert.equal((await tap(ASHA, 'Cannot attend', 'dayBeforeList2', 12, '10:10')).reply, REPLIES.asked);
+  const [note] = await waiting();
+  assert.match(note.title, /\(Health Care Worker\)/);
 });
 
 test('Running late: urgent alert, once', async () => {

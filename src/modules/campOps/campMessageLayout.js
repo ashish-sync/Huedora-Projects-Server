@@ -24,14 +24,17 @@ export function greetingPart(now = new Date()) {
 /** The first two values of every message. */
 export const greetingParams = (name, now = new Date()) => [greetingPart(now), formatContactPersonName(oneLine(name)) || 'Team'];
 
-/** Template text. `details` are labels, or [label, fixed text before the value]; they are numbered after the greeting and any blank in `opening`. */
-export function messageBody({ opening, details, closing }) {
+/** Template text. `details` are labels, or [label, fixed text before the value]; they are numbered after the greeting and any blank in `opening`. With `camps`, they repeat for each camp. */
+export function messageBody({ opening, details, closing, camps = 0 }) {
   const first = 3 + (opening.match(/\{\{\d+\}\}/g) || []).length;
-  const rows = details.map((row, i) => {
+  const rows = (from) => details.map((row, i) => {
     const [label, before = ''] = [row].flat();
-    return `*${label}:* ${before}{{${first + i}}}`;
-  });
-  return [`Good {{1}}, {{2}}!\n\n${opening}`, rows.join('\n'), closing, SIGN_OFF].join('\n\n');
+    return `*${label}:* ${before}{{${from + i}}}`;
+  }).join('\n');
+  const blocks = camps
+    ? Array.from({ length: camps }, (_, i) => `*Camp ${i + 1}*\n${rows(first + i * details.length)}`)
+    : [rows(first)];
+  return [`Good {{1}}, {{2}}!\n\n${opening}`, ...blocks, closing, SIGN_OFF].join('\n\n');
 }
 
 const LONG_DATE = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });

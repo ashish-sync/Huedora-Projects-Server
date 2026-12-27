@@ -1,6 +1,6 @@
 /**
- * The wording of Camp One messages 1 to 6, the HCW's day-before reminder, the two combined versions
- * for people with several camps the next day, the messages for a cancelled camp or a replaced HCW, and
+ * The wording of Camp One messages 1 to 6, the HCW's day-before reminder, the combined versions
+ * for people with two to four camps the next day, the messages for a cancelled camp or a replaced HCW, and
  * message 7 in its four versions. The same text, with samples for Meta, is in
  * docs/whatsapp-centre/04-messages-for-approval.md; a test keeps the two the same.
  */
@@ -10,8 +10,8 @@ const DR = 'Dr. ';
 const ASK = 'If anything is incorrect, tap Ask coordinator.';
 
 /** `linkButton`: Activity Form, or the feedback form in message 7. */
-function template(name, { opening, details, closing, reply, linkButton = false }) {
-  const body = messageBody({ opening, details, closing });
+function template(name, { opening, details, closing, reply, linkButton = false, camps }) {
+  const body = messageBody({ opening, details, closing, camps });
   return Object.freeze({
     name,
     language: 'en',
@@ -29,6 +29,29 @@ const feedback = (name, opening) => template(name, {
   closing: 'Please rate the service at this camp. It takes less than a minute.',
   linkButton: true,
 });
+
+/**
+ * The combined messages have one template per number of camps: Meta allows no line breaks inside a value,
+ * so each camp needs its own lines in the wording. More camps would pass WhatsApp's 1,024 characters.
+ */
+const dayBeforeList = (camps) => template(`camp_tomorrow_${camps}_camps`, {
+  opening: `This is a reminder of your ${camps} camps tomorrow, {{3}}. Here are the details:`,
+  details: [['Doctor Name', DR], 'Clinic Timing', 'Clinic Address', 'Contact Person', 'Contact Number'],
+  closing: "If you cannot attend any of them, tap Cannot attend now and I'll inform your coordinator.",
+  reply: 'Cannot attend',
+  camps,
+});
+const hcwDetailsList = (camps) => template(`camp_hcw_details_${camps}_camps`, {
+  opening: `Here are the details of the Health Care Workers for your ${camps} camps tomorrow, {{3}}:`,
+  details: [['Doctor', DR], 'Camp Time', 'Location', 'HCW Name', 'HCW Number', 'Booking ID'],
+  closing: ASK,
+  reply: 'Ask coordinator',
+  camps,
+});
+
+/** 'hcwDetailsList3' is about several camps; its single version is 'hcwDetails'. Until 27-12-2026 they had no number. */
+export const isListKind = (kind) => /List\d?$/.test(kind);
+export const singleKind = (kind) => kind.replace(/List\d?$/, '');
 
 export const CAMP_ONE_TEMPLATES = Object.freeze({
   /** 1. To the contact person, after a booking. */
@@ -63,13 +86,9 @@ export const CAMP_ONE_TEMPLATES = Object.freeze({
     linkButton: true,
     reply: 'Cannot attend',
   }),
-  /** The same, for an HCW with two or more camps the next day. */
-  dayBeforeList: template('camp_tomorrow_schedule', {
-    opening: 'This is a reminder of your camps tomorrow. Here is your schedule:',
-    details: ['Clinic Date', 'Number of Camps', 'Schedule'],
-    closing: "If you cannot attend any of them, tap Cannot attend now and I'll inform your coordinator.",
-    reply: 'Cannot attend',
-  }),
+  /** The same, for an HCW with several camps the next day. */
+  dayBeforeList2: dayBeforeList(2),
+  dayBeforeList3: dayBeforeList(3),
   /** 4. To the contact person, the day before. */
   hcwDetails: template('camp_hcw_details', {
     opening: 'Here are the details of the Health Care Worker for your camp:',
@@ -77,13 +96,10 @@ export const CAMP_ONE_TEMPLATES = Object.freeze({
     closing: ASK,
     reply: 'Ask coordinator',
   }),
-  /** The same, for a contact person with two or more camps the next day. */
-  hcwDetailsList: template('camp_hcw_details_list', {
-    opening: 'Here are the details of the Health Care Workers for your camps tomorrow:',
-    details: ['Clinic Date', 'Number of Camps', 'Camps and HCWs'],
-    closing: ASK,
-    reply: 'Ask coordinator',
-  }),
+  /** The same, for a contact person with several camps the next day. */
+  hcwDetailsList2: hcwDetailsList(2),
+  hcwDetailsList3: hcwDetailsList(3),
+  hcwDetailsList4: hcwDetailsList(4),
   /** 5. To the HCW, just before the start. */
   startSoon: template('camp_starting_soon', {
     opening: 'Your camp starts at {{3}} today. Here are the details:',

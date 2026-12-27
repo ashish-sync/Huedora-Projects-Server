@@ -177,7 +177,7 @@ test('an HCW told in a combined schedule is also told, even when it is filed und
   await world();
   await toldCamp({ campId: 'CMP-1', startTime: '09:00', endTime: '10:00' });
   const second = await toldCamp({ campId: 'CMP-2', startTime: '15:00', endTime: '16:00' });
-  assert.ok((await mainSweep(14, '10:00')).includes('dayBeforeList 3210'));
+  assert.ok((await mainSweep(14, '10:00')).includes('dayBeforeList2 3210'));
   await cancel(second, 14, '12:00');
   assert.ok((await closedSweep(14, '12:05')).includes('hcwCancelled 3210'));
   assert.match(body('hcwCancelled'), /03:00 PM – 04:00 PM/);
