@@ -12,7 +12,7 @@
  * | 5 startSoon | HCW | 15 to 20 min before the start, at any hour |
  * | 6 formPending | HCW | 2 hours after the end, 8 AM to 9 PM, once |
  *
- * Camps from a bulk booking get none of these. Coordinators are still alerted about them.
+ * Camps from a bulk booking get them all too, always one message per camp: they are never in a combined message.
  *
  * While an HCW's "Cannot attend" is not settled, only message 1 can go: the contact person hears nothing
  * and the HCW gets no reminders until the coordinator decides.
@@ -120,7 +120,7 @@ function campEndMs(camp) {
  *   when message 2 went out, whether it can still go, and whether the contact person already has HCW details
  */
 export function dueCampOneMessages(camp, now = new Date(), { message2At = null, message2Coming = true, detailsSent = false } = {}) {
-  if (camp.bulkBooking || camp.campDateUnconfirmed || ['cancelled', 'rejected'].includes(camp.status)) return [];
+  if (camp.campDateUnconfirmed || ['cancelled', 'rejected'].includes(camp.status)) return [];
   const out = [];
   const at = now.getTime();
   const minutes = istMinutesOfDay(now);
@@ -395,10 +395,10 @@ export async function runCampOneSweep({ now = new Date(), enabled = env.campOneM
       }
     }
 
-    // Several camps tomorrow for one person make one message. Sizes Meta has not approved yet go camp by camp.
+    // Several camps tomorrow for one person make one message, except camps from a bulk booking. Sizes Meta has not approved yet go camp by camp.
     for (const kind of ['dayBefore', 'hcwDetails']) {
       for (const [phone, group] of groupBy(due[kind], (camp) => recipientOf(kind, camp).phone)) {
-        let left = phone ? group.filter((camp) => campDay(camp) === tomorrow && listValues(kind, camp, now).every(Boolean)).sort(startOrder) : [];
+        let left = phone ? group.filter((camp) => !camp.bulkBooking && campDay(camp) === tomorrow && listValues(kind, camp, now).every(Boolean)).sort(startOrder) : [];
         const combined = new Set();
         while (left.length > 1) {
           const part = left.slice(0, nextListSize(kind, left, ready, now));

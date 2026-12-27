@@ -116,7 +116,7 @@ test('only camps marked complete, on the day after the camp, from 10 AM', () => 
   assert.equal(dueFeedback(row(), at(15, '14:05')), null, 'never on the camp day');
   assert.equal(dueFeedback(row(), at(16, '09:59')), null);
   assert.equal(dueFeedback(row(), at(16, '10:00')), 'feedbackSmooth');
-  assert.equal(dueFeedback(row({ bulkBooking: true }), at(16, '10:00')), null, 'a bulk booking is never asked about');
+  assert.equal(dueFeedback(row({ bulkBooking: true }), at(16, '10:00')), 'feedbackSmooth', 'a bulk booking is asked about too');
   assert.equal(dueFeedback(row(), at(16, '19:59')), 'feedbackSmooth');
   assert.equal(dueFeedback(row(), at(16, '20:00')), null);
   assert.equal(dueFeedback(row(), at(17, '10:00')), null, 'never after the next day');

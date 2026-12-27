@@ -45,8 +45,8 @@ const KINDS = ['feedbackSmooth', 'feedbackLate', 'feedbackProblem', 'feedbackNeu
 const PROBLEMS = new Set(['HCW Backout', 'HCW Unavailability', 'Device / Inventory Issue', 'Grooming & Knowledge', 'SOP Not Followed']);
 
 const feedbackDay = (camp) => addDays(campDay(camp), 1);
-/** Marked complete by 10 AM on the day after the camp. Bulk bookings are never asked about. */
-const isComplete = (camp) => !camp.bulkBooking && camp.status === 'executed' && !camp.campDateUnconfirmed && /^\d{4}-\d{2}-\d{2}$/.test(campDay(camp))
+/** Marked complete by 10 AM on the day after the camp. */
+const isComplete = (camp) => camp.status === 'executed' && !camp.campDateUnconfirmed && /^\d{4}-\d{2}-\d{2}$/.test(campDay(camp))
   && msOf(camp.markedCompleteAt) != null && msOf(camp.markedCompleteAt) <= Date.parse(`${feedbackDay(camp)}T10:00:00+05:30`);
 
 /** Why the coordinator must say how the camp went; '' when what they recorded already tells. */

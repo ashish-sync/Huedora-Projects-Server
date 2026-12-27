@@ -10,8 +10,6 @@
  *
  * 5 minutes after the change, contact person 8 AM to 9 PM and HCW 6 AM to 10 PM (IST). Within 3 hours
  * of the start: at once, at any hour. Once the camp has started nothing is sent; coordinators are alerted instead.
- *
- * The contact person of a bulk booking gets none. An HCW who was told about the camp is always told it is off.
  */
 import { env } from '../../config/env.js';
 import { whatsapp } from '../whatsapp/index.js';
@@ -59,7 +57,7 @@ export function isChangeDue(camp, changedAt, hours, now = new Date(), settleMs =
 
 /** 8A or 8B, or null. Pure. */
 export function contactCancellation(camp, now = new Date()) {
-  if (camp.bulkBooking || !isClosed(camp) || !isChangeDue(camp, camp.closedAt, CONTACT_HOURS, now)) return null;
+  if (!isClosed(camp) || !isChangeDue(camp, camp.closedAt, CONTACT_HOURS, now)) return null;
   if (camp.status === 'cancelled' && camp.cancelledBy === 'brand') return 'cancelledByClient';
   return camp.status === 'rejected' && camp.closureSubReason === 'duplicate_request' ? null : 'cancelledByTylo';
 }

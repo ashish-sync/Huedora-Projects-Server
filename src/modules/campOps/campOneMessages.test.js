@@ -189,17 +189,22 @@ test('until Meta approves the combined messages, each camp goes on its own, and 
   assert.deepEqual((await detailsSent()), { sent: ['hcwDetails', 'hcwDetailsList2'], camps: ids(3) });
 });
 
-test('bulk bookings get no messages at all, neither the contact person nor the HCW', async () => {
+test('bulk bookings get every message, one for each camp and never combined', async () => {
   await world('file');
-  await assign(await book(12, '10:00', { bulkBooking: true }), 12, '10:00');
-  for (const [day, time] of [[12, '10:05'], [14, '10:00'], [14, '11:30'], [15, '10:15'], [15, '15:30']]) assert.deepEqual(await sweep(day, time), [], `${day} ${time}`);
+  for (const over of [{ campId: 'CMP-1' }, { campId: 'CMP-2', startTime: '15:00', endTime: '17:00' }]) await assign(await book(12, '10:00', { bulkBooking: true, ...over }), 12, '10:00');
+  assert.deepEqual(await sweep(12, '10:05'), ['campAssigned 3210', 'campAssigned 3210', 'hcwAssigned -', 'hcwAssigned -', 'received -', 'received -']);
+  assert.deepEqual(await sweep(14, '10:00'), ['dayBefore 3210', 'dayBefore 3210']);
+  assert.deepEqual(await sweep(14, '11:30'), ['hcwDetails 1111', 'hcwDetails 1111']);
+  assert.deepEqual(await sweep(14, '11:35'), []);
+  assert.deepEqual(await sweep(15, '10:15'), ['startSoon 3210']);
 });
 
-test('a combined message leaves out the camp from a bulk booking', async () => {
+test('camps from a bulk booking stay out of the combined message for the other camps', async () => {
   await world('file');
   for (const over of [{ campId: 'CMP-1' }, { campId: 'CMP-2', startTime: '15:00', endTime: '17:00' }, { campId: 'CMP-3', bulkBooking: true }]) await assign(await book(10, '10:00', over), 10, '10:00');
-  assert.deepEqual(await sweep(14, '11:30'), ['dayBeforeList2 3210', 'hcwDetailsList2 1111']);
+  assert.deepEqual(await sweep(14, '11:30'), ['dayBefore 3210', 'dayBeforeList2 3210', 'hcwDetails 1111', 'hcwDetailsList2 1111']);
   assert.doesNotMatch(body('hcwDetailsList2'), /CMP-3/);
+  assert.match(body('hcwDetails'), /CMP-3/);
 });
 
 test('a late assignment: "shortly", then the details 15 minutes later, and no day-before reminder', async () => {

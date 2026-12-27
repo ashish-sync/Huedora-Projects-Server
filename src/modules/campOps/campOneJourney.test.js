@@ -314,7 +314,7 @@ async function week(backend) {
 
 /** "day time": what each person got, in order. */
 const WEEK = {
-  '11 10:05': ['Vikram received (smooth)', 'Neha received (late)', 'Rohan received (replaced)', 'Sana received (byTylo)', 'Kiran received (byClient)', 'Farah received (two-am)', 'Gopal received (refused)', 'Farah received (two-pm)', 'Harsh received (noHcw)', 'Priya contactMissing (noContact)', 'Priya dateUnread (noDate)', 'Priya detailsMissing (noNumber)'],
+  '11 10:05': ['Vikram received (smooth)', 'Neha received (late)', 'Rohan received (replaced)', 'Sana received (byTylo)', 'Kiran received (byClient)', 'Farah received (two-am)', 'Gopal received (refused)', 'Farah received (two-pm)', 'Harsh received (noHcw)', 'Jaya received (noNumber)', 'Priya contactMissing (noContact)', 'Priya dateUnread (noDate)', 'Priya detailsMissing (noNumber)'],
   '11 11:05': ['Vikram hcwAssigned (smooth)', 'Asha campAssigned (smooth)', 'Neha hcwAssigned (late)', 'Bina campAssigned (late)', 'Rohan hcwAssigned (replaced)', 'Chetan campAssigned (replaced)', 'Sana hcwAssigned (byTylo)', 'Ella campAssigned (byTylo)', 'Kiran hcwAssigned (byClient)', 'Faiz campAssigned (byClient)', 'Farah hcwAssigned (two-am)', 'Gita campAssigned (two-am)', 'Farah hcwAssigned (two-pm)', 'Gita campAssigned (two-pm)'],
   '11 12:05': ['Gopal cancelledByTylo (refused)'],
   '12 08:00': ['Jaya received (night)'],
@@ -349,7 +349,7 @@ const WEEK = {
 };
 /** The doctors each person may read about. */
 const DOCTORS = {
-  Vikram: ['Rao'], Neha: ['Iyer'], Rohan: ['Shah'], Sana: ['Khan'], Kiran: ['Das'], Farah: ['Bose', 'Sen'], Gopal: ['Jain'], Harsh: ['Pillai'], Jaya: ['Verma'],
+  Vikram: ['Rao'], Neha: ['Iyer'], Rohan: ['Shah'], Sana: ['Khan'], Kiran: ['Das'], Farah: ['Bose', 'Sen'], Gopal: ['Jain'], Harsh: ['Pillai'], Jaya: ['Verma', 'Gill'],
   Asha: ['Rao'], Bina: ['Iyer'], Chetan: ['Shah'], Devi: ['Shah'], Ella: ['Khan'], Faiz: ['Das'], Gita: ['Bose', 'Sen'], Hari: ['Pillai'],
 };
 const CONTACTS = new Set(['Vikram', 'Neha', 'Rohan', 'Sana', 'Kiran', 'Farah', 'Gopal', 'Harsh', 'Jaya']);
