@@ -34,3 +34,10 @@ test('accepts Excel serial numbers for modern camp dates', () => {
   // Do not treat plain years as serials
   assert.equal(parseLocalDateInput('2026'), null);
 });
+
+test('dates typed without separators', () => {
+  assert.equal(parseLocalDateInput('27122026'), '2026-12-27');
+  assert.equal(parseLocalDateInput('271226'), '2026-12-27');
+  assert.equal(parseLocalDateInput('31022026'), null);
+  assert.equal(parseLocalDateInput('46383'), '2026-12-27', 'an Excel day number still works');
+});

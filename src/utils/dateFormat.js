@@ -69,6 +69,10 @@ export function parseToDate(value) {
   }
 
   const compact = text.replace(/\s+/g, '');
+  // Typed without separators: 27122026 or 271226.
+  const undashed = /^(\d{2})(\d{2})((?:20)?\d{2})$/.exec(compact);
+  if (undashed) return calendarDate(expandYear(undashed[3]), Number(undashed[2]), Number(undashed[1]));
+
   const delimited = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/.exec(compact);
   if (delimited) {
     const a = Number(delimited[1]);

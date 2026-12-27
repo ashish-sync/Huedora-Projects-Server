@@ -207,6 +207,10 @@ export function parseLocalDateInput(value) {
   const text = trimStr(value);
   if (!text) return null;
 
+  // Typed without separators: 27122026 or 271226.
+  const undashed = /^(\d{2})(\d{2})((?:20)?\d{2})$/.exec(text);
+  if (undashed) return calendarIsoDate(expandTwoDigitYear(Number(undashed[3])), Number(undashed[2]), Number(undashed[1]));
+
   if (/^\d+(\.\d+)?$/.test(text)) {
     const asSerial = excelSerialToIso(text);
     if (asSerial) return asSerial;
