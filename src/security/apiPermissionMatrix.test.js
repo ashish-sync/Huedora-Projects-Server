@@ -20,6 +20,7 @@ const PUBLIC_ROUTE_FILES = new Set([
   'campExecute.routes.js', // hashed execution invite token
   // Doctor / patient consent page: random link kept as a hash, rate-limited, one camp only. The rest runs on the HCW's Activity Link.
   'campConsent.routes.js',
+  'campFeedback.routes.js', // client feedback form: random link kept as a hash, rate-limited, one camp only
   'campRequestForm.routes.js', // hashed program request form token
   'clientOne.routes.js', // Client One PIN session (public)
   'campOps.whatsapp.routes.js', // webhook
