@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto';
 import { AppError } from '../../utils/helpers.js';
 import { writeAudit } from '../../utils/audit.js';
 import { queueEmail } from '../emailCenter/emailCenter.service.js';
+import { detailsHtml, emailHtml, escapeHtml, paragraphHtml } from '../emailCenter/emailLayout.js';
 import { SupportRequest } from './support.model.js';
 import {
   SUPPORT_CATEGORIES,
@@ -163,24 +164,36 @@ export async function createSupportRequest(body = {}, extras = {}) {
   const moduleLabel = SUPPORT_MODULES.find((m) => m.id === moduleId)?.label || moduleId;
   const inbox = supportInboxEmail();
 
-  const staffHtml = `
-    <p><strong>New TYLO ONE support request</strong></p>
-    <p>Ticket: <strong>${ticketRef}</strong></p>
-    <p>Category: ${categoryLabel}<br/>Module: ${moduleLabel}<br/>Subject: ${subject}</p>
-    <p>From: ${requesterName} &lt;${requesterEmail}&gt;${requesterPhone ? `<br/>Phone: ${requesterPhone}` : ''}</p>
-    <p>Account-specific: ${accountSpecific ? 'Yes' : 'No'}</p>
-    <pre style="white-space:pre-wrap;font-family:inherit">${description.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</pre>
-    ${attachment ? `<p>Attachment uploaded: ${attachment.originalName || attachment.filename}</p>` : ''}
-  `;
+  // Anyone can fill in the support form, so nothing they type may reach the email as markup.
+  const staffHtml = emailHtml({
+    title: escapeHtml(subject),
+    line: `New support request, ${ticketRef}`,
+    moduleName: 'Support',
+    body: [
+      paragraphHtml(escapeHtml(description), 'margin:0;white-space:pre-wrap;'),
+      detailsHtml([
+        ['Ticket', ticketRef],
+        ['From', escapeHtml(requesterName)],
+        ['Email', escapeHtml(requesterEmail)],
+        ...(requesterPhone ? [['Phone', escapeHtml(requesterPhone)]] : []),
+        ['Category', escapeHtml(categoryLabel)],
+        ['Module', escapeHtml(moduleLabel)],
+        ['Account-specific', accountSpecific ? 'Yes' : 'No'],
+        ...(attachment ? [['Attachment', escapeHtml(attachment.originalName || attachment.filename)]] : []),
+      ]),
+    ].join(''),
+  });
 
-  const ackHtml = `
-    <p>Hello ${requesterName},</p>
-    <p>We received your TYLO ONE support request.</p>
-    <p>Ticket reference: <strong>${ticketRef}</strong></p>
-    <p>Subject: ${subject}</p>
-    <p>Keep this reference for follow-up. Our team will review your request during business hours.</p>
-    <p>— Tylo Care</p>
-  `;
+  const ackHtml = emailHtml({
+    title: 'We received your request',
+    line: `Ticket ${ticketRef}`,
+    moduleName: 'Support',
+    body: [
+      paragraphHtml(`Hello ${escapeHtml(requesterName)},`),
+      paragraphHtml('Our team will review your request during business hours. Keep the ticket reference for follow-up.', 'margin:0;'),
+      detailsHtml([['Ticket reference', ticketRef], ['Subject', escapeHtml(subject)]]),
+    ].join(''),
+  });
 
   try {
     const staff = await queueEmail({

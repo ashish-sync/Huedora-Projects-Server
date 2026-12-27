@@ -6,20 +6,12 @@ import {
   processEmailQueue,
   queueEmail,
 } from '../emailCenter/emailCenter.service.js';
+import { buttonHtml, escapeHtml, plainLinkHtml } from '../emailCenter/emailLayout.js';
 
 function partySigner(signers = [], side) {
   return (signers || []).find(
     (s) => s.partySide === side || s.role === side
   ) || null;
-}
-
-function escapeHtml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function plainTextToHtml(value) {
@@ -125,7 +117,7 @@ export async function emailAgreementDocument({
   const actionLabel = envelopeActionLabel(agreement);
   const subject = `${documentNumber}: ${typeLabel}`.slice(0, 180);
   const actionButtonHtml = actionUrl
-    ? `<p style="margin:0;"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:10px 16px;border-radius:8px;background:#2563EB;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;">${escapeHtml(actionLabel)}</a></p><p style="margin:10px 0 0;font-size:12px;color:#6B7280;word-break:break-all;">${escapeHtml(actionUrl)}</p>`
+    ? buttonHtml(escapeHtml(actionLabel), escapeHtml(actionUrl)) + plainLinkHtml(escapeHtml(actionUrl))
     : '';
   const actionText = actionUrl ? `${actionLabel}: ${actionUrl}` : '';
 

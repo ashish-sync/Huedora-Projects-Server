@@ -132,7 +132,7 @@ for (const backend of Object.keys(backends)) {
     for (const time of ['09:01', '12:00', '20:00']) await tick(india(time));
     await deliver();
     assert.deepEqual(recipients(mail), ['bone@acme.example', 'heart@acme.example']);
-    assert.ok(mail.sent.every((one) => String(one.bcc) === 'updates@tylocare.com' && one.attachments.length === 1));
+    assert.ok(mail.sent.every((one) => String(one.bcc) === 'updates@tylocare.com' && one.attachments.filter((file) => !file.cid).length === 1));
     assert.equal(mail.sent.find((one) => /Bone/.test(one.subject)).subject, 'Acme | Bone – BMD | Camp MIS | 01-01-2027 to 10-01-2027');
     const [run] = await runs();
     assert.deepEqual([run.status, run.campCount, run.emails.map((email) => email.status)], ['sent', 2, ['sent', 'sent']]);

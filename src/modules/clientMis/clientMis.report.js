@@ -8,6 +8,7 @@ import { getCampExportColumns } from '../campOps/campExportFieldSchema.js';
 import { closureForClient } from '../campOps/campOps.closure.js';
 import { campFullExportRows, exportExecutionStatusLabel } from '../campOps/campFullExport.js';
 import { campMatchesProgramAssignment } from '../campOps/clientMaster.programScope.js';
+import { FONT, INK, MUTED_INK, RULE, emailHtml, escapeHtml, paragraphHtml } from '../emailCenter/emailLayout.js';
 import { rangeLabel } from './clientMis.schedule.js';
 
 /**
@@ -121,45 +122,35 @@ export function fillPlaceholders(text, values) {
   return String(text || '').replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key) => values[key] ?? match);
 }
 
-const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ENTITIES[c]);
-
-const CELL = 'padding:9px 12px;border-bottom:1px solid #E5E7EB;font-size:14px;';
+const CELL = `${FONT}padding:10px 0;border-bottom:1px solid ${RULE};font-size:14px;line-height:20px;color:${INK};`;
 
 function summaryHtml(summary, asOf) {
   const head = (text, align) =>
-    `<th style="${CELL}text-align:${align};background:#F3F5F8;font-weight:700;">${escapeHtml(text)}</th>`;
+    `<th align="${align}" style="${FONT}padding:0 0 8px;border-bottom:2px solid ${INK};font-size:13px;line-height:18px;font-weight:600;color:${MUTED_INK};">${escapeHtml(text)}</th>`;
   return [
-    '<table width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #E5E7EB;border-collapse:collapse;margin:0 0 16px;">',
+    '<table width="100%" cellspacing="0" cellpadding="0" style="margin:26px 0 0;">',
     `<tr>${head('Summary', 'left')}${head(asOf, 'right')}</tr>`,
     ...summary.map((row) => [
       `<tr><td style="${CELL}">${escapeHtml(row.label)}</td>`,
-      `<td style="${CELL}text-align:right;font-weight:700;">${row.value}</td>`,
+      `<td align="right" style="${CELL}font-weight:600;">${row.value}</td>`,
       '</tr>',
     ].join('')),
     '</table>',
   ].join('');
 }
 
-function emailHtml({ title, subtitle, message, summary, asOf, testNote }) {
-  const p = (text, style = '') => `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;${style}">${text}</p>`;
-  return [
-    '<!doctype html><html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head>',
-    '<body style="margin:0;padding:0;background:#F3F5F8;font-family:Arial,sans-serif;color:#111827;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F3F5F8;padding:24px 12px;"><tr><td align="center">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#FFFFFF;border:1px solid #D7DEE7;border-radius:12px;">',
-    '<tr><td style="padding:20px 24px;border-bottom:3px solid #1D4ED8;">',
-    '<div style="font-size:13px;font-weight:700;color:#1D4ED8;">Tylo Care</div>',
-    `<div style="margin-top:6px;font-size:21px;font-weight:700;">${escapeHtml(title)}</div>`,
-    `<div style="margin-top:4px;font-size:14px;color:#4B5563;">${escapeHtml(subtitle)}</div>`,
-    '</td></tr><tr><td style="padding:24px;">',
-    testNote ? p(escapeHtml(testNote), 'padding:10px 12px;background:#FEF3C7;font-size:13px;') : '',
-    message ? p(escapeHtml(message).replace(/\r\n|\r|\n/g, '<br />')) : '',
-    summary ? summaryHtml(summary, asOf) : '',
-    '</td></tr><tr><td style="padding:14px 24px;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280;line-height:1.5;">',
-    FOOTER,
-    '</td></tr></table></td></tr></table></body></html>',
-  ].join('');
+function misHtml({ title, subtitle, message, summary, asOf, testNote }) {
+  return emailHtml({
+    title: escapeHtml(title),
+    line: escapeHtml(subtitle),
+    moduleName: 'Camp report',
+    footer: FOOTER,
+    body: [
+      testNote ? paragraphHtml(escapeHtml(testNote), 'padding:10px 14px;background:#FFF3E3;font-size:13px;line-height:20px;') : '',
+      message ? paragraphHtml(escapeHtml(message).replace(/\r\n|\r|\n/g, '<br />'), 'margin:0;') : '',
+      summary ? summaryHtml(summary, asOf) : '',
+    ].join(''),
+  });
 }
 
 function emailText({ title, subtitle, message, summary, testNote }) {
@@ -246,7 +237,7 @@ export async function buildMis({ schedule, client, programmes, range, today, cli
   };
   return {
     subject: fillPlaceholders(schedule.subject, values).replace(/\s+/g, ' ').trim(),
-    html: emailHtml(view),
+    html: misHtml(view),
     text: emailText(view),
     attachments,
     periodLabel,

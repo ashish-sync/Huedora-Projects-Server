@@ -1,58 +1,6 @@
-function shellHtml({ title, eyebrow, body }) {
-  return [
-    '<!doctype html>',
-    '<html><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head>',
-    '<body style="margin:0;padding:0;background:#F3F5F8;font-family:Arial,sans-serif;color:#111827;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F3F5F8;padding:24px 12px;">',
-    '<tr><td align="center">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#FFFFFF;border:1px solid #D7DEE7;border-radius:16px;overflow:hidden;">',
-    '<tr><td style="padding:20px 24px;background:#111827;color:#FFFFFF;">',
-    '<div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.82;">TYLO CARE | TYLO ONE</div>',
-    `<div style="margin-top:8px;font-size:24px;font-weight:700;">${title}</div>`,
-    eyebrow ? `<div style="margin-top:6px;font-size:13px;opacity:0.88;">${eyebrow}</div>` : '',
-    '</td></tr>',
-    `<tr><td style="padding:24px;">${body}</td></tr>`,
-    '<tr><td style="padding:16px 24px;border-top:1px solid #E5E7EB;font-size:12px;color:#6B7280;line-height:1.55;">This email was sent automatically by <strong>TYLO ONE</strong>. For assistance, contact <a href="mailto:updates@tylocare.com" style="color:#2563EB;text-decoration:none;">updates@tylocare.com</a>.</td></tr>',
-    '</table></td></tr></table></body></html>',
-  ].join('');
-}
+import { buttonHtml, detailsHtml, emailHtml, noteHtml, paragraphHtml, plainLinkHtml } from './emailLayout.js';
 
-const REPORT_FONT = "font-family:'Segoe UI',Arial,sans-serif;";
-
-/**
- * Wide layout for reports with a table. `cid:tylo-*` pictures are attached when the email is sent (emailImages.js).
- * The <style> only rearranges it on phones; everything else is inline, because many mail apps drop <style>.
- */
-function reportHtml({ title, period, intro, body, moduleImage, moduleName }) {
-  return [
-    '<!doctype html>',
-    '<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="color-scheme" content="light" />',
-    '<style>@media only screen and (max-width:620px){',
-    '.logo{width:86px !important;height:32px !important}.name{font-size:15px !important;padding-left:10px !important}.logocell{padding-right:10px !important}.module{width:98px !important;height:26px !important}',
-    '.pad{padding-left:14px !important;padding-right:14px !important}.hide,.gap,.camps thead{display:none !important}',
-    '.kpis,.kpis>tbody,.kpis>tbody>tr{display:block !important}.kpi{display:inline-block !important;width:48% !important;box-sizing:border-box;margin:0 1% 8px;vertical-align:top}',
-    '.camps,.camps tbody,.camp,.camp td{display:block !important}.camp{padding:8px 0;border-bottom:1px solid #DCE3EA}.camp td{padding:3px 12px !important;border:0 !important}',
-    '} </style></head>',
-    '<body style="margin:0;padding:0;background:#F1F4F7;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#F1F4F7" style="background:#F1F4F7;"><tr><td align="center" style="padding:16px 8px;">',
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#FFFFFF" style="max-width:800px;background:#FFFFFF;border-radius:14px;">',
-    // Logo and module
-    '<tr><td class="pad" style="padding:16px 20px 12px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>',
-    `<td class="logocell" width="1" style="${REPORT_FONT}padding-right:14px;border-right:1px solid #27455F;color:#0B2239;font-weight:700;"><img class="logo" src="cid:tylo-logo" width="112" height="42" alt="Tylo Care" style="display:block;border:0;"></td>`,
-    `<td class="name" style="${REPORT_FONT}padding-left:14px;font-size:19px;font-weight:700;color:#0B2A47;white-space:nowrap;">TYLO ONE</td>`,
-    `<td align="right" style="${REPORT_FONT}font-size:14px;font-weight:700;color:#147370;"><img class="module" src="cid:tylo-${moduleImage}" width="136" height="36" alt="${moduleName}" style="border:0;vertical-align:middle;"></td>`,
-    '</tr></table></td></tr>',
-    // Banner
-    '<tr><td class="pad" style="padding:0 20px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#0B2A47" style="background:#0B2A47;border-radius:10px;overflow:hidden;"><tr>',
-    '<td class="hide" width="56" style="padding:0 18px 0 20px;"><img src="cid:tylo-clipboard" width="56" height="56" alt="" style="display:block;border:0;"></td>',
-    `<td style="${REPORT_FONT}padding:16px 12px 16px 18px;color:#FFFFFF;"><div style="font-size:12px;line-height:18px;letter-spacing:0.05em;color:#D3E0EA;">TYLO CARE | TYLO ONE</div><div style="font-size:26px;line-height:34px;font-weight:700;color:#FFFFFF;">${title}</div><div style="font-size:14px;line-height:20px;color:#D3E0EA;">${period}</div></td>`,
-    '<td class="hide" width="280" align="right" valign="bottom" style="font-size:0;line-height:0;"><img src="cid:tylo-waves" width="280" height="104" alt="" style="display:block;border:0;"></td>',
-    '</tr></table></td></tr>',
-    `<tr><td class="pad" style="${REPORT_FONT}padding:20px 20px 24px;color:#0B2239;"><p style="${REPORT_FONT}margin:0 0 4px;font-size:17px;line-height:24px;font-weight:700;color:#0B2239;">Hello {{recipientName}},</p><p style="${REPORT_FONT}margin:0 0 18px;font-size:15px;line-height:22px;color:#0B2239;">${intro}</p>${body}</td></tr>`,
-    `<tr><td class="pad" style="${REPORT_FONT}padding:14px 20px 18px;border-top:1px solid #DCE3EA;font-size:12px;line-height:18px;color:#51647A;">This email was sent automatically by <strong>TYLO ONE</strong>. For assistance, contact <a href="mailto:updates@tylocare.com" style="color:#0B625C;">updates@tylocare.com</a>.</td></tr>`,
-    '</table></td></tr></table></body></html>',
-  ].join('');
-}
+const HELLO = paragraphHtml('Hello {{recipientName}},');
 
 /**
  * The original wording. An admin can change it in Email Centre, but must keep the `required`
@@ -65,13 +13,15 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'Tells Super Admins about a serious problem on the live site.',
     category: 'critical',
     subject: '{{subject}}',
-    html: shellHtml({
+    html: emailHtml({
       title: '{{title}}',
-      eyebrow: 'Immediate attention required',
+      line: 'Needs immediate attention',
+      moduleName: 'System alert',
+      attention: true,
       body: [
-        '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Hello {{recipientName}},</p>',
-        '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">{{message}}</p>',
-        '<p style="margin:0;font-size:14px;line-height:1.6;color:#4B5563;">Module: {{moduleLabel}}<br />Reference: {{reference}}</p>',
+        HELLO,
+        paragraphHtml('{{message}}'),
+        detailsHtml([['Module', '{{moduleLabel}}'], ['Reference', '{{reference}}']]),
       ].join(''),
     }),
     text: 'Hello {{recipientName}},\n\n{{message}}\n\nModule: {{moduleLabel}}\nReference: {{reference}}\n',
@@ -84,15 +34,16 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'Sent when someone uses Forgot Password on the sign-in page.',
     category: 'critical',
     subject: 'Reset your TYLO ONE password',
-    html: shellHtml({
+    html: emailHtml({
       title: 'Reset your password',
-      eyebrow: '',
+      line: 'This link works once, for {{minutes}} minutes',
+      moduleName: 'Account security',
       body: [
-        '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Hello {{recipientName}},</p>',
-        '<p style="margin:0 0 18px;font-size:15px;line-height:1.6;">Use this button to choose a new password. It works once, for {{minutes}} minutes.</p>',
-        '<p style="margin:0;"><a href="{{actionUrl}}" style="display:inline-block;padding:10px 16px;border-radius:8px;background:#2563EB;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700;">Choose a new password</a></p>',
-        '<p style="margin:10px 0 0;font-size:12px;color:#6B7280;word-break:break-all;">{{actionUrl}}</p>',
-        '<p style="margin:18px 0 0;font-size:14px;line-height:1.6;color:#4B5563;">If you did not ask for this, ignore this email. Your password stays the same.</p>',
+        HELLO,
+        paragraphHtml('Use this button to choose a new TYLO ONE password.'),
+        buttonHtml('Choose a new password', '{{actionUrl}}'),
+        plainLinkHtml('{{actionUrl}}'),
+        noteHtml('If you did not ask for this, ignore this email. Your password stays the same.'),
       ].join(''),
     }),
     text: 'Hello {{recipientName}},\n\nOpen this link to choose a new password. It works once, for {{minutes}} minutes.\n\n{{actionUrl}}\n\nIf you did not ask for this, ignore this email. Your password stays the same.\n',
@@ -105,13 +56,10 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'Tells someone their password was changed or their account was locked.',
     category: 'critical',
     subject: '{{subject}}',
-    html: shellHtml({
+    html: emailHtml({
       title: '{{title}}',
-      eyebrow: 'Account security',
-      body: [
-        '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Hello {{recipientName}},</p>',
-        '<p style="margin:0;font-size:15px;line-height:1.6;">{{message}}</p>',
-      ].join(''),
+      moduleName: 'Account security',
+      body: [HELLO, paragraphHtml('{{message}}')].join(''),
     }),
     text: 'Hello {{recipientName}},\n\n{{message}}\n',
     placeholders: ['subject', 'title', 'recipientName', 'message'],
@@ -123,12 +71,12 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'Tells Admins which camps no one received in the daily Camp Monitoring email.',
     category: 'important',
     subject: '{{subject}}',
-    html: reportHtml({
+    html: emailHtml({
+      wide: true,
       title: '{{title}}',
-      period: '{{periodLabel}}',
-      intro: 'These camps were in nobody’s Camp Monitoring email for <strong style="white-space:nowrap;">{{periodLabel}}</strong>, because no active user is assigned to their programme. To fix this, add an Assigned User to each programme in Client Master, and check its division and camp type are filled in.',
+      line: 'For {{recipientName}}, <span style="white-space:nowrap;">{{periodLabel}}</span>',
+      intro: 'Nobody received these camps in today’s monitoring email, because no active user is assigned to their programme. In Client Master, add an Assigned User to each programme below, and check its division and camp type are filled in.',
       body: '{{digestHtml}}',
-      moduleImage: 'camp-one',
       moduleName: 'Camp One',
     }),
     text: 'Hello {{recipientName}},\n\n{{digestText}}\n',
@@ -141,12 +89,11 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'The daily Camp-wise Monitoring email.',
     category: 'important',
     subject: '{{subject}}',
-    html: reportHtml({
+    html: emailHtml({
+      wide: true,
       title: '{{title}}',
-      period: '{{periodLabel}} Digest',
-      intro: 'Here’s the camp-wise monitoring summary for <strong style="white-space:nowrap;">{{periodLabel}}</strong>.',
+      line: 'Camp monitoring for {{recipientName}}, <span style="white-space:nowrap;">{{periodLabel}}</span>',
       body: '{{digestHtml}}',
-      moduleImage: 'camp-one',
       moduleName: 'Camp One',
     }),
     text: 'Hello {{recipientName}},\n\n{{digestText}}\n',
@@ -159,10 +106,13 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'Connectivity test for the Email Centre.',
     category: 'critical',
     subject: 'TYLO ONE email test',
-    html: shellHtml({
-      title: 'SMTP test successful',
-      eyebrow: 'Email Centre',
-      body: '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">This test confirms that TYLO ONE can send email using the current SMTP configuration.</p><p style="margin:0;font-size:14px;color:#4B5563;">Generated at {{sentAt}}</p>',
+    html: emailHtml({
+      title: 'Email is working',
+      moduleName: 'Email Centre',
+      body: [
+        paragraphHtml('This test confirms that TYLO ONE can send email with its current settings.'),
+        detailsHtml([['Sent at', '{{sentAt}}']]),
+      ].join(''),
     }),
     text: 'This test confirms that TYLO ONE can send email using the current SMTP configuration.\n\nGenerated at {{sentAt}}\n',
     placeholders: ['sentAt'],
@@ -173,14 +123,10 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'Ad-hoc email from Document One / Contact Directory.',
     category: 'important',
     subject: '{{subject}}',
-    html: shellHtml({
+    html: emailHtml({
       title: '{{title}}',
-      eyebrow: 'Message from TYLO ONE',
-      body: [
-        '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Hello {{recipientName}},</p>',
-        '<div style="margin:0 0 12px;font-size:15px;line-height:1.6;white-space:pre-wrap;">{{messageHtml}}</div>',
-        '<p style="margin:0;font-size:13px;line-height:1.6;color:#4B5563;">Sent by {{senderName}}</p>',
-      ].join(''),
+      line: 'From {{senderName}}',
+      body: [HELLO, paragraphHtml('{{messageHtml}}', 'margin:0;')].join(''),
     }),
     text: 'Hello {{recipientName}},\n\n{{message}}\n\nSent by {{senderName}}\n',
     placeholders: ['subject', 'title', 'recipientName', 'message', 'messageHtml', 'senderName'],
@@ -192,17 +138,16 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     description: 'Email a Document One document (any type) with open/sign link via SMTP.',
     category: 'important',
     subject: '{{subject}}',
-    html: shellHtml({
+    html: emailHtml({
       title: '{{title}}',
-      eyebrow: '',
+      line: 'Reference {{documentNumber}}',
+      moduleName: 'Document One',
       body: [
-        '<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Hello {{recipientName}},</p>',
-        '<div style="margin:0 0 18px;font-size:15px;line-height:1.6;">{{messageHtml}}</div>',
-        '<p style="margin:0 0 8px;font-size:14px;font-weight:700;line-height:1.4;color:#111827;">Document Details</p>',
-        '<p style="margin:0 0 18px;font-size:14px;line-height:1.7;color:#4B5563;">Document: <strong>{{documentTypeLabel}}</strong><br />Reference ID: <strong>{{documentNumber}}</strong></p>',
+        HELLO,
+        paragraphHtml('{{messageHtml}}'),
+        paragraphHtml('{{closingText}}'),
+        detailsHtml([['Document', '{{documentTypeLabel}}'], ['Reference ID', '{{documentNumber}}'], ['Sent by', '{{senderName}}']]),
         '{{actionButtonHtml}}',
-        '<p style="margin:16px 0 0;font-size:14px;line-height:1.6;color:#4B5563;">{{closingText}}</p>',
-        '<p style="margin:16px 0 0;font-size:13px;line-height:1.6;color:#4B5563;">Sent by <strong>{{senderName}}</strong> via TYLO ONE Email Centre.</p>',
       ].join(''),
     }),
     text: [

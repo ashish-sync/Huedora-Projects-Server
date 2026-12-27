@@ -17,6 +17,7 @@ import {
   EmailTrigger,
 } from './emailCenter.model.js';
 import { DEFAULT_EMAIL_TEMPLATES, DEFAULT_EMAIL_TRIGGERS } from './emailCenter.defaults.js';
+import { formatDateTime } from '../../utils/dateFormat.js';
 import { inlineImagesFor } from './emailImages.js';
 
 const SETTINGS_ID = 'default';
@@ -830,7 +831,7 @@ export async function sendSmtpTest({ to, actor, requestMeta } = {}) {
   const recipient = normalizeEmail(to || actor?.email || '');
   if (!recipient) throw new Error('A recipient email is required');
   await verifySmtpConnection();
-  const payload = { sentAt: new Date().toISOString() };
+  const payload = { sentAt: formatDateTime(new Date()) };
   const rendered = await renderEmailTemplate('smtp-test', payload);
   const info = await sendNow({
     to: recipient,

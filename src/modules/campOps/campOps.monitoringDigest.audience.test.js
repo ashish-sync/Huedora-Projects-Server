@@ -84,10 +84,10 @@ it('tells Admins, once a day, about the camps nobody received', async () => {
   const rows = await EmailDelivery.find({ isDeleted: false, triggerCode: UNASSIGNED_CAMPS_TRIGGER });
   assert.deepEqual(rows.map((row) => row.to[0]).sort(), ['admin@example.test', 'super@example.test']);
   for (const row of rows) {
-    assert.match(row.subject, /^1 camp with no assigned user/);
+    assert.match(row.subject, /^1 camp has no assigned user/);
     for (const body of [row.html, row.text]) {
       assert.deepEqual([...new Set(body.match(/CAMP-[A-D]/g))], ['CAMP-D']);
-      assert.match(body, /Ortho · Bone Density/);
+      assert.match(body, /Ortho, Bone Density/);
     }
     assert.doesNotMatch(row.html, /\{\{/);
   }

@@ -12,10 +12,11 @@ import {
   queueEmail,
   sendNow,
 } from '../emailCenter/emailCenter.service.js';
+import { FONT, emailHtml, escapeHtml, headingHtml } from '../emailCenter/emailLayout.js';
 import { notifyEvent } from '../notifications/notifyEvent.js';
 import { User } from '../users/user.model.js';
 import { ClientMisRun, ClientMisSchedule } from './clientMis.model.js';
-import { escapeHtml, programmesLabel } from './clientMis.report.js';
+import { programmesLabel } from './clientMis.report.js';
 import { cancelWaiting, createRun, isLiveSite, runsOf, withOutcomes } from './clientMis.runs.js';
 import { latestSlot } from './clientMis.schedule.js';
 import { ALERT_TO, BCC, audit, buildAll, checkSettings, describeAll, findSchedule, plain } from './clientMis.service.js';
@@ -216,11 +217,17 @@ async function sendAlerts() {
   let sent = false;
   try {
     const block = ({ title: heading, problems }) =>
-      `<p><strong>${escapeHtml(heading)}</strong></p><ul>${problems.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>`;
+      `${headingHtml(escapeHtml(heading))}<ul style="${FONT}margin:0;padding-left:20px;">${problems.map((p) => `<li style="margin-bottom:6px;">${escapeHtml(p)}</li>`).join('')}</ul>`;
     await sendNow({
       to: ALERT_TO,
       subject: `${isLiveSite() ? '' : '[Practice] '}${title}`,
-      html: `${items.map(block).join('')}<p>${escapeHtml(closing)}</p>`,
+      html: emailHtml({
+        title: escapeHtml(title),
+        moduleName: 'Client MIS',
+        attention: true,
+        intro: escapeHtml(closing),
+        body: items.map(block).join(''),
+      }),
       text: [...items.map((item) => [item.title, ...item.problems.map((p) => `- ${p}`)].join('\n')), closing].join('\n\n'),
     });
     sent = true;

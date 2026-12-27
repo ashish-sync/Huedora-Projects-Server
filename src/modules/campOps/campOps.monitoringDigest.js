@@ -21,6 +21,7 @@ import {
 } from './campOps.monitoring.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { istDateTimeParts, istTodayIso } from './istTime.js';
+import { ATTENTION, FONT, INK, ON_TRACK, RULE, buttonHtml as linkButtonHtml, escapeHtml } from '../emailCenter/emailLayout.js';
 import { isEmailRuleOn, isEmailTransportConfigured, queueEmail } from '../emailCenter/emailCenter.service.js';
 
 /** Send once after this hour IST (18:00). */
@@ -33,16 +34,15 @@ export const UNASSIGNED_CAMPS_TRIGGER = 'camp-monitoring-unassigned';
 const DIGEST_BODY_LIMIT = 84_000;
 const ON_TRACK_LIMIT = 40;
 
-/** Set on every cell: many mail apps drop styles from the page and body. */
-const FONT = "font-family:'Segoe UI',Arial,sans-serif;";
-const MUTED = 'font-size:12px;color:#51647A;';
+const MUTED = 'font-size:13px;color:#51647A;';
+const ATTENTION_TEXT = '#9A4A00';
 
-/** Order used in the exception mix, with each exception's label colours. */
-const EXCEPTION_STYLE = {
-  [MONITORING_EXCEPTION.MISSING_IN_SELFIE]: { bg: '#FDE4E1', ink: '#8C1D18' },
-  [MONITORING_EXCEPTION.POOR_PUNCTUALITY]: { bg: '#FFEBCC', ink: '#7A3E00' },
-  [MONITORING_EXCEPTION.GPS_MISMATCH]: { bg: '#DCEBFC', ink: '#123F75' },
-  [MONITORING_EXCEPTION.GPS_UNAVAILABLE]: { bg: '#E9E1FB', ink: '#3B2482' },
+/** Exceptions in the order the email shows them. */
+const EXCEPTION_LABEL = {
+  [MONITORING_EXCEPTION.MISSING_IN_SELFIE]: 'Missing in selfie',
+  [MONITORING_EXCEPTION.POOR_PUNCTUALITY]: 'Irregular punctuality',
+  [MONITORING_EXCEPTION.GPS_MISMATCH]: 'GPS mismatch',
+  [MONITORING_EXCEPTION.GPS_UNAVAILABLE]: 'GPS unavailable',
 };
 
 const MONITORING_SELECT = [
@@ -74,14 +74,6 @@ const MONITORING_SELECT = [
   'isDeleted',
 ].join(' ');
 
-function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function trim(value) {
   return value == null ? '' : String(value).trim();
 }
@@ -91,8 +83,18 @@ function formatExceptionList(exceptions = []) {
   return exceptions.map((ex) => ex.label || MONITORING_EXCEPTION_LABEL[ex.code] || ex.code).join(', ');
 }
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** 2026-12-26 → 26 December 2026 */
+function longDate(iso) {
+  const day = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(day.getTime())
+    ? iso
+    : day.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
 function exceptionCounts(byException = {}) {
-  return Object.keys(EXCEPTION_STYLE)
+  return Object.keys(EXCEPTION_LABEL)
     .map((code) => ({ code, label: MONITORING_EXCEPTION_LABEL[code] || code, count: Number(byException[code]) || 0 }))
     .filter(({ count }) => count > 0);
 }
@@ -127,98 +129,74 @@ function buildAnalysisLines(summary = {}) {
   return lines;
 }
 
-const image = (name, size) => `<img src="cid:tylo-${name}" width="${size}" height="${size}" alt="" style="display:block;border:0;">`;
+const cellHtml = (html, style = '') => `<td valign="top" style="${FONT}padding:11px 12px 11px 0;border-bottom:1px solid ${RULE};font-size:14px;line-height:20px;color:${INK};${style}">${html}</td>`;
+const mutedHtml = (text) => `<br><span style="${MUTED}">${escapeHtml(text)}</span>`;
 
-function summaryCard({ icon, bg, line, value, label, note }) {
+/** The day in one bar: the amber share needs attention, the teal share is on track. */
+function splitBarHtml(attention, total, selfies) {
+  // One camp out of many still shows in the bar.
+  const share = attention && attention < total
+    ? Math.min(99, Math.max(1, Math.round((attention / total) * 100)))
+    : (attention && 100);
+  const part = (color, width) => (width
+    ? `<td width="${width}%" bgcolor="${color}" style="background:${color};height:10px;font-size:0;line-height:0;">&nbsp;</td>`
+    : '');
+  const key = (color, text) => `<span style="white-space:nowrap;margin-right:22px;"><span style="color:${color};">&#9632;</span> ${text}</span> `;
   return [
-    `<td class="kpi" width="24%" bgcolor="${bg}" valign="middle" style="background:${bg};border-radius:10px;padding:14px 10px;">`,
-    '<table role="presentation" cellspacing="0" cellpadding="0"><tr>',
-    `<td valign="middle" style="padding-right:10px;border-right:1px solid ${line};">${image(icon, 28)}</td>`,
-    `<td valign="middle" style="${FONT}padding-left:10px;color:#0B2239;">`,
-    `<div style="font-size:26px;line-height:28px;font-weight:700;">${value}</div>`,
-    `<div style="font-size:13px;line-height:18px;font-weight:700;">${label}</div>`,
-    `<div style="font-size:12px;line-height:16px;color:#3D5166;">${note}</div>`,
-    '</td></tr></table></td>',
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>',
+    part(ATTENTION, share), part(ON_TRACK, 100 - share), '</tr></table>',
+    `<p style="${FONT}margin:10px 0 0;font-size:14px;line-height:24px;color:${INK};">`,
+    key(ATTENTION, `${attention} need${attention === 1 ? 's' : ''} attention`),
+    key(ON_TRACK, `${total - attention} on track`),
+    `<span style="white-space:nowrap;">Selfies uploaded: ${selfies} of ${total}</span></p>`,
   ].join('');
 }
 
-function summaryCardsHtml(summary) {
-  const total = Number(summary.total) || 0;
-  const attention = Number(summary.attentionRequired) || 0;
-  const awaiting = Number(summary.awaitingUpload) || 0;
-  const exceptions = exceptionCounts(summary.byException).reduce((sum, { count }) => sum + count, 0);
-  const cards = [
-    { icon: 'tent', bg: '#E1F5EA', line: '#5FAE88', value: total, label: 'Camps Monitored', note: 'Today’s cohort' },
-    { icon: 'photo', bg: '#E2F0FD', line: '#6FA3DB', value: Number(summary.selfiesUploaded) || 0, label: 'Selfies Uploaded', note: `${awaiting} awaiting / missing` },
-    { icon: 'warning', bg: '#FFF0D9', line: '#E9A15C', value: attention, label: 'Need Attention', note: `${total ? Math.round((attention / total) * 100) : 0}% of cohort` },
-    { icon: 'grid', bg: '#EEE8FC', line: '#9C8AD8', value: exceptions, label: 'Exceptions', note: `In ${attention} camp${attention === 1 ? '' : 's'}` },
-  ];
-  return `<table role="presentation" class="kpis" width="100%" cellspacing="0" cellpadding="0"><tr>${
-    cards.map(summaryCard).join('<td class="gap" width="8" style="font-size:0;">&nbsp;</td>')
-  }</tr></table>`;
-}
-
-function exceptionMixHtml(summary) {
-  const counts = exceptionCounts(summary.byException);
-  if (!counts.length) return '';
-  const items = counts
-    .map(({ label, count }) => `<span style="white-space:nowrap;">${escapeHtml(label)}: <strong>${count}</strong></span>`)
-    .join(' <span style="color:#8A9BAD;">&nbsp;|&nbsp;</span> ');
-  return [
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:14px;"><tr>',
-    `<td bgcolor="#EDF1F6" style="${FONT}background:#EDF1F6;border-radius:8px;padding:12px 16px;font-size:13px;line-height:22px;color:#0B2239;">`,
-    `<strong>Exception Mix:</strong>&nbsp; ${items}</td></tr></table>`,
-  ].join('');
+function exceptionFiguresHtml(byException = {}) {
+  const cells = Object.entries(EXCEPTION_LABEL).map(([code, label], i) => {
+    const count = Number(byException[code]) || 0;
+    return [
+      `<td class="fig" width="25%" valign="top" style="${FONT}padding:2px 8px 2px ${i ? 16 : 0}px;${i ? `border-left:1px solid ${RULE};` : ''}color:${count ? INK : '#51647A'};">`,
+      `<div style="font-size:24px;line-height:30px;font-weight:600;">${count}</div>`,
+      `<div style="font-size:13px;line-height:18px;">${label}</div></td>`,
+    ].join('');
+  });
+  return `<table role="presentation" class="figs" width="100%" cellspacing="0" cellpadding="0" style="margin-top:22px;"><tr>${cells.join('')}</tr></table>`;
 }
 
 function campRowHtml(row) {
-  const programme = [row.division, row.clientCode, row.programName || row.campaignType]
-    .map(trim)
-    // Division falls back to the programme name, so the same words can come twice.
-    .filter((part, i, all) => part && all.indexOf(part) === i)
-    .join(' · ');
-  const timing = [row.punctuality, row.selfieStatus && `Selfie ${row.selfieStatus}`].filter(Boolean).join(' · ');
-  const labels = (row.exceptions || []).map((ex) => {
-    const { bg, ink } = EXCEPTION_STYLE[ex.code] || { bg: '#EDF1F6', ink: '#0B2239' };
-    return `<span style="display:inline-block;margin:1px 0 3px;padding:3px 9px;border-radius:8px;background:${bg};color:${ink};font-size:12px;font-weight:700;white-space:nowrap;">${escapeHtml(ex.label || MONITORING_EXCEPTION_LABEL[ex.code] || ex.code)}</span>`;
-  }).join('<br>');
-  const cell = `<td valign="top" style="${FONT}padding:10px 12px;border-bottom:1px solid #DCE3EA;font-size:13px;line-height:18px;color:#0B2239;">`;
-  const withIcon = (icon, html) => `<img src="cid:tylo-${icon}" width="13" height="13" alt="" style="border:0;vertical-align:-2px;"> ${html}`;
+  const problems = (row.exceptions || [])
+    .map((ex) => escapeHtml(EXCEPTION_LABEL[ex.code] || ex.label || ex.code))
+    .join('<br>');
+  const selfie = { uploaded: 'Uploaded', awaiting: 'Awaited', missing: 'Missing' }[row.selfieStatus] || '—';
   return [
     '<tr class="camp">',
-    cell, `<b>${escapeHtml(row.campId || '—')}</b><br><span style="${MUTED}">${escapeHtml(row.scheduledStartTime || row.startTime || '—')} – ${escapeHtml(row.city || '—')}</span></td>`,
-    cell, `<b>${escapeHtml(row.clientName || '—')}</b><br><span style="${MUTED}">${escapeHtml(programme || '—')}</span></td>`,
-    cell, withIcon('person', `<b>${escapeHtml(row.hcwName || 'Unassigned')}</b>`),
-    timing ? `<br>${withIcon('clock', `<span style="${MUTED}">${escapeHtml(timing)}</span>`)}` : '', '</td>',
-    cell, labels || `<span style="${MUTED}">None</span>`, '</td>',
+    cellHtml(`<b>${escapeHtml(row.campId || '—')}</b>${mutedHtml(`${row.scheduledStartTime || row.startTime || '—'}, ${row.city || '—'}`)}`),
+    cellHtml(`${escapeHtml(row.clientName || '—')}${mutedHtml(trim(row.division || row.programName || row.campaignType) || '—')}`),
+    cellHtml(escapeHtml(row.hcwName || 'Unassigned')),
+    problems
+      ? cellHtml(problems, `font-weight:600;color:${ATTENTION_TEXT};`)
+      : cellHtml(`<span class="lbl" style="display:none;">Selfie: </span>${selfie}`),
     '</tr>',
   ].join('');
 }
 
-const CAMP_COLUMNS = [['Camp', '20%'], ['Client', '33%'], ['HCW / Timing', '27%'], ['Exception(s)', '20%']];
+const campColumns = (last) => [['Camp', '23%'], ['Client', '33%'], ['HCW', '22%'], [last, '22%']];
 
-function campTableHtml(title, total, rowsHtml, columns = CAMP_COLUMNS) {
-  const heading = `<h2 style="${FONT}margin:24px 0 10px;font-size:19px;line-height:24px;font-weight:700;color:#0B2239;">${title} (${total})</h2>`;
-  if (!total) return `${heading}<p style="${FONT}margin:0;font-size:14px;color:#3D5166;">None.</p>`;
+function campTableHtml(title, rowsHtml, columns) {
   const head = columns
-    .map(([name, width]) => `<th align="left" width="${width}" bgcolor="#27455F" style="${FONT}padding:10px 12px;background:#27455F;font-size:13px;color:#FFFFFF;">${name}</th>`)
+    .map(([name, width]) => `<th align="left" width="${width}" style="${FONT}padding:0 12px 8px 0;border-bottom:2px solid ${INK};font-size:13px;line-height:18px;font-weight:600;color:#51647A;">${name}</th>`)
     .join('');
   return [
-    heading,
-    '<table class="camps" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #DCE3EA;border-bottom:0;border-radius:8px;overflow:hidden;">',
+    `<h2 style="${FONT}margin:32px 0 12px;font-size:18px;line-height:24px;font-weight:600;color:${INK};">${title}</h2>`,
+    '<table class="camps" width="100%" cellspacing="0" cellpadding="0">',
     `<thead><tr>${head}</tr></thead><tbody>${rowsHtml.join('')}</tbody></table>`,
   ].join('');
 }
 
 function buttonHtml(label, path) {
   const origin = String(primaryClientOrigin() || '').replace(/\/$/, '');
-  if (!origin) return '';
-  return [
-    '<table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:24px;"><tr>',
-    '<td bgcolor="#0B625C" style="background:#0B625C;border-radius:10px;">',
-    `<a href="${escapeHtml(`${origin}${path}`)}" style="${FONT}display:inline-block;padding:13px 24px;font-size:15px;font-weight:700;color:#FFFFFF;text-decoration:none;">${label} &rarr;</a>`,
-    '</td></tr></table>',
-  ].join('');
+  return origin ? linkButtonHtml(label, escapeHtml(`${origin}${path}`)) : '';
 }
 
 /** Pure HTML/text body for the digest (injected into the camp-monitoring-digest template). */
@@ -230,14 +208,22 @@ export function renderMonitoringDigestBody(payload = {}) {
   const attentionRows = rows.filter((row) => row.attentionRequired);
   const clearRows = rows.filter((row) => !row.attentionRequired);
 
+  const attention = attentionRows.length;
+  let headline = `${attention} of ${plural(rows.length, 'camp')} need${attention === 1 ? 's' : ''} attention`;
+  if (!attention) headline = { 1: 'Your camp is on track', 2: 'Both camps are on track' }[rows.length] || `All ${rows.length} camps are on track`;
+  if (attention && rows.length === 1) headline = 'Your camp needs attention';
+  if (!rows.length) headline = 'No camps to monitor today';
+
   let digestHtml;
   if (!rows.length) {
     digestHtml = `<p style="${FONT}margin:0;font-size:15px;line-height:22px;color:#0B2239;">${escapeHtml(analysis[0])}</p>`;
   } else {
     const top = [
-      summaryCardsHtml(summary),
-      exceptionMixHtml(summary),
-      campTableHtml('Needs Attention', attentionRows.length, attentionRows.map(campRowHtml)),
+      splitBarHtml(attention, rows.length, rows.filter((row) => row.selfieStatus === 'uploaded').length),
+      attention ? exceptionFiguresHtml(summary.byException) : '',
+      attention
+        ? campTableHtml(`Needs attention (${attention})`, attentionRows.map(campRowHtml), campColumns('Problem'))
+        : '',
     ].join('');
     const listed = [];
     let size = Buffer.byteLength(top);
@@ -250,14 +236,14 @@ export function renderMonitoringDigestBody(payload = {}) {
     const more = `<p style="${FONT}margin:8px 0 0;${MUTED}">Showing ${listed.length} of ${clearRows.length} on-track camps. Open the full report to see the rest.</p>`;
     digestHtml = [
       top,
-      listed.length || !clearRows.length ? campTableHtml('On Track', clearRows.length, listed) : '',
+      listed.length ? campTableHtml(`On track (${clearRows.length})`, listed, campColumns('Selfie')) : '',
       listed.length < clearRows.length ? more : '',
-      buttonHtml('View Full Report', `/sab-theek?date=${encodeURIComponent(date)}`),
+      buttonHtml('View full report', `/sab-theek?date=${encodeURIComponent(date)}`),
     ].join('');
   }
 
   const digestText = [
-    `Camp-wise monitoring for ${date}`,
+    `${headline}, ${longDate(date)}`,
     '',
     ...analysis.map((line) => `• ${line}`),
     '',
@@ -271,9 +257,9 @@ export function renderMonitoringDigestBody(payload = {}) {
 
   return {
     date,
-    subject: `Camp Monitoring — Today ${date}`,
-    title: 'Camp-wise Monitoring',
-    periodLabel: date,
+    subject: `Camp monitoring, ${longDate(date)}: ${headline}`,
+    title: headline,
+    periodLabel: longDate(date),
     digestHtml,
     digestText,
     analysis,
@@ -291,48 +277,47 @@ export function renderUnassignedCampsBody(camps = [], { now = new Date() } = {})
   for (const row of buildMonitoringPayload(camps, { now }).rows) {
     const camp = byId.get(String(row._id)) || {};
     const client = trim(row.clientName) || 'Client not set';
-    const programme = [trim(camp.campaignType) || 'Division not set', trim(camp.campaignName) || 'Camp type not set'].join(' · ');
+    const programme = [trim(camp.campaignType) || 'Division not set', trim(camp.campaignName) || 'Camp type not set'].join(', ');
     const key = `${client}\0${programme}`.toLowerCase();
     if (!groups.has(key)) groups.set(key, { client, programme, camps: [] });
     groups.get(key).camps.push({
       id: trim(row.campId) || '—',
       details: [
-        `${row.scheduledStartTime || '—'} – ${row.city || '—'}`,
+        row.scheduledStartTime,
+        row.city,
         row.hcwName,
-        formatExceptionList(row.exceptions),
-      ].filter((part) => part && part !== '—').join(' · '),
+      ].filter((part) => part && part !== '—').join(', '),
     });
   }
   const total = [...groups.values()].reduce((sum, group) => sum + group.camps.length, 0);
-  const cell = `<td valign="top" style="${FONT}padding:10px 12px;border-bottom:1px solid #DCE3EA;font-size:13px;line-height:18px;color:#0B2239;">`;
-
   const rowsHtml = [];
   let size = 0;
   let listed = 0;
   for (const group of groups.values()) {
     const lines = [];
     for (const camp of group.camps) {
-      const line = `<div style="margin:0 0 6px;"><b>${escapeHtml(camp.id)}</b><br><span style="${MUTED}">${escapeHtml(camp.details)}</span></div>`;
+      const line = `<div style="margin:0 0 6px;"><b>${escapeHtml(camp.id)}</b>${mutedHtml(camp.details)}</div>`;
       size += Buffer.byteLength(line);
       if (size > DIGEST_BODY_LIMIT) break;
       lines.push(line);
     }
     if (!lines.length) break;
     listed += lines.length;
-    const row = `<tr class="camp">${cell}<b>${escapeHtml(group.client)}</b><br><span style="${MUTED}">${escapeHtml(group.programme)}</span></td>${cell}${lines.join('')}</td></tr>`;
+    const row = `<tr class="camp">${cellHtml(`${escapeHtml(group.client)}${mutedHtml(group.programme)}`)}${cellHtml(lines.join(''))}</tr>`;
     size += Buffer.byteLength(row) - Buffer.byteLength(lines.join(''));
     rowsHtml.push(row);
   }
 
-  const subject = `${total} camp${total === 1 ? '' : 's'} with no assigned user — ${date}`;
+  const title = `${plural(total, 'camp')} ${total === 1 ? 'has' : 'have'} no assigned user`;
+  const subject = `${title}, ${longDate(date)}`;
   return {
     date,
     total,
     subject,
-    title: 'Camps nobody is assigned to',
-    periodLabel: date,
+    title,
+    periodLabel: longDate(date),
     digestHtml: [
-      campTableHtml('Camps', total, rowsHtml, [['Client Master programme', '45%'], ['Camps', '55%']]),
+      campTableHtml('Programmes to fix', rowsHtml, [['Client and programme', '45%'], ['Camps', '55%']]),
       listed < total
         ? `<p style="${FONT}margin:8px 0 0;${MUTED}">Showing ${listed} of ${total} camps. Open Sab Theek to see the rest.</p>`
         : '',
