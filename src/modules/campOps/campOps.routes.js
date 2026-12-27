@@ -308,6 +308,7 @@ import {
 } from './campAccountability.js';
 import { isBackoutOpen, settleBackout } from './campHcwBackout.js';
 import { feedbackForCamp, feedbackResults } from './campFeedback.js';
+import { isMessagedCamp } from './campOnePilot.js';
 import { isFeedbackCheckOpen, saveFeedbackCheck, unclearReason } from './campFeedbackMessages.js';
 import { env } from '../../config/env.js';
 import { campDateFacts, isCampDateUnconfirmed, isStartTimeMissing, isStartTimeStillMissing } from './campBookingFacts.js';
@@ -436,7 +437,7 @@ async function enrichCamp(camp) {
   }
   obj.approvalBlockers = approvalBlockers;
   obj.hcwBackoutOpen = isBackoutOpen(obj);
-  obj.feedbackCheckReason = env.campOneMessagesEnabled && isFeedbackCheckOpen(obj) ? unclearReason(obj) : '';
+  obj.feedbackCheckReason = env.campOneMessagesEnabled && isMessagedCamp(obj) && isFeedbackCheckOpen(obj) ? unclearReason(obj) : '';
   obj.requestStageComplete = approvalBlockers.length === 0;
   const pendingReview = obj.status === 'pending_review';
   obj.canApprove = pendingReview && approvalBlockers.length === 0;

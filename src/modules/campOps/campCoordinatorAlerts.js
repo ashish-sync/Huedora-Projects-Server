@@ -18,6 +18,7 @@ import { isCampAdmin } from './campOps.auth.js';
 import { backoutText, isBackoutOpen } from './campHcwBackout.js';
 import { resolveCoordinatorStakeholders } from './campOps.coordinatorNotify.js';
 import { isCampExecutedForPayout, isExecutionClosedOut, resolveInTimeSelfieUrl } from './campOps.lifecycle.js';
+import { onlyMessaged } from './campOnePilot.js';
 import { CampOpsCamp } from './campOps.model.js';
 import {
   NOT_GIVEN, addDays, campDay, campStartMs, campTiming, contactOf, doctorOf, firstPhone, greetingParams, longDate, messageBody, oneLine,
@@ -81,7 +82,7 @@ const FORM_FROM = 10 * 60;
 const MAX_CAMPS = 2000;
 
 const SELECT = [
-  'campId', 'clientId', 'doctorName', 'campDate', 'campDateUnconfirmed', 'startTime', 'startTimeMissing', 'endTime', 'campAddress', 'hospitalName', 'clinicName',
+  'campId', 'clientId', 'clientName', 'doctorName', 'campDate', 'campDateUnconfirmed', 'startTime', 'startTimeMissing', 'endTime', 'campAddress', 'hospitalName', 'clinicName',
   'fieldPersonPhone', 'contactPersons', 'status', 'executionStatus', 'executorFormStatus', 'inTime', 'inTimeSelfieUrl', 'executionDocuments',
   'hcwContactId', 'hcwName', 'hcwContact', 'hcwAssignmentHistory', 'hcwBackout', 'cancelledAt', 'closedAt', 'closureSubReason', 'createdAt', 'updatedAt',
 ].join(' ');
@@ -267,7 +268,7 @@ export async function runCoordinatorAlertSweep({ now = new Date(), enabled = env
       ...await find({ updatedAt: { $gte: since } }),
     ];
     const result = { notified: 0, queued: 0, blocked: 0, noPhone: 0, failed: 0 };
-    for (const camp of new Map(camps.map((c) => [String(c._id), c])).values()) {
+    for (const camp of onlyMessaged([...new Map(camps.map((c) => [String(c._id), c])).values()])) {
       for (const due of dueCoordinatorAlerts(camp, now)) {
         try {
           const sent = await sendCoordinatorAlert({ camp, now, ...due });

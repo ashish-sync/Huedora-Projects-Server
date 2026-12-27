@@ -1,5 +1,6 @@
 /**
- * Camp One messages 1 to 6 and the HCW's day-before reminder. Off unless CAMP_ONE_MESSAGES_ENABLED=true.
+ * Camp One messages 1 to 6 and the HCW's day-before reminder. Off unless CAMP_ONE_MESSAGES_ENABLED=true,
+ * and then only for the clients in CAMP_ONE_MESSAGES_CLIENTS.
  *
  * | Message | To | When (IST) |
  * | --- | --- | --- |
@@ -28,6 +29,7 @@ import {
 } from './campMessageLayout.js';
 import { isBackoutOpen } from './campHcwBackout.js';
 import { CAMP_CLOSURE_TAXONOMY } from './campOps.closure.js';
+import { messagedClients, onlyMessaged } from './campOnePilot.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
 import { lateMinutes, peopleScreened } from './campOutcome.js';
 import { parseTimeToMinutes, resolveCampSchedule } from './campOps.helpers.js';
@@ -334,7 +336,7 @@ export async function runCampOneSweep({ now = new Date(), enabled = env.campOneM
     // Two days back: the form of a camp that ends late is chased the next morning.
     const near = await find({ campDate: { $gte: addDays(today, -2), $lt: addDays(tomorrow, 1) } });
     const recent = await find({ campDate: { $gte: today }, updatedAt: { $gte: new Date(now.getTime() - MAX_AGE_MS).toISOString() } });
-    const camps = [...new Map([...near, ...recent].map((camp) => [String(camp._id), camp])).values()];
+    const camps = onlyMessaged([...new Map([...near, ...recent].map((camp) => [String(camp._id), camp])).values()]);
 
     const messages = await whatsapp.listDeliverableMessages({
       sourceModule: SOURCE_MODULE, sourceRefs: camps.filter((camp) => campDay(camp) >= today).map((camp) => String(camp._id)),
@@ -402,6 +404,11 @@ export function startCampOneMessages() {
     console.error('[camp-one] not started: CAMP_WHATSAPP_ENABLED is also on, and people would be messaged twice. Switch it off and restart.');
     return false;
   }
+  const clients = messagedClients();
+  if (clients !== 'all' && !clients.size) {
+    console.warn('[camp-one] not started: no clients chosen. Set CAMP_ONE_MESSAGES_CLIENTS and restart.');
+    return false;
+  }
   let lastNotReady = '';
   const run = () => runCampOneSweep()
     .then((r) => {
@@ -418,6 +425,6 @@ export function startCampOneMessages() {
     .catch((err) => console.error('[camp-one] sweep failed:', err?.message || err));
   setTimeout(run, 60_000).unref?.();
   setInterval(run, SWEEP_INTERVAL_MS).unref?.();
-  console.log('[camp-one] camp messages to contact persons and Health Care Workers are on');
+  console.log(`[camp-one] camp messages to contact persons and Health Care Workers are on for: ${clients === 'all' ? 'all clients' : [...clients].join('; ')}`);
   return true;
 }

@@ -24,6 +24,7 @@ import {
 } from './campFeedback.js';
 import { campDay, campStartMs, contactOf } from './campMessageLayout.js';
 import { SELECT, SETTLE_MS, msOf, paramsFor, sendCampOneMessage, within } from './campOneMessages.js';
+import { onlyMessaged } from './campOnePilot.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
 import { leftEarlyMinutes, lateMinutes, peopleScreened } from './campOutcome.js';
 import { normalizeAnyEscalation } from './campOps.lifecycle.js';
@@ -120,9 +121,9 @@ export async function runCampFeedbackSweep({ now = new Date(), enabled = env.cam
       });
     }
 
-    const camps = (await CampOpsCamp.find({
+    const camps = onlyMessaged((await CampOpsCamp.find({
       isDeleted: false, status: 'executed', markedCompleteAt: { $gte: new Date(now.getTime() - WINDOW_MS).toISOString() },
-    }).select(SELECT).limit(MAX_CAMPS).maxTime(8000)).map(plain);
+    }).select(SELECT).limit(MAX_CAMPS).maxTime(8000)).map(plain));
     if (!camps.length) return result;
 
     for (const camp of camps) {

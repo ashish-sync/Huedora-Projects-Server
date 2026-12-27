@@ -12,7 +12,7 @@ import path from 'path';
 
 // Before the app loads: never real email, real uploads or Zen's own AI.
 Object.assign(process.env, {
-  SMTP_ENABLED: 'false', UPLOADS_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'camp-one-journey-')), ZEN_WHATSAPP_ENABLED: 'false', CAMP_ONE_MESSAGES_ENABLED: 'true', CAMP_WHATSAPP_ENABLED: 'false',
+  SMTP_ENABLED: 'false', UPLOADS_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'camp-one-journey-')), ZEN_WHATSAPP_ENABLED: 'false', CAMP_ONE_MESSAGES_ENABLED: 'true', CAMP_ONE_MESSAGES_CLIENTS: 'all', CAMP_WHATSAPP_ENABLED: 'false',
 });
 const { bothBackends, freshWorld, metaPayload, stopBackends, waitFor } = await import('../whatsapp/testing/harness.js');
 const { readMessages, toMetaTemplate } = await import('../../../scripts/submit-whatsapp-templates.mjs');

@@ -141,6 +141,8 @@ export const env = {
   campWhatsAppEnabled: String(process.env.CAMP_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
   /** The new Camp One messages: contact persons, HCWs and coordinator alerts. Off until switched on at the server. */
   campOneMessagesEnabled: String(process.env.CAMP_ONE_MESSAGES_ENABLED || 'false').toLowerCase() === 'true',
+  /** Clients the Camp One messages are on for: names or ids separated by ";", or "all". Empty means nobody. */
+  campOneMessagesClients: String(process.env.CAMP_ONE_MESSAGES_CLIENTS || '').trim(),
   /** Birthday card on WhatsApp to people who agreed to greetings. Off until switched on at the server. */
   birthdayWhatsAppEnabled: String(process.env.BIRTHDAY_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
   /** Zen answers clients' field persons on WhatsApp about their own camps. Off until switched on. */

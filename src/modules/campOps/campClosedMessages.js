@@ -17,6 +17,7 @@ import { campDay, campStartMs, contactOf, firstPhone, oneLine } from './campMess
 import {
   CONTACT_HOURS, HCW_HOURS, MAX_AGE_MS, SELECT, SETTLE_MS, SOURCE_MODULE, lastTold, msOf, paramsFor, sendCampOneMessage, within,
 } from './campOneMessages.js';
+import { onlyMessaged } from './campOnePilot.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
 import { resolveInTimeSelfieUrl } from './campOps.lifecycle.js';
 import { CampOpsCamp } from './campOps.model.js';
@@ -100,10 +101,10 @@ export async function runCampClosedSweep({ now = new Date(), enabled = env.campO
   running = true;
   try {
     const result = { queued: 0, blocked: 0, incomplete: 0, noPhone: 0, failed: 0 };
-    const camps = (await CampOpsCamp.find({
+    const camps = onlyMessaged((await CampOpsCamp.find({
       isDeleted: false, campDate: { $gte: istTodayIso(now) }, updatedAt: { $gte: new Date(now.getTime() - MAX_AGE_MS).toISOString() },
     }).select(SELECT).limit(MAX_CAMPS).maxTime(8000)).map((row) => (row.toObject ? row.toObject() : row))
-      .filter((camp) => isClosed(camp) || camp.hcwAssignmentHistory?.some((entry) => entry.endedAt));
+      .filter((camp) => isClosed(camp) || camp.hcwAssignmentHistory?.some((entry) => entry.endedAt)));
     if (!camps.length) return result;
 
     // Checked before sending: a refused message is recorded as final and would not be tried again.

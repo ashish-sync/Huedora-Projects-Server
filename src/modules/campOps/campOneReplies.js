@@ -18,6 +18,7 @@ import { sendCoordinatorAlert } from './campCoordinatorAlerts.js';
 import { backoutText, recordBackout, saysCannotAttend } from './campHcwBackout.js';
 import { addDays, campDay, campStartMs, contactOf, doctorOf, firstPhone, oneLine } from './campMessageLayout.js';
 import { SOURCE_MODULE } from './campOneMessages.js';
+import { isMessagedCamp } from './campOnePilot.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
 import { resolveInTimeSelfieUrl } from './campOps.lifecycle.js';
 import { CampOpsCamp } from './campOps.model.js';
@@ -191,7 +192,7 @@ export async function answerCampOneReply(reply, { now = new Date(), enabled = en
       ? ahead.filter((camp) => campDay(camp) === choice.slice(ABSENT_ALL.length))
       : ahead.filter((camp) => `${ABSENT}${camp._id}` === choice);
     // Zen explains that the camp is no longer in their list, or the message goes to the team.
-    return camps.length ? cannotAttend(camps) : false;
+    return camps.length && camps.every((camp) => isMessagedCamp(camp)) ? cannotAttend(camps) : false;
   }
 
   if (button) {
@@ -214,7 +215,8 @@ export async function answerCampOneReply(reply, { now = new Date(), enabled = en
   // "kal", "15-01" or a doctor's name. A date with no camp of theirs goes to the coordinator instead of being guessed.
   const { searchCamps } = await import('../zen/zen.whatsapp.js');
   const named = searchCamps(pool, text, now) ?? pool;
-  if (!named.length) return false;
+  // They may mean a camp of a client these messages are not on for: Zen or the team asks them.
+  if (!named.length || !named.every((camp) => isMessagedCamp(camp))) return false;
   if (named.length === 1) return cannotAttend(named, type === 'text' ? text : '');
   return askWhichCamp(named, text);
 

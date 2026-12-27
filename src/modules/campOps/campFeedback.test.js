@@ -11,6 +11,7 @@ import { findMany } from '../whatsapp/whatsapp.atomic.js';
 import { Notification } from '../notifications/notification.model.js';
 import { User } from '../users/user.model.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
+import { env } from '../../config/env.js';
 import { errorHandler } from '../../middleware/error.js';
 import campFeedbackRoutes from './campFeedback.routes.js';
 import { feedbackForCamp, feedbackResults, openFeedbackForm, submitFeedback } from './campFeedback.js';
@@ -22,6 +23,7 @@ import { applyMarkCompleteTransition } from './campOps.workflow.js';
 
 const at = (day, time) => new Date(`2027-01-${String(day).padStart(2, '0')}T${time}:00+05:30`);
 mock.timers.enable({ apis: ['Date'], now: at(15, '14:00') });
+env.campOneMessagesClients = 'all';
 test.after(async () => {
   mock.timers.reset();
   await stopBackends();

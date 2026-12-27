@@ -11,6 +11,7 @@ import { getSettings } from '../whatsapp/whatsapp.model.js';
 import { handleInbound } from '../whatsapp/webhook/webhook.service.js';
 import { whatsapp } from '../whatsapp/index.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
+import { env } from '../../config/env.js';
 import { Notification } from '../notifications/notification.model.js';
 import { User } from '../users/user.model.js';
 import { CampOpsCamp, CampOpsClientMaster } from './campOps.model.js';
@@ -25,6 +26,7 @@ const at = (day, time) => new Date(`2027-01-${String(day).padStart(2, '0')}T${ti
 mock.timers.enable({ apis: ['Date'], now: at(12, '09:00') });
 let on = true;
 whatsapp.registerReplyHandler((reply) => answerCampOneReply(reply, { enabled: on }));
+env.campOneMessagesClients = 'all';
 test.after(async () => {
   mock.timers.reset();
   await stopBackends();

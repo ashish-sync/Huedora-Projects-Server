@@ -10,11 +10,13 @@ import { findMany } from '../whatsapp/whatsapp.atomic.js';
 import { Notification } from '../notifications/notification.model.js';
 import { User } from '../users/user.model.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
+import { env } from '../../config/env.js';
 import { CampOpsCamp, CampOpsClientMaster } from './campOps.model.js';
 import { campTiming, greetingParams, longDate } from './campMessageLayout.js';
 import { URGENT_TEMPLATE, dueCoordinatorAlerts, runCoordinatorAlertSweep } from './campCoordinatorAlerts.js';
 
 mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-12T09:00:00+05:30') });
+env.campOneMessagesClients = 'all';
 test.after(async () => {
   mock.timers.reset();
   await stopBackends();

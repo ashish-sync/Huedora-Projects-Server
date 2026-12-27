@@ -8,6 +8,7 @@ import { createMockProvider } from '../whatsapp/provider/mockProvider.js';
 import { syncTemplates } from '../whatsapp/templates.service.js';
 import { findMany } from '../whatsapp/whatsapp.atomic.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
+import { env } from '../../config/env.js';
 import { CampOpsCamp } from './campOps.model.js';
 import { applyCampClosure } from './campOps.closure.js';
 import { recordHcwAssignment } from './campAccountability.js';
@@ -19,6 +20,7 @@ import { contactCancellation, runCampClosedSweep } from './campClosedMessages.js
 
 const at = (day, time) => new Date(`2027-01-${String(day).padStart(2, '0')}T${time}:00+05:30`);
 mock.timers.enable({ apis: ['Date'], now: at(12, '09:00') });
+env.campOneMessagesClients = 'all';
 test.after(async () => {
   mock.timers.reset();
   await stopBackends();
