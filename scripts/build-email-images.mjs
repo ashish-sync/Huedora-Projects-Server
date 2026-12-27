@@ -33,6 +33,6 @@ await mkdir(web, { recursive: true });
 for (const [name, svg] of Object.entries(pictures)) {
   await sharp(Buffer.from(svg)).png({ palette: name !== 'waves', compressionLevel: 9 }).toFile(path.join(out, `${name}.png`));
 }
-await sharp(path.join(root, '../Client/public/brand/tylo-logo-clear.png')).resize({ width: 300 })
+await sharp(path.join(root, '../Client/public/brand/tylo-logo-clear.png')).resize({ width: 336 })
   .png({ palette: true, quality: 90, compressionLevel: 9 }).toFile(path.join(out, 'logo.png'));
 for (const name of [...Object.keys(pictures), 'logo']) await copyFile(path.join(out, `${name}.png`), path.join(web, `${name}.png`));
