@@ -284,3 +284,21 @@ test('list rows leave the histories out', () => {
   assert.equal('hcwAssignmentHistory' in row, false);
   assert.equal('selfieReceipts' in row, false);
 });
+
+test('an Admin finishing a camp completes it like anyone else, and a status they choose stays', async () => {
+  const done = {
+    chargeableStatus: 'Chargeable', attire: 'No Issues', anyEscalation: 'No Escalation', inTime: '10:00', outTime: '14:00', kmRoundTrip: 12, actualPatients: 20, rxCount: 5,
+  };
+  const forms = ['doctor_form', 'patient_form'].map((docType) => ({ docType, storedName: `${docType}.pdf`, url: `/x/${docType}.pdf` }));
+  const camp = await makeCamp({ ...ASSIGNED, campDate: day(-1), executionDocuments: forms });
+  let res = await reschedule(camp, done);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const saved = await stored(camp);
+  assert.equal(saved.lifecycleStage, 'financial');
+  assert.ok(saved.markedCompleteAt, 'so the feedback message can go');
+
+  const chosen = await makeCamp({ ...ASSIGNED, campDate: day(-3), executionStatus: 'Marked Executed' });
+  res = await reschedule(chosen, { ...done, outTime: '', executionStatus: 'Camp Scheduled' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal((await stored(chosen)).executionStatus, 'Camp Scheduled');
+});

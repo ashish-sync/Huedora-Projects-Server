@@ -3092,7 +3092,9 @@ router.put(
       const alreadyFinancial = normalizeLifecycleStage(before.lifecycleStage, 'request') === 'financial';
       try {
         assertExecutionStageSave(camp);
-        if (!admin) applyAutoPlannedToExecuted(camp);
+        // An Admin can choose the status; only that choice stays as it is.
+        const statusChosen = admin && normalizeExecutionStatus(before.executionStatus) !== normalizeExecutionStatus(camp.executionStatus);
+        if (!statusChosen) applyAutoPlannedToExecuted(camp);
       } catch (err) {
         throw new AppError(err.message || 'Invalid execution stage', 400, 'VALIDATION_ERROR');
       }
