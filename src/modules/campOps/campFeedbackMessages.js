@@ -8,8 +8,8 @@
  * | 7A feedbackSmooth | neither, with the number of people screened |
  * | feedbackNeutral | no patient count, or the coordinator did not confirm in time how the camp went |
  *
- * Once per camp, on the day after the camp and never later: at 10 AM (IST), or 5 minutes after Mark Complete
- * when that is later in the day, until 8 PM. The night in between gives the coordinator time to call about a problem.
+ * Once per camp, from 10 AM (IST) on the day after the camp, for camps marked complete by then. A camp marked
+ * complete later is not asked about. The night in between gives the coordinator time to call about a problem.
  *
  * When nothing explains why a camp was not fully chargeable, or why the HCW left early, the message waits
  * until 12 noon for the coordinator to say whether there was a problem (`feedbackCheck` on the camp).
@@ -34,6 +34,8 @@ import { istMinutesOfDay, istTodayIso } from './istTime.js';
 const SWEEP_INTERVAL_MS = 5 * 60_000;
 const HOURS = { from: 10 * 60, until: 20 * 60 };
 const CONFIRM_UNTIL = 12 * 60;
+/** An answer that comes in at night is alerted from 8 AM. */
+const LOW_ALERT_HOURS = { from: 8 * 60, until: 21 * 60 };
 /** Covers the camp day and the day after it. */
 const WINDOW_MS = 2 * 24 * 60 * 60_000;
 const LATE_MINUTES = 15;
@@ -42,7 +44,10 @@ const MAX_CAMPS = 2000;
 const KINDS = ['feedbackSmooth', 'feedbackLate', 'feedbackProblem', 'feedbackNeutral'];
 const PROBLEMS = new Set(['HCW Backout', 'HCW Unavailability', 'Device / Inventory Issue', 'Grooming & Knowledge', 'SOP Not Followed']);
 
-const isComplete = (camp) => camp.status === 'executed' && msOf(camp.markedCompleteAt) != null;
+const feedbackDay = (camp) => addDays(campDay(camp), 1);
+/** Marked complete by 10 AM on the day after the camp. */
+const isComplete = (camp) => camp.status === 'executed' && !camp.campDateUnconfirmed && /^\d{4}-\d{2}-\d{2}$/.test(campDay(camp))
+  && msOf(camp.markedCompleteAt) != null && msOf(camp.markedCompleteAt) <= Date.parse(`${feedbackDay(camp)}T10:00:00+05:30`);
 
 /** Why the coordinator must say how the camp went; '' when what they recorded already tells. */
 export function unclearReason(camp) {
@@ -52,9 +57,8 @@ export function unclearReason(camp) {
   return early > EARLY_MINUTES ? `HCW left ${early} minutes early, with no problem recorded` : '';
 }
 
-const feedbackDay = (camp) => addDays(campDay(camp), 1);
 /** Whether the request can still go, today or tomorrow. */
-const isStillAhead = (camp, now) => /^\d{4}-\d{2}-\d{2}$/.test(campDay(camp)) && !camp.campDateUnconfirmed && istTodayIso(now) <= feedbackDay(camp);
+const isStillAhead = (camp, now) => istTodayIso(now) <= feedbackDay(camp);
 
 /** True while the coordinator's answer still decides the message. */
 export function isFeedbackCheckOpen(camp, now = new Date()) {
@@ -91,8 +95,9 @@ export async function saveFeedbackCheck(camp, { result, actor = null, now = new 
   if (failed.length) throw new Error(`feedback check not saved: ${failed[0].error}`);
 }
 
-/** Tells the coordinator about 1 and 2 star answers. */
+/** Tells the coordinator and their reporting manager about 1 and 2 star answers. The sweep sends the ones from the night. */
 export async function alertLowRating(row, camp, now = new Date()) {
+  if (!within(LOW_ALERT_HOURS, istMinutesOfDay(now))) return;
   await sendCoordinatorAlert({ camp, event: 'lowRating', what: lowRatingText(row.ratings), ref: row.submittedAt, now });
   await noteLowAlert(row._id, now);
 }

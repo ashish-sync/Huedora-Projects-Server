@@ -307,7 +307,7 @@ import {
   RESCHEDULE_CLEAR_KEYS,
 } from './campAccountability.js';
 import { isBackoutOpen, settleBackout } from './campHcwBackout.js';
-import { feedbackForCamp, feedbackResults } from './campFeedback.js';
+import { feedbackExport, feedbackForCamp, feedbackResults, lowRatingsForDoctors } from './campFeedback.js';
 import { isMessagedCamp } from './campOnePilot.js';
 import { isFeedbackCheckOpen, saveFeedbackCheck, unclearReason } from './campFeedbackMessages.js';
 import { env } from '../../config/env.js';
@@ -438,6 +438,7 @@ async function enrichCamp(camp) {
   obj.approvalBlockers = approvalBlockers;
   obj.hcwBackoutOpen = isBackoutOpen(obj);
   obj.feedbackCheckReason = env.campOneMessagesEnabled && isMessagedCamp(obj) && isFeedbackCheckOpen(obj) ? unclearReason(obj) : '';
+  obj.doctorLowRating = (await lowRatingsForDoctors([obj])).get(String(obj._id)) || null;
   obj.requestStageComplete = approvalBlockers.length === 0;
   const pendingReview = obj.status === 'pending_review';
   obj.canApprove = pendingReview && approvalBlockers.length === 0;
@@ -515,6 +516,15 @@ const CAMP_LIST_PROJECTION = {
 };
 
 /** Sort + page camps; enrich only the page; never sign file URLs on list. */
+/** One page of camps, with a mark where the doctor's latest feedback was low. */
+async function campListRows(camps) {
+  const low = await lowRatingsForDoctors(camps);
+  return camps.map((camp) => {
+    const row = enrichCampList(camp);
+    return low.has(String(camp._id)) ? { ...row, doctorLowRating: low.get(String(camp._id)) } : row;
+  });
+}
+
 async function paginateCampsInMemory(filter, { page, limit, skip }, predicate = null) {
   const { queryCollection, aggregateCollection, getPersistenceMode } = await import(
     '../../store/persistence.js'
@@ -556,7 +566,7 @@ async function paginateCampsInMemory(filter, { page, limit, skip }, predicate = 
     const total = Number(bucket.total?.[0]?.n) || 0;
     const rawRows = bucket.data || [];
     await enrichRowsWithLiveClientNames(rawRows);
-    const pageRows = rawRows.map((c) => enrichCampList(c));
+    const pageRows = await campListRows(rawRows);
     return paginated(pageRows, total, page, limit);
   }
 
@@ -570,7 +580,7 @@ async function paginateCampsInMemory(filter, { page, limit, skip }, predicate = 
     const total = matched.length;
     const slice = matched.slice(skip, skip + limit);
     await enrichRowsWithLiveClientNames(slice);
-    const pageRows = slice.map((c) => enrichCampList(c));
+    const pageRows = await campListRows(slice);
     return paginated(pageRows, total, page, limit);
   }
 
@@ -581,7 +591,7 @@ async function paginateCampsInMemory(filter, { page, limit, skip }, predicate = 
   const total = filtered.length;
   const slice = filtered.slice(skip, skip + limit);
   await enrichRowsWithLiveClientNames(slice);
-  const pageRows = slice.map((c) => enrichCampList(c));
+  const pageRows = await campListRows(slice);
   return paginated(pageRows, total, page, limit);
 }
 
@@ -3488,20 +3498,39 @@ router.post(
   })
 );
 
-router.get('/camps/:id/feedback', canRead, asyncHandler(async (req, res) => {
+/** What clients answered is for Admin and Super Admin only. */
+const requireFeedback = requireCampAuth(isCampAdminUser, 'Only Admin or Super Admin can see client feedback');
+
+router.get('/camps/:id/feedback', requireFeedback, asyncHandler(async (req, res) => {
   const camp = await loadCampForUser(req, req.params.id);
   res.json({ data: await feedbackForCamp(String(camp._id)) });
 }));
 
-/** Averages by HCW, client and programme, with every answer, for the camps this person may see. */
-router.get('/feedback', canRead, asyncHandler(async (req, res) => {
-  const { dateFrom = '', dateTo = '' } = req.query;
-  if ([dateFrom, dateTo].some((day) => day && !/^\d{4}-\d{2}-\d{2}$/.test(String(day)))) throw new AppError('Choose a valid date', 400, 'VALIDATION_ERROR');
+/** The filters on Client Feedback, for the camps this person may see. */
+function feedbackInput(req) {
+  const [dateFrom, dateTo, client] = ['dateFrom', 'dateTo', 'client'].map((key) => trimStr(req.query[key]));
+  if ([dateFrom, dateTo].some((day) => day && !/^\d{4}-\d{2}-\d{2}$/.test(day))) throw new AppError('Choose a valid date', 400, 'VALIDATION_ERROR');
   const visible = async (ids) => {
     const filter = await scopeCampFilter(req, { isDeleted: false, _id: { $in: ids } });
-    return new Set((await CampOpsCamp.find(filter).select('_id').limit(ids.length)).map((camp) => String(camp._id)));
+    return new Map((await CampOpsCamp.find(filter).select('_id doctorName').limit(ids.length)).map((camp) => [String(camp._id), camp]));
   };
-  res.json({ data: await feedbackResults({ dateFrom, dateTo, visible, liveNames: enrichRowsWithLiveClientNames }) });
+  return { dateFrom, dateTo, client, visible, liveNames: enrichRowsWithLiveClientNames };
+}
+
+/** Averages by HCW, client and programme, with every answer. */
+router.get('/feedback', requireFeedback, asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ data: await feedbackResults(feedbackInput(req)) });
+}));
+
+router.get('/feedback/export', requireFeedback, asyncHandler(async (req, res) => {
+  const input = feedbackInput(req);
+  const { headers, rows } = await feedbackExport(input);
+  await audit(req, 'camp_ops.feedback_export', 'camp_ops_camp', null, null, {
+    rows: rows.length, dateFrom: input.dateFrom, dateTo: input.dateTo, client: input.client,
+  });
+  res.set('Cache-Control', 'no-store');
+  sendExcel(res, 'Client_Feedback.xlsx', headers, rows, { sheetName: 'Client Feedback' });
 }));
 
 router.post(

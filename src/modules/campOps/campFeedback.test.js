@@ -14,7 +14,8 @@ import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { env } from '../../config/env.js';
 import { errorHandler } from '../../middleware/error.js';
 import campFeedbackRoutes from './campFeedback.routes.js';
-import { feedbackForCamp, feedbackResults, openFeedbackForm, submitFeedback } from './campFeedback.js';
+import { runCoordinatorAlertSweep } from './campCoordinatorAlerts.js';
+import { feedbackExport, feedbackForCamp, feedbackResults, lowRatingsForDoctors, openFeedbackForm, submitFeedback } from './campFeedback.js';
 import { dueFeedback, feedbackVersion, isFeedbackCheckOpen, runCampFeedbackSweep, saveFeedbackCheck, unclearReason } from './campFeedbackMessages.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
 import { lateMinutes, leftEarlyMinutes } from './campOutcome.js';
@@ -64,6 +65,7 @@ async function sweep(day, time) {
   sweep.last = (await messages()).filter((m) => !before.has(m._id));
   return sweep.last.map((m) => `${KIND[m.template.name]} ${m.idempotencyKey.split('|')[1]}`).sort();
 }
+const visible = async (ids) => new Map((await CampOpsCamp.find({ _id: { $in: ids } })).map((camp) => [String(camp._id), camp]));
 const tokenOf = (message) => message.template.linkButton.value;
 const STARS = { punctuality: 5, behaviour: 4, knowledge: 4, equipment: 5, overall: 4 };
 
@@ -117,10 +119,12 @@ test('only camps marked complete, on the day after the camp, from 10 AM', () => 
   assert.equal(dueFeedback(row(), at(16, '19:59')), 'feedbackSmooth');
   assert.equal(dueFeedback(row(), at(16, '20:00')), null);
   assert.equal(dueFeedback(row(), at(17, '10:00')), null, 'never after the next day');
-  const nextDay = row({ markedCompleteAt: at(16, '15:00').toISOString() });
-  assert.equal(dueFeedback(nextDay, at(16, '15:04')), null);
-  assert.equal(dueFeedback(nextDay, at(16, '15:05')), 'feedbackSmooth', 'completed later on the next day');
-  assert.equal(dueFeedback(row({ markedCompleteAt: at(17, '09:00').toISOString() }), at(17, '10:00')), null, 'completed too late');
+  const completed = (day, time) => row({ markedCompleteAt: at(day, time).toISOString() });
+  assert.equal(dueFeedback(completed(16, '10:00'), at(16, '10:04')), null);
+  assert.equal(dueFeedback(completed(16, '10:00'), at(16, '10:05')), 'feedbackSmooth', 'completed just in time');
+  assert.equal(dueFeedback(completed(16, '10:01'), at(16, '10:10')), null, 'completed after 10 AM');
+  assert.equal(isFeedbackCheckOpen({ ...completed(16, '10:01'), chargeableStatus: 'Partial' }, at(16, '10:10')), false, 'and nothing to ask the coordinator');
+  assert.equal(dueFeedback(completed(17, '09:00'), at(17, '10:00')), null);
   assert.equal(dueFeedback(row({ campDate: '2027-01-31', markedCompleteAt: at(31, '14:00').toISOString() }), new Date('2027-02-01T10:00:00+05:30')), 'feedbackSmooth');
   assert.equal(dueFeedback(row({ markedCompleteAt: null }), at(16, '10:00')), null, 'not marked complete');
   assert.equal(dueFeedback(row({ status: 'cancelled' }), at(16, '10:00')), null);
@@ -242,13 +246,26 @@ test('averages cover only the camps this person may see', (t) => bothBackends(t,
   const token = new Map(sweep.last.map((m) => [m.idempotencyKey.split('|')[1], tokenOf(m)]));
   await submitFeedback(token.get(ids[0]), { ratings: STARS });
   await submitFeedback(token.get(ids[1]), { ratings: { ...STARS, overall: 1 } });
-  const all = await feedbackResults({ visible: async (list) => new Set(list) });
+  const all = await feedbackResults({ visible });
   assert.deepEqual([all.asked, all.answered, all.averages.overall], [3, 2, 2.5]);
   assert.deepEqual(all.byHcw.map((g) => [g.name, g.averages.overall]), [['Meena', 1], ['Asha', 4]]);
   assert.deepEqual(all.byProgramme.map((g) => [g.name, g.responses]), [['Intas · Aleron · BMD', 2]]);
-  const some = await feedbackResults({ visible: async () => new Set([ids[0]]) });
+  const some = await feedbackResults({ visible: async () => visible([ids[0]]) });
   assert.deepEqual([some.asked, some.responses.length, some.responses[0].id], [1, 1, ids[0]]);
-  assert.equal((await feedbackResults({ dateFrom: '2027-01-16', visible: async (list) => new Set(list) })).asked, 0);
+  assert.equal((await feedbackResults({ dateFrom: '2027-01-16', visible })).asked, 0);
+  assert.deepEqual(all.clients, ['Intas', 'Sun']);
+  const sun = await feedbackResults({ client: 'Sun', visible });
+  assert.deepEqual([sun.asked, sun.answered, sun.clients.length], [1, 0, 2]);
+
+  const { headers, rows } = await feedbackExport({ visible }, at(16, '12:00'));
+  const cell = (campId, header) => rows.find((r) => r[0] === campId)[headers.indexOf(header)];
+  assert.equal(rows.length, 3, 'unanswered ones too');
+  assert.ok(rows.every((r) => r.length === headers.length));
+  assert.deepEqual(['Camp Date', 'Doctor', 'HCW', 'Status', 'Overall experience', 'Low Rating'].map((h) => cell('CMP-1', h)), ['15-01-2027', 'Rao', 'Meena', 'Answered', 1, 'Yes']);
+  assert.deepEqual(['Status', 'Overall experience', 'Low Rating'].map((h) => cell('CMP-2', h)), ['Waiting for answer', '', '']);
+  assert.equal(cell('CMP-0', 'Low Rating'), 'No');
+  assert.equal((await feedbackExport({ client: 'Sun', visible })).rows.length, 1);
+  await assert.rejects(feedbackExport({ dateFrom: '2027-01-16', visible }), { code: 'NOT_FOUND' });
 }));
 
 test('over the web: the answer is saved and the coordinator alerted at once', (t) => bothBackends(t, 'route', async (backend) => {
@@ -270,4 +287,41 @@ test('over the web: the answer is saved and the coordinator alerted at once', (t
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+}));
+
+test('a low rating marks the doctor’s next camps, until a better answer', (t) => bothBackends(t, 'low doctor', async (backend) => {
+  await world(backend);
+  const answer = async (day, camp, stars) => {
+    await sweep(day, '10:00');
+    const message = sweep.last.find((m) => m.idempotencyKey.includes(String(camp._id)));
+    await submitFeedback(tokenOf(message), { ratings: { ...STARS, ...stars }, comment: 'Came late' }, at(day, '10:30'));
+  };
+  const next = (over = {}) => row({ status: 'approved', markedCompleteAt: null, campDate: '2027-01-20', city: 'Pune', doctorCode: 'D1', ...over });
+  const isMarked = async (over) => (await lowRatingsForDoctors([{ _id: 'new', ...next(over) }])).size === 1;
+
+  await answer(16, await CampOpsCamp.create(row({ city: 'Pune', doctorCode: 'D1' })), { punctuality: 2 });
+  assert.equal(await isMarked(), true);
+  const [found] = [...(await lowRatingsForDoctors([{ _id: 'new', ...next() }])).values()];
+  assert.deepEqual([found.campId, found.what, 'comment' in found], ['CMP-1', 'Punctuality 2 stars', false]);
+  assert.equal(await isMarked({ doctorName: 'rao ' }), true, 'however the name is written');
+  assert.equal(await isMarked({ doctorCode: '' }), true, 'no code: same name and city');
+  assert.equal(await isMarked({ doctorCode: '', city: 'Delhi' }), false);
+  assert.equal(await isMarked({ doctorCode: 'D2' }), false, 'another doctor with this name');
+  assert.equal(await isMarked({ doctorName: 'Dr. Shah' }), false);
+  assert.equal(await isMarked({ clientId: 'c2' }), false, 'another client');
+  for (const status of ['executed', 'cancelled']) assert.equal(await isMarked({ status }), false, status);
+
+  // The coordinator is told once when the new camp is booked, before it takes place.
+  mock.timers.setTime(at(17, '11:00').getTime());
+  await CampOpsCamp.create(next({ campId: 'CMP-2' }));
+  for (const time of ['11:06', '11:11']) {
+    mock.timers.setTime(at(17, time).getTime());
+    assert.equal((await runCoordinatorAlertSweep({ now: at(17, time), enabled: true })).failed, 0);
+  }
+  const told = (await Notification.find({ type: 'CAMP_COORDINATOR_ALERT' })).filter((n) => n.meta.event === 'lowRatedDoctor');
+  assert.equal(told.length, 1);
+  assert.match(told[0].title, /^CMP-2: Doctor’s last camp CMP-1 got a low rating: Punctuality 2 stars$/);
+
+  await answer(19, await CampOpsCamp.create(row({ campId: 'CMP-3', city: 'Pune', doctorCode: 'D1', campDate: '2027-01-18', markedCompleteAt: at(18, '14:00').toISOString() })), {});
+  assert.equal(await isMarked(), false, 'a better answer clears it');
 }));

@@ -470,6 +470,7 @@ export async function ensureListIndexes({ only = null } = {}) {
         { key: { tokenHash: 1 }, name: 'lookup_token' },
         { key: { contactPhone: 1, requestedAt: 1 }, name: 'lookup_phone_requested' },
         { key: { status: 1, campDate: -1 }, name: 'list_status_date' },
+        { key: { doctorKey: 1, submittedAt: -1 }, name: 'lookup_doctor_submitted' },
       ],
     },
     {

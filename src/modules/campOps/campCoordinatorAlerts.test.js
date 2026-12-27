@@ -13,6 +13,7 @@ import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { env } from '../../config/env.js';
 import { CampOpsCamp, CampOpsClientMaster } from './campOps.model.js';
 import { campTiming, greetingParams, longDate } from './campMessageLayout.js';
+import { alertLowRating } from './campFeedbackMessages.js';
 import { URGENT_TEMPLATE, dueCoordinatorAlerts, runCoordinatorAlertSweep } from './campCoordinatorAlerts.js';
 
 mock.timers.enable({ apis: ['Date'], now: new Date('2027-01-12T09:00:00+05:30') });
@@ -143,3 +144,54 @@ test('which alert is due, and when', () => {
   assert.deepEqual(cancelled('08:00', { startTime: '09:00', startTimeMissing: true }), ['cancelledLate']);
   assert.deepEqual(events(camp({ status: 'rejected' }), at(12, '11:30')), []);
 });
+
+test('9 AM: each coordinator hears how many camps from yesterday are not marked complete', (t) => bothBackends(t, 'not completed', async (backend) => {
+  await world(backend);
+  await CampOpsClientMaster.create({ clientId: 'c2', clientName: 'Cipla', assignedUserEmails: ['nophone@t.test'] });
+  const yesterday = (campId, over = {}) => CampOpsCamp.create(withHcw({ campId, campDate: '2027-01-11', executorFormStatus: 'submitted', ...over }));
+  for (const n of [1, 2, 3, 4, 5]) await yesterday(`CMP-${n}`);
+  await yesterday('CMP-6', { status: 'pending_review' });
+  await yesterday('CMP-7', { clientId: 'c2' });
+  await yesterday('DONE', { status: 'executed' });
+  await yesterday('CANCELLED', { status: 'cancelled' });
+  await yesterday('TODAY', { campDate: '2027-01-12' });
+  const counts = async () => Object.fromEntries((await alerts()).filter((n) => n.meta.event === 'notCompleted')
+    .map((n) => [String(n.userId), n]));
+  const [priya, noPhone] = await Promise.all(['priya@t.test', 'nophone@t.test'].map((email) => User.findOne({ email })));
+
+  await sweep(at(12, '08:55'));
+  assert.deepEqual(await counts(), {});
+  await sweep(at(12, '09:00'));
+  const told = await counts();
+  assert.equal(Object.keys(told).length, 2);
+  assert.equal(told[String(priya._id)].title, '6 camps from yesterday are not marked complete');
+  assert.match(told[String(priya._id)].body, /by 10 AM.* and 1 more$/);
+  assert.equal(told[String(noPhone._id)].title, '7 camps from yesterday are not marked complete');
+  assert.equal(told[String(priya._id)].meta.campDate, '2027-01-11');
+  await sweep(at(12, '09:05'));
+  assert.equal((await alerts()).filter((n) => n.meta.event === 'notCompleted').length, 2, 'once a day');
+}));
+
+test('9 AM: nothing when every camp is complete, and nothing from 10 AM', (t) => bothBackends(t, 'all completed', async (backend) => {
+  await world(backend);
+  await CampOpsCamp.create(withHcw({ campDate: '2027-01-11', status: 'executed', executorFormStatus: 'submitted' }));
+  await sweep(at(12, '09:00'));
+  assert.deepEqual(await alerts(), []);
+  await CampOpsCamp.create(withHcw({ campId: 'CMP-2', campDate: '2027-01-11', executorFormStatus: 'submitted' }));
+  await sweep(at(12, '10:00'));
+  assert.deepEqual(await alerts(), []);
+}));
+
+test('a low rating: the coordinator and their manager, in Tylo One and on WhatsApp, in the daytime', (t) => bothBackends(t, 'low rating', async (backend) => {
+  await world(backend);
+  const saved = await CampOpsCamp.create(withHcw({ status: 'executed' }));
+  const row = { _id: String(saved._id), ratings: { punctuality: 2 }, submittedAt: at(14, '22:00').toISOString() };
+  const alert = (day, time) => { mock.timers.setTime(at(day, time).getTime()); return alertLowRating(row, saved.toObject(), at(day, time)); };
+  await alert(14, '22:00');
+  assert.deepEqual(await alerts(), [], 'waits for the morning');
+  await alert(15, '08:00');
+  await alert(15, '08:05');
+  const names = new Map((await User.find({})).map((user) => [String(user._id), user.fullName]));
+  assert.deepEqual((await alerts()).map((n) => names.get(String(n.userId))).sort(), ['Boss', 'No Phone', 'priya shah']);
+  assert.deepEqual((await messages()).map((m) => m.idempotencyKey.slice(-10)).sort(), ['9000000001', '9876500001']);
+}));

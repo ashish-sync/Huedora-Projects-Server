@@ -3,9 +3,11 @@
  * sent, answered once on the public form (/f/:token), then read by staff on the camp and as averages.
  */
 import { AppError } from '../../utils/helpers.js';
+import { formatDate, formatDateTime } from '../../utils/dateFormat.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { findById, findMany, findOneWhere, insertIfAbsent, transition, updateById } from '../whatsapp/whatsapp.atomic.js';
 import { hashExecutionToken, mintExecutionToken, sealExecutionToken, unsealExecutionToken } from './campExecute.service.js';
+import { normalizeDoctorName } from './campDuplicate.js';
 import { campDay, contactOf, doctorOf, longDate, oneLine } from './campMessageLayout.js';
 import { CampOpsCamp } from './campOps.model.js';
 
@@ -51,6 +53,41 @@ const recordOf = (camp, now) => {
   };
 };
 
+/** Doctors are matched within one client, so nobody sees what another client said. '' without a name. */
+function doctorKeyOf(camp) {
+  const name = normalizeDoctorName(camp.doctorName);
+  const client = oneLine(String(camp.clientId || camp.clientName || '')).toLowerCase();
+  return name && client ? `${client}|${name}` : '';
+}
+const lower = (value) => oneLine(value).toLowerCase();
+const doctorFields = (camp) => ({ doctorKey: doctorKeyOf(camp), doctorCode: lower(camp.doctorCode), doctorCity: lower(camp.city) });
+/** Two doctors can share a name: their codes tell them apart, or the city when a code is missing. */
+const isSameDoctor = (a, b) => (a.doctorCode && b.doctorCode ? a.doctorCode === b.doctorCode : a.doctorCity === b.doctorCity);
+
+/**
+ * For camps still to come: the doctor's latest feedback, when it has 1 or 2 stars. A better answer later clears it.
+ * Everyone on Camp One sees this, so it has the stars but not the comment, which only Admins may read.
+ * @returns {Promise<Map<string, { feedbackId: string, campId: string, campDate: string, what: string, submittedAt: string }>>} by camp id
+ */
+export async function lowRatingsForDoctors(camps) {
+  const open = camps.filter((camp) => !['executed', 'cancelled', 'rejected'].includes(camp.status) && doctorKeyOf(camp));
+  if (!open.length) return new Map();
+  const { data } = await findMany(FEEDBACK, {
+    status: FEEDBACK_STATUS.ANSWERED, doctorKey: { $in: [...new Set(open.map(doctorKeyOf))] },
+  }, { sort: { submittedAt: -1 }, limit: MAX_ROWS, withTotal: false });
+  const found = new Map();
+  for (const camp of open) {
+    const doctor = doctorFields(camp);
+    const last = data.find((row) => row.doctorKey === doctor.doctorKey && row._id !== String(camp._id) && isSameDoctor(row, doctor));
+    if (last && lowRatings(last.ratings).length) {
+      found.set(String(camp._id), {
+        feedbackId: last._id, campId: last.campId, campDate: last.campDate, what: lowStarsText(last.ratings), submittedAt: last.submittedAt,
+      });
+    }
+  }
+  return found;
+}
+
 /** The camp's record, made on first use, with the link to send. */
 export async function openFeedbackRequest(camp, { version, now = new Date() }) {
   const token = mintExecutionToken(16);
@@ -74,8 +111,8 @@ export const settleFeedbackRequest = (id, sent) => updateById(
 );
 
 export const lowRatings = (ratings) => KEYS.filter((key) => ratings?.[key] >= 1 && ratings[key] <= LOW_STARS);
-export const lowRatingText = (ratings) => `Client gave a low rating: ${lowRatings(ratings)
-  .map((key) => `${RATINGS[key]} ${ratings[key]} ${ratings[key] === 1 ? 'star' : 'stars'}`).join(', ')}`;
+const lowStarsText = (ratings) => lowRatings(ratings).map((key) => `${RATINGS[key]} ${ratings[key]} ${ratings[key] === 1 ? 'star' : 'stars'}`).join(', ');
+export const lowRatingText = (ratings) => `Client gave a low rating: ${lowStarsText(ratings)}`;
 
 // ── The public form ─────────────────────────────────────────────────────────
 
@@ -126,7 +163,7 @@ export async function submitFeedback(token, body, now = new Date()) {
   if (row.status === FEEDBACK_STATUS.ANSWERED) throw answered();
   const answer = readAnswer(body);
   const saved = await transition(FEEDBACK, { _id: row._id, status: { $in: ANSWERABLE } }, {
-    set: { ...answer, status: FEEDBACK_STATUS.ANSWERED, submittedAt: now.toISOString() },
+    set: { ...answer, ...doctorFields(camp), status: FEEDBACK_STATUS.ANSWERED, submittedAt: now.toISOString() },
   });
   if (!saved) throw answered();
   return { row: saved, camp, view: publicView(saved, camp) };
@@ -185,22 +222,33 @@ function groupAverages(rows, keyOf, nameOf) {
 }
 
 /**
- * Averages by HCW, client and programme, and every answer, for camps in the date range.
- * `visible` gets camp ids and returns the ids this person may see; `liveNames` updates client names in place.
+ * The requests for camps in the date range, and the clients they are for.
+ * `visible` gets camp ids and returns those this person may see, as a Map of id to camp; `liveNames` updates client names in place.
  */
-export async function feedbackResults({ dateFrom = '', dateTo = '', visible, liveNames = async () => {} }) {
+async function requestsFor({ dateFrom = '', dateTo = '', client = '', visible, liveNames = async () => {} }) {
   const campDate = { ...(dateFrom ? { $gte: dateFrom } : {}), ...(dateTo ? { $lte: dateTo } : {}) };
   const { data } = await findMany(FEEDBACK, {
     status: { $in: [...ANSWERABLE, FEEDBACK_STATUS.ANSWERED] }, ...(Object.keys(campDate).length ? { campDate } : {}),
   }, { sort: { campDate: -1 }, limit: MAX_ROWS + 1, withTotal: false });
   // Never show averages that silently leave camps out.
   if (data.length > MAX_ROWS) throw new AppError(`More than ${MAX_ROWS.toLocaleString('en-IN')} camps. Choose a shorter date range.`, 400, 'TOO_MANY');
-  const allowed = data.length ? await visible(data.map((row) => row._id)) : new Set();
-  const rows = data.filter((row) => allowed.has(row._id));
-  await liveNames(rows);
+  const camps = data.length ? await visible(data.map((row) => row._id)) : new Map();
+  const mine = data.filter((row) => camps.has(row._id));
+  await liveNames(mine);
+  return {
+    camps,
+    clients: [...new Set(mine.map((row) => row.clientName).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    rows: client ? mine.filter((row) => row.clientName === client) : mine,
+  };
+}
+
+/** Averages by HCW, client and programme, and every answer. */
+export async function feedbackResults(input) {
+  const { rows, clients } = await requestsFor(input);
   const answers = rows.filter((row) => row.status === FEEDBACK_STATUS.ANSWERED);
   const programme = (row) => [row.clientName, row.division, row.method].filter(Boolean).join(' · ');
   return {
+    clients,
     asked: rows.length,
     answered: answers.length,
     averages: averagesOf(answers),
@@ -208,5 +256,29 @@ export async function feedbackResults({ dateFrom = '', dateTo = '', visible, liv
     byClient: groupAverages(answers, (row) => String(row.clientId || row.clientName.toLowerCase()), (row) => row.clientName),
     byProgramme: groupAverages(answers, (row) => [row.clientId || row.clientName, row.division, row.method].join('|').toLowerCase(), programme),
     responses: answers.sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1)).map(staffView),
+  };
+}
+
+const EXPORT_HEADERS = [
+  'Camp ID', 'Camp Date', 'Client', 'Division', 'Method', 'Doctor', 'HCW', 'Contact Person', 'Contact Number', 'Requested On', 'Status',
+  ...Object.values(RATINGS), 'Low Rating', 'Comment', 'Answered By', 'Answered On',
+];
+
+/** One row for each request, answered or not. */
+export async function feedbackExport(input, now = new Date()) {
+  const { rows, camps } = await requestsFor(input);
+  if (!rows.length) throw new AppError('No client feedback for these filters.', 404, 'NOT_FOUND');
+  const statusOf = (row) => {
+    if (row.status === FEEDBACK_STATUS.ANSWERED) return 'Answered';
+    return row.expiresAt > now.toISOString() ? 'Waiting for answer' : 'No answer, link expired';
+  };
+  return {
+    headers: EXPORT_HEADERS,
+    rows: rows.map((row) => [
+      row.campId, formatDate(row.campDate), row.clientName, row.division, row.method, doctorOf(camps.get(row._id)), row.hcwName, row.contactName, row.contactPhone,
+      formatDateTime(row.requestedAt), statusOf(row), ...KEYS.map((key) => row.ratings?.[key] ?? ''),
+      row.ratings ? (lowRatings(row.ratings).length ? 'Yes' : 'No') : '', row.comment || '', row.status === FEEDBACK_STATUS.ANSWERED ? row.responderName || row.contactName : '',
+      row.submittedAt ? formatDateTime(row.submittedAt) : '',
+    ]),
   };
 }

@@ -297,11 +297,11 @@ async function week(backend) {
   // ── Thursday 14 ──
   await until(14, '09:00');
   await assign('noHcw', 'Hari');
-  await until(14, '10:30');
-  await rate('Vikram', 'feedbackSmooth', [5, 5, 4, 5, 5], 'Very good camp');
-  await until(14, '11:00');
+  await until(14, '09:40');
   await submitForm('Bina', 'formPending', '13:30', 35);
   await complete('late');
+  await until(14, '10:30');
+  await rate('Vikram', 'feedbackSmooth', [5, 5, 4, 5, 5], 'Very good camp');
   await until(14, '12:00');
   await rate('Neha', 'feedbackLate', [2, 4, 4, 4, 3], 'Came late');
   await until(14, '14:00');
@@ -338,11 +338,11 @@ const WEEK = {
   '13 15:40': ['Bina button', 'Bina reply:asked', 'Priya waiting'],
   '13 15:45': ['Priya problemCamp (replaced)'],
   '13 17:15': ['Priya confirmFeedback (two-pm)'],
+  '14 09:00': ['Priya notCompleted'],
   '14 09:05': ['Harsh hcwAssigned (noHcw)', 'Hari campAssigned (noHcw)'],
   '14 09:20': ['Harsh hcwDetails (noHcw)'],
-  '14 10:00': ['Priya formMissing (late)', 'Vikram feedbackSmooth (smooth)', 'Rohan feedbackProblem (replaced)', 'Farah feedbackSmooth (two-am)'],
-  '14 11:05': ['Neha feedbackLate (late)'],
-  '14 12:00': ['Farah feedbackNeutral (two-pm)', 'Priya lowRating (late)'],
+  '14 10:00': ['Neha feedbackLate (late)', 'Vikram feedbackSmooth (smooth)', 'Rohan feedbackProblem (replaced)', 'Farah feedbackSmooth (two-am)'],
+  '14 12:00': ['Farah feedbackNeutral (two-pm)', 'Priya urgentAlert (late)', 'Priya lowRating (late)', 'Boss urgentAlert (late)', 'Boss lowRating (late)'],
   '14 14:00': ['Hari text', 'Priya urgentAlert (noHcw)', 'Hari reply:cannotAttend', 'Priya cannotAttend (noHcw)'],
   '14 14:15': ['Boss urgentAlert (noHcw)', 'Boss backoutUnsettled (noHcw)'],
   '14 16:15': ['Priya urgentAlert (noHcw)', 'Priya cancelledAfterStart (noHcw)'],
@@ -361,7 +361,8 @@ test('a made-up week: every message, alert and reply', { timeout: 600_000 }, (t)
   const kinds = new Set(log.map((e) => e.kind));
   // The larger combined messages are in campOneMessages.test.js.
   assert.deepEqual([...Object.keys(CAMP_ONE_TEMPLATES).filter((kind) => !/List[34]$/.test(kind)), 'urgentAlert', ...Object.keys(REPLIES).map((k) => `reply:${k}`), ...Object.keys(COORDINATOR_ALERTS)]
-    .filter((kind) => !kinds.has(kind)), [], 'never happened in this week');
+    // Every form is in by 10 AM the next day this week, and no doctor is booked again; the alert and feedback tests have those.
+    .filter((kind) => !kinds.has(kind)), ['formMissing', 'lowRatedDoctor'], 'never happened in this week');
 
   // Sorted within a moment: the order of camps in one sweep does not matter.
   const got = {};

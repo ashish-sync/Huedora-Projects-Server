@@ -19,6 +19,7 @@ import { backoutText, isBackoutOpen } from './campHcwBackout.js';
 import { resolveCoordinatorStakeholders } from './campOps.coordinatorNotify.js';
 import { isCampExecutedForPayout, isExecutionClosedOut, resolveInTimeSelfieUrl } from './campOps.lifecycle.js';
 import { onlyMessaged } from './campOnePilot.js';
+import { lowRatingsForDoctors } from './campFeedback.js';
 import { CampOpsCamp } from './campOps.model.js';
 import {
   NOT_GIVEN, addDays, campDay, campStartMs, campTiming, contactOf, doctorOf, firstPhone, greetingParams, longDate, messageBody, oneLine,
@@ -54,7 +55,8 @@ export const COORDINATOR_ALERTS = Object.freeze({
   cancelledAfterStart: { what: 'Camp cancelled after its start time', action: 'Phone the contact person and the HCW. No WhatsApp message is sent to them.', urgent: true },
   confirmFeedback: { what: 'Confirm how this camp went', action: 'Open the camp and choose No problem or Had a problem by 12 noon on the day after the camp. The client’s feedback message depends on it.' },
   problemCamp: { what: 'This camp did not go as planned', action: 'Call the contact person now. They get an apology and a feedback request on the day after the camp.' },
-  lowRating: { what: 'Client gave a low rating', action: 'Call the client. The full feedback is on the camp.' },
+  lowRatedDoctor: { what: 'This doctor’s last camp got a low rating', action: 'Choose the HCW with care, and call the doctor before the camp.' },
+  lowRating: { what: 'Client gave a low rating', action: 'Call the client and put it right.', urgent: true, withManagers: true },
 });
 
 const SOURCE_MODULE = 'camp-one';
@@ -79,10 +81,12 @@ const ESCALATE_UNTIL_MS = 2 * HOUR;
 const NO_HCW_FROM = 11 * 60 + 30;
 const DAY = { from: 6 * 60, until: 22 * 60 };
 const FORM_FROM = 10 * 60;
+/** Camps marked complete by 10 AM the next day are asked for feedback. */
+const NOT_COMPLETED = { from: 9 * 60, until: 10 * 60 };
 const MAX_CAMPS = 2000;
 
 const SELECT = [
-  'campId', 'clientId', 'clientName', 'doctorName', 'campDate', 'campDateUnconfirmed', 'startTime', 'startTimeMissing', 'endTime', 'campAddress', 'hospitalName', 'clinicName',
+  'campId', 'clientId', 'clientName', 'doctorName', 'doctorCode', 'city', 'campDate', 'campDateUnconfirmed', 'startTime', 'startTimeMissing', 'endTime', 'campAddress', 'hospitalName', 'clinicName',
   'fieldPersonPhone', 'contactPersons', 'status', 'executionStatus', 'executorFormStatus', 'inTime', 'inTimeSelfieUrl', 'executionDocuments',
   'hcwContactId', 'hcwName', 'hcwContact', 'hcwAssignmentHistory', 'hcwBackout', 'cancelledAt', 'closedAt', 'closureSubReason', 'createdAt', 'updatedAt',
 ].join(' ');
@@ -172,10 +176,12 @@ export function dueCoordinatorAlerts(camp, now = new Date()) {
   return out;
 }
 
-/** `toManagers`: the coordinators' reporting managers. Admins when there is nobody else. */
-async function recipientsFor(camp, toManagers = false) {
+/** `toManagers`: only the coordinators' reporting managers; `withManagers`: both. Admins when there is nobody else. */
+async function recipientsFor(camp, { toManagers = false, withManagers = false } = {}) {
   const { coordinators, managers } = await resolveCoordinatorStakeholders(camp.clientId);
-  const people = toManagers ? managers : coordinators;
+  const people = withManagers
+    ? [...new Map([...coordinators, ...managers].map((user) => [String(user._id), user])).values()]
+    : (toManagers ? managers : coordinators);
   if (people.length) return people;
   return (await User.find({ isDeleted: false, isActive: true })).filter((user) => isCampAdmin(user));
 }
@@ -190,7 +196,7 @@ export async function sendCoordinatorAlert({ camp, event, what, ref = '', now = 
   const happened = oneLine(what || alert.what);
   const campRef = String(camp._id);
   const eventKey = ['coordinator', event, campRef, ref].join('|');
-  const recipients = await recipientsFor(camp, alert.toManagers);
+  const recipients = await recipientsFor(camp, alert);
   const result = { notified: 0, queued: 0, blocked: 0, noPhone: 0 };
 
   const told = new Set((await Notification.find({ type: COORDINATOR_ALERT_TYPE, entityId: camp._id }))
@@ -251,6 +257,60 @@ export async function sendCoordinatorAlert({ camp, event, what, ref = '', now = 
   return result;
 }
 
+/** 9 AM: one alert for each coordinator, with how many of their camps from yesterday are not marked complete. */
+async function alertNotCompleted(camps, now) {
+  const minutes = istMinutesOfDay(now);
+  if (minutes < NOT_COMPLETED.from || minutes >= NOT_COMPLETED.until) return 0;
+  const day = addDays(istTodayIso(now), -1);
+  const open = camps.filter((camp) => campDay(camp) === day && !camp.campDateUnconfirmed
+    && !['executed', 'cancelled', 'rejected'].includes(camp.status) && !isExecutionClosedOut(camp.executionStatus));
+  const perUser = new Map();
+  const peopleOf = new Map();
+  for (const camp of open) {
+    const client = String(camp.clientId || '');
+    if (!peopleOf.has(client)) peopleOf.set(client, await recipientsFor(camp));
+    for (const user of peopleOf.get(client)) {
+      const id = String(user._id);
+      perUser.set(id, [...(perUser.get(id) || []), camp]);
+    }
+  }
+  if (!perUser.size) return 0;
+  const eventKey = `coordinator|notCompleted|${day}`;
+  const told = new Set((await Notification.find({ type: COORDINATOR_ALERT_TYPE, createdAt: { $gte: new Date(now.getTime() - 2 * HOUR).toISOString() } }))
+    .filter((row) => row.meta?.eventKey === eventKey).map((row) => String(row.userId)));
+  let notified = 0;
+  for (const [userId, list] of perUser) {
+    if (told.has(userId)) continue;
+    const ids = list.map((camp) => oneLine(camp.campId)).filter(Boolean);
+    const more = ids.length > 5 ? ` and ${ids.length - 5} more` : '';
+    await notifyUser(userId, {
+      type: COORDINATOR_ALERT_TYPE,
+      title: list.length === 1 ? '1 camp from yesterday is not marked complete' : `${list.length} camps from yesterday are not marked complete`,
+      body: `Mark ${list.length === 1 ? 'it' : 'them'} complete by 10 AM so the client is asked for feedback. ${ids.slice(0, 5).join(', ')}${more}`.trim(),
+      priority: NOTIFICATION_PRIORITIES.IMPORTANT,
+      module: 'camp',
+      group: false,
+      meta: { eventKey, event: 'notCompleted', deepLinkHint: 'camp_manage', campDate: day },
+    });
+    notified += 1;
+  }
+  return notified;
+}
+
+/** Camps just booked for a doctor whose latest feedback was low, or whose low feedback just came in. */
+async function lowRatedDoctorAlerts(camps, now) {
+  const minutes = istMinutesOfDay(now);
+  if (minutes < DAY.from || minutes >= DAY.until) return [];
+  const upcoming = camps.filter((camp) => {
+    const start = campStartMs(camp);
+    return start == null ? campDay(camp) >= istTodayIso(now) : start > now.getTime();
+  });
+  const low = await lowRatingsForDoctors(upcoming);
+  return upcoming.map((camp) => ({ camp, last: low.get(String(camp._id)) }))
+    .filter(({ camp, last }) => last && (isFresh(camp.createdAt, now) || isFresh(last.submittedAt, now)))
+    .map(({ camp, last }) => ({ camp, event: 'lowRatedDoctor', what: `Doctor’s last camp ${last.campId} got a low rating: ${last.what}`, ref: last.feedbackId }));
+}
+
 let running = false;
 
 /** @param {{ now?: Date, enabled?: boolean }} [opts] */
@@ -268,17 +328,26 @@ export async function runCoordinatorAlertSweep({ now = new Date(), enabled = env
       ...await find({ updatedAt: { $gte: since } }),
     ];
     const result = { notified: 0, queued: 0, blocked: 0, noPhone: 0, failed: 0 };
-    for (const camp of onlyMessaged([...new Map(camps.map((c) => [String(c._id), c])).values()])) {
-      for (const due of dueCoordinatorAlerts(camp, now)) {
-        try {
-          const sent = await sendCoordinatorAlert({ camp, now, ...due });
-          for (const key of Object.keys(sent)) result[key] += sent[key];
-        } catch (err) {
-          result.failed += 1;
-          console.error(`[coordinator-alerts] ${due.event} for ${camp.campId || camp._id} not sent:`, err?.code || err?.message);
-        }
+    const mine = onlyMessaged([...new Map(camps.map((c) => [String(c._id), c])).values()]);
+    // One failing never stops the others.
+    const attempt = async (what, work) => {
+      try {
+        return await work();
+      } catch (err) {
+        result.failed += 1;
+        console.error(`[coordinator-alerts] ${what} not sent:`, err?.code || err?.message);
+        return null;
       }
+    };
+    const due = [
+      ...mine.flatMap((camp) => dueCoordinatorAlerts(camp, now).map((alert) => ({ camp, ...alert }))),
+      ...(await attempt('low rated doctors', () => lowRatedDoctorAlerts(mine, now)) || []),
+    ];
+    for (const alert of due) {
+      const sent = await attempt(`${alert.event} for ${alert.camp.campId || alert.camp._id}`, () => sendCoordinatorAlert({ now, ...alert }));
+      for (const key of Object.keys(sent || {})) result[key] += sent[key];
     }
+    result.notified += await attempt('camps not marked complete', () => alertNotCompleted(mine, now)) || 0;
     return result;
   } finally {
     running = false;

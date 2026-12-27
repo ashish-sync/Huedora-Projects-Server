@@ -333,7 +333,7 @@ test('Admins see and download every doctor consent: name, number, state and date
   await askDoctor({ mobile: '9812345679' });
 
   await signIn('User');
-  for (const url of ['/camp-ops/doctor-consents', '/camp-ops/doctor-consents/export']) assert.equal((await call('GET', url)).status, 403);
+  for (const url of ['/camp-ops/doctor-consents', '/camp-ops/doctor-consents/export', '/camp-ops/feedback', '/camp-ops/feedback/export', '/camp-ops/camps/any/feedback']) assert.equal((await call('GET', url)).status, 403);
   await signIn('Admin');
   const { data } = (await call('GET', '/camp-ops/doctor-consents')).body;
   assert.equal(data.length, 2, 'one row per consent given: not reuses, not links still waiting');

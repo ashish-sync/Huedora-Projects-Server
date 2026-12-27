@@ -48,12 +48,14 @@ Code: `campOneReplies.js`, and `campHcwBackout.js` for "I can't come". They run 
 
 Code: `campFeedbackMessages.js` (which version, and when), `campFeedback.js` (the answers), `campFeedback.routes.js` (the public form at `/f/:token`).
 
-- Goes at 10 am IST on the day after the camp, once the camp is marked complete. A camp marked complete later that day is asked about 5 minutes after, until 8 pm. After that day no request goes. Camps completed before this was built, and imported ones, are never asked about.
+- Goes from 10 am IST on the day after the camp, for camps marked complete by then. A camp marked complete later is not asked about. Camps completed before this was built, and imported ones, are never asked about.
 - One request for each camp, also when one contact person had several.
 - When a problem was recorded, the coordinator is alerted 5 minutes after Mark Complete, so they can call before the request goes.
 - The coordinator is asked to choose "No problem" or "Had a problem" on the camp when it is Non-Chargeable or Partial, or the HCW left more than 30 minutes early, and no escalation is recorded. At 12 noon on the day after the camp the message goes without their answer.
-- The link works for 7 days and takes one answer. Any 1 or 2 stars alerts the coordinator in Tylo One.
-- Answers show on the camp, and as averages in Camp One, Client Feedback.
+- The link works for 7 days and takes one answer. Any 1 or 2 stars alerts the coordinator and their reporting manager, in Tylo One and on WhatsApp, between 8 am and 9 pm.
+- At 9 am each coordinator gets one alert in Tylo One with how many of their camps from yesterday are not marked complete.
+- When a doctor's latest feedback has any 1 or 2 stars, their camps still to come are marked in the list and on the camp, and the coordinator is alerted. A better answer later clears it. Doctors are matched within one client by name and legacy code, or by name and city when a code is missing.
+- Answers show on the camp, and in Camp One, Client Feedback, with an Excel download. Admin and Super Admin only.
 
 ## Switching on
 
