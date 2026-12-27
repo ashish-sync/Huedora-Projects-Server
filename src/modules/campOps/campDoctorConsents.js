@@ -53,9 +53,10 @@ export async function doctorConsentList() {
     }));
 }
 
-export async function doctorConsentExport() {
-  const rows = await doctorConsentList();
-  if (!rows.length) throw new AppError('No doctor consents yet', 404, 'NOT_FOUND');
+/** `ids` keeps only those consents. */
+export async function doctorConsentExport(ids = null) {
+  const rows = (await doctorConsentList()).filter((row) => !ids || ids.includes(row.id));
+  if (!rows.length) throw new AppError(ids ? 'These consents are no longer in the list. Refresh the page.' : 'No doctor consents yet', 404, 'NOT_FOUND');
   return {
     headers: HEADERS,
     rows: rows.map((row) => [

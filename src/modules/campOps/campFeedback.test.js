@@ -15,7 +15,7 @@ import { env } from '../../config/env.js';
 import { errorHandler } from '../../middleware/error.js';
 import campFeedbackRoutes from './campFeedback.routes.js';
 import { runCoordinatorAlertSweep } from './campCoordinatorAlerts.js';
-import { feedbackExport, feedbackForCamp, feedbackResults, lowRatingsForDoctors, openFeedbackForm, submitFeedback } from './campFeedback.js';
+import { evaluateRating, feedbackExport, feedbackForCamp, feedbackResults, lowRatingsForDoctors, openFeedbackForm, submitFeedback } from './campFeedback.js';
 import { dueFeedback, feedbackVersion, isFeedbackCheckOpen, runCampFeedbackSweep, saveFeedbackCheck, unclearReason } from './campFeedbackMessages.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
 import { lateMinutes, leftEarlyMinutes } from './campOutcome.js';
@@ -267,6 +267,24 @@ test('averages cover only the camps this person may see', (t) => bothBackends(t,
   assert.equal(cell('CMP-0', 'Low Rating'), 'No');
   assert.equal((await feedbackExport({ client: 'Sun', visible })).rows.length, 1);
   await assert.rejects(feedbackExport({ dateFrom: '2027-01-16', visible }), { code: 'NOT_FOUND' });
+  const by = { id: 'u1', name: 'Admin One' };
+  const refused = (id, body) => assert.rejects(evaluateRating(id, body, by), (err) => [400, 404].includes(err.statusCode ?? err.status));
+  await refused(ids[1], { rating: 'punctuality', result: 'valid' }); // 5 stars
+  await refused(ids[1], { rating: 'overall', result: 'notValid', note: ' ' });
+  await refused(ids[1], { rating: 'overall', result: 'constructor' });
+  await refused(ids[1], { rating: '__proto__', result: 'valid' });
+  await refused(ids[2], { rating: 'overall', result: 'valid' }); // not answered
+  const { feedback } = await evaluateRating(ids[1], { rating: 'overall', result: 'notValid', note: 'HCW reached early' }, by);
+  assert.deepEqual([feedback.ratings.overall, feedback.evaluations.overall.result, feedback.evaluations.overall.byName], [1, 'notValid', 'Admin One']);
+  const after = await feedbackResults({ visible });
+  assert.equal(after.averages.overall, 2.5, 'averages keep the client’s stars');
+  assert.deepEqual(after.responses.find((r) => r.id === ids[1]).arrival, { startTime: '10:30', inTime: '10:30', minutes: 0 });
+  assert.equal((await feedbackExport({ ids: [ids[1]], visible })).rows[0].at(-1), 'Overall experience: Not valid (HCW reached early)');
+  assert.ok(!(await evaluateRating(ids[1], { rating: 'overall', result: '' }, by)).feedback.evaluations.overall);
+
+  assert.deepEqual((await feedbackResults({ search: 'meena', visible })).responses.map((r) => r.id), [ids[1]]);
+  assert.equal((await feedbackResults({ search: 'RAO', visible })).asked, 3, 'the doctor’s name too');
+  assert.deepEqual((await feedbackExport({ ids: [ids[0]], visible })).rows.map((r) => r[0]), ['CMP-0']);
 }));
 
 test('over the web: the answer is saved and the coordinator alerted at once', (t) => bothBackends(t, 'route', async (backend) => {

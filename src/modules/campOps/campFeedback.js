@@ -10,6 +10,7 @@ import { hashExecutionToken, mintExecutionToken, sealExecutionToken, unsealExecu
 import { normalizeDoctorName } from './campDuplicate.js';
 import { campDay, contactOf, doctorOf, longDate, oneLine } from './campMessageLayout.js';
 import { CampOpsCamp } from './campOps.model.js';
+import { arrivalMinutes } from './campOutcome.js';
 
 export const FEEDBACK = 'camp_ops_feedback';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -17,6 +18,10 @@ const LINK_DAYS = 7;
 const COMMENT_MAX = 1000;
 const NAME_MAX = 100;
 const LOW_STARS = 2;
+/** Admins may say whether a rating below this was fair. */
+const EVALUATE_BELOW = 4;
+const EVALUATION_TEXT = { valid: 'Valid', notValid: 'Not valid' };
+const EVALUATION_NOTE_MAX = 500;
 const MAX_ROWS = 5000;
 
 /** sending → open → answered. `notSent`: WhatsApp refused it. `skipped`: the person was asked about a later camp. */
@@ -198,12 +203,40 @@ const staffView = (row) => ({
   ratings: row.ratings || null,
   comment: row.comment || '',
   responderName: row.responderName || '',
+  evaluations: row.evaluations || {},
 });
 
 export async function feedbackForCamp(campRefId) {
   const row = await findById(FEEDBACK, campRefId);
   return row ? staffView(row) : null;
 }
+
+/**
+ * An Admin's view on one rating below 4: valid, not valid, or '' to remove it. The client's stars never change,
+ * and neither do the averages.
+ */
+export async function evaluateRating(campRefId, { rating, result, note }, by, now = new Date()) {
+  const invalid = (message) => new AppError(message, 400, 'VALIDATION_ERROR');
+  if (!KEYS.includes(rating)) throw invalid('Choose a rating to evaluate');
+  if (result !== '' && !Object.hasOwn(EVALUATION_TEXT, String(result))) throw invalid('Choose Valid or Not valid');
+  const reason = typeof note === 'string' ? note.replace(/[^\P{C}\n]/gu, '').trim() : '';
+  if (reason.length > EVALUATION_NOTE_MAX) throw invalid(`Please keep the reason under ${EVALUATION_NOTE_MAX} characters.`);
+  if (result === 'notValid' && !reason) throw invalid('Please say why this rating is not valid.');
+  const row = await findById(FEEDBACK, campRefId);
+  if (row?.status !== FEEDBACK_STATUS.ANSWERED) throw new AppError('There is no answer for this camp yet.', 404, 'NOT_FOUND');
+  if (!(row.ratings[rating] < EVALUATE_BELOW)) throw invalid('Only ratings below 4 can be evaluated');
+  const saved = await updateById(FEEDBACK, campRefId, {
+    set: { [`evaluations.${rating}`]: result ? { result, note: reason, byId: by.id, byName: by.name, at: now.toISOString() } : null },
+  });
+  return { before: row.evaluations?.[rating] || null, feedback: staffView(saved) };
+}
+
+const evaluationText = (row) => KEYS.filter((key) => row.evaluations?.[key]).map((key) => {
+  const { result, note } = row.evaluations[key];
+  return `${RATINGS[key]}: ${EVALUATION_TEXT[result]}${note ? ` (${note})` : ''}`;
+}).join('; ');
+
+const arrivalOf = (camp) => ({ startTime: camp?.startTimeMissing ? '' : camp?.startTime || '', inTime: camp?.inTime || '', minutes: camp ? arrivalMinutes(camp) : null });
 
 function averagesOf(rows) {
   return Object.fromEntries(KEYS.map((key) => [key, rows.length
@@ -222,10 +255,10 @@ function groupAverages(rows, keyOf, nameOf) {
 }
 
 /**
- * The requests for camps in the date range, and the clients they are for.
+ * The requests for camps in the date range, and the clients they are for. `search` looks in names and the Camp ID; `ids` keeps only those camps.
  * `visible` gets camp ids and returns those this person may see, as a Map of id to camp; `liveNames` updates client names in place.
  */
-async function requestsFor({ dateFrom = '', dateTo = '', client = '', visible, liveNames = async () => {} }) {
+async function requestsFor({ dateFrom = '', dateTo = '', client = '', search = '', ids = null, visible, liveNames = async () => {} }) {
   const campDate = { ...(dateFrom ? { $gte: dateFrom } : {}), ...(dateTo ? { $lte: dateTo } : {}) };
   const { data } = await findMany(FEEDBACK, {
     status: { $in: [...ANSWERABLE, FEEDBACK_STATUS.ANSWERED] }, ...(Object.keys(campDate).length ? { campDate } : {}),
@@ -235,16 +268,19 @@ async function requestsFor({ dateFrom = '', dateTo = '', client = '', visible, l
   const camps = data.length ? await visible(data.map((row) => row._id)) : new Map();
   const mine = data.filter((row) => camps.has(row._id));
   await liveNames(mine);
+  const wanted = search.toLowerCase();
   return {
     camps,
     clients: [...new Set(mine.map((row) => row.clientName).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
-    rows: client ? mine.filter((row) => row.clientName === client) : mine,
+    rows: mine.filter((row) => (!client || row.clientName === client) && (!ids || ids.includes(String(row._id)))
+      && (!wanted || [row.campId, row.clientName, row.division, row.method, row.hcwName, row.contactName, doctorOf(camps.get(row._id))]
+        .some((text) => String(text || '').toLowerCase().includes(wanted)))),
   };
 }
 
 /** Averages by HCW, client and programme, and every answer. */
 export async function feedbackResults(input) {
-  const { rows, clients } = await requestsFor(input);
+  const { rows, clients, camps } = await requestsFor(input);
   const answers = rows.filter((row) => row.status === FEEDBACK_STATUS.ANSWERED);
   const programme = (row) => [row.clientName, row.division, row.method].filter(Boolean).join(' · ');
   return {
@@ -255,13 +291,13 @@ export async function feedbackResults(input) {
     byHcw: groupAverages(answers, (row) => String(row.hcwContactId || row.hcwName.toLowerCase()), (row) => row.hcwName || 'Name not recorded'),
     byClient: groupAverages(answers, (row) => String(row.clientId || row.clientName.toLowerCase()), (row) => row.clientName),
     byProgramme: groupAverages(answers, (row) => [row.clientId || row.clientName, row.division, row.method].join('|').toLowerCase(), programme),
-    responses: answers.sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1)).map(staffView),
+    responses: answers.sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1)).map((row) => ({ ...staffView(row), arrival: arrivalOf(camps.get(row._id)) })),
   };
 }
 
 const EXPORT_HEADERS = [
   'Camp ID', 'Camp Date', 'Client', 'Division', 'Method', 'Doctor', 'HCW', 'Contact Person', 'Contact Number', 'Requested On', 'Status',
-  ...Object.values(RATINGS), 'Low Rating', 'Comment', 'Answered By', 'Answered On',
+  ...Object.values(RATINGS), 'Low Rating', 'Comment', 'Answered By', 'Answered On', 'Evaluation',
 ];
 
 /** One row for each request, answered or not. */
@@ -278,7 +314,7 @@ export async function feedbackExport(input, now = new Date()) {
       row.campId, formatDate(row.campDate), row.clientName, row.division, row.method, doctorOf(camps.get(row._id)), row.hcwName, row.contactName, row.contactPhone,
       formatDateTime(row.requestedAt), statusOf(row), ...KEYS.map((key) => row.ratings?.[key] ?? ''),
       row.ratings ? (lowRatings(row.ratings).length ? 'Yes' : 'No') : '', row.comment || '', row.status === FEEDBACK_STATUS.ANSWERED ? row.responderName || row.contactName : '',
-      row.submittedAt ? formatDateTime(row.submittedAt) : '',
+      row.submittedAt ? formatDateTime(row.submittedAt) : '', evaluationText(row),
     ]),
   };
 }

@@ -16,7 +16,7 @@ import { installRecordChangeTracking, setRecordTrackingForTests } from '../audit
 import { requestContextMiddleware } from '../../utils/requestContext.js';
 import { FormMaster } from '../forms/form.model.js';
 import { User } from '../users/user.model.js';
-import { findMany } from '../whatsapp/whatsapp.atomic.js';
+import { findMany, insertIfAbsent } from '../whatsapp/whatsapp.atomic.js';
 import { updateSettings } from '../whatsapp/whatsapp.model.js';
 import { CampOpsCamp, CampOpsCampPatient, CampOpsClient, CampOpsClientMaster, CampOpsConsent } from './campOps.model.js';
 import { createOrRefreshExecutionInvite } from './campExecute.service.js';
@@ -348,9 +348,32 @@ test('Admins see and download every doctor consent: name, number, state and date
   const [head, ...rows] = XLSX.utils.sheet_to_json(XLSX.read(Buffer.from(await res.arrayBuffer())).Sheets['Doctor Consents'], { header: 1 });
   assert.deepEqual(head.slice(0, 4), ['Doctor Name', 'Contact Number', 'State', 'Date of Consent']);
   assert.ok(rows.some((row) => row[0] === 'Rao' && String(row[1]) === '9812345670' && row[2] === 'Maharashtra' && row[5] === 'Bone Health' && row[6] === 'BMD'));
+  const post = (url, ids) => fetch(`${base}${url}`, { method: 'POST', headers: { authorization: `Bearer ${staff}`, 'content-type': 'application/json' }, body: JSON.stringify({ ids }) });
+  const ticked = await post('/camp-ops/doctor-consents/export', [paper.id]);
+  const only = XLSX.utils.sheet_to_json(XLSX.read(Buffer.from(await ticked.arrayBuffer())).Sheets['Doctor Consents'], { header: 1 });
+  assert.deepEqual(only.slice(1).map((row) => row[0]), ['Mehta']);
+  for (const url of ['/camp-ops/doctor-consents/export', '/camp-ops/feedback/export']) {
+    assert.equal((await post(url, [])).status, 400);
+    assert.equal((await post(url, [{ $ne: 1 }])).status, 400);
+    await signIn('User');
+    assert.equal((await post(url, [paper.id])).status, 403);
+    await signIn('Admin');
+  }
+  await signIn('User');
+  assert.equal((await call('POST', '/camp-ops/camps/any/feedback/evaluation', { rating: 'overall', result: 'valid' })).status, 403);
+  await signIn('Admin');
+  const answered = { punctuality: 3, behaviour: 5, knowledge: 5, equipment: 5, overall: 5 };
+  await insertIfAbsent('camp_ops_feedback', { _id: String(camp._id), status: 'answered', campId: 'CMP-F', clientName: 'Demo Pharma', hcwName: 'Asha', campDate: '2027-01-15', ratings: answered });
+  const evaluate = (body) => call('POST', `/camp-ops/camps/${camp._id}/feedback/evaluation`, body);
+  assert.equal((await evaluate({ rating: 'punctuality', result: 'notValid' })).status, 400, 'needs a reason');
+  assert.equal((await evaluate({ rating: 'overall', result: 'valid' })).status, 400, 'only below 4');
+  const saved = await evaluate({ rating: 'punctuality', result: 'notValid', note: 'Reached early' });
+  assert.deepEqual([saved.status, saved.body.data.ratings, saved.body.data.evaluations.punctuality.result], [200, answered, 'notValid'], JSON.stringify(saved.body));
+  const listed = (await call('GET', '/camp-ops/feedback')).body.data.responses.find((row) => row.campId === 'CMP-F');
+  assert.equal(listed.evaluations.punctuality.note, 'Reached early');
   await flushAuditQueue();
   const log = JSON.stringify(await AuditLog.find({}));
-  assert.ok(log.includes('doctor_consents_view') && log.includes('doctor_consents_export'));
+  assert.ok(log.includes('doctor_consents_view') && log.includes('doctor_consents_export') && log.includes('feedback_evaluate'));
   assert.ok(!log.includes('9812345670'));
 });
 

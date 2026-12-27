@@ -241,7 +241,7 @@ import { assertHistoricalCampDatesAllowed, assertRequestDateNotFuture, localToda
 import { istTodayIso } from './istTime.js';
 import { attachClientCodesToMonitoringCamps, buildMonitoringPayload } from './campOps.monitoring.js';
 import { MONITORING_EXPORT_HEADERS, monitoringExportRow } from './campOps.monitoringExport.js';
-import { MAX_CAMP_EXPORT_ROWS } from '../../utils/spreadsheetLimits.js';
+import { MAX_CAMP_EXPORT_ROWS, MAX_EXPORT_ROWS } from '../../utils/spreadsheetLimits.js';
 import {
   buildCampMonitoringDigest,
   runCampMonitoringDigest,
@@ -307,7 +307,7 @@ import {
   RESCHEDULE_CLEAR_KEYS,
 } from './campAccountability.js';
 import { isBackoutOpen, settleBackout } from './campHcwBackout.js';
-import { feedbackExport, feedbackForCamp, feedbackResults, lowRatingsForDoctors } from './campFeedback.js';
+import { evaluateRating, feedbackExport, feedbackForCamp, feedbackResults, lowRatingsForDoctors } from './campFeedback.js';
 import { isMessagedCamp } from './campOnePilot.js';
 import { isFeedbackCheckOpen, saveFeedbackCheck, unclearReason } from './campFeedbackMessages.js';
 import { env } from '../../config/env.js';
@@ -2680,12 +2680,24 @@ router.get('/doctor-consents', requireDoctorConsents, asyncHandler(async (req, r
   res.json({ data: rows });
 }));
 
-router.get('/doctor-consents/export', requireDoctorConsents, asyncHandler(async (req, res) => {
-  const { headers, rows } = await doctorConsentExport();
+/** The rows ticked or found on screen, sent as a POST; null for everything. */
+function exportIds(req) {
+  const ids = req.body?.ids;
+  if (ids == null) return null;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_EXPORT_ROWS || ids.some((id) => typeof id !== 'string')) {
+    throw new AppError('Choose the rows to export', 400, 'VALIDATION_ERROR');
+  }
+  return ids;
+}
+
+const exportDoctorConsents = asyncHandler(async (req, res) => {
+  const { headers, rows } = await doctorConsentExport(exportIds(req));
   await audit(req, 'camp_ops.doctor_consents_export', 'camp_ops_consent', null, null, { consents: rows.length });
   res.set('Cache-Control', 'no-store');
   sendExcel(res, 'Doctor_Consents.xlsx', headers, rows, { sheetName: 'Doctor Consents' });
-}));
+});
+router.get('/doctor-consents/export', requireDoctorConsents, exportDoctorConsents);
+router.post('/doctor-consents/export', requireDoctorConsents, exportDoctorConsents);
 
 /** The doctor told the camp team to stop their yearly consent. */
 router.post(
@@ -3506,15 +3518,24 @@ router.get('/camps/:id/feedback', requireFeedback, asyncHandler(async (req, res)
   res.json({ data: await feedbackForCamp(String(camp._id)) });
 }));
 
+/** Whether a rating below 4 was fair. The client's stars stay as given. */
+router.post('/camps/:id/feedback/evaluation', requireFeedback, asyncHandler(async (req, res) => {
+  const camp = await loadCampForUser(req, req.params.id);
+  const { rating, result, note } = req.body || {};
+  const { before, feedback } = await evaluateRating(String(camp._id), { rating, result, note }, { id: actor(req).id, name: trimStr(req.user?.fullName) || actor(req).email });
+  await audit(req, 'camp_ops.feedback_evaluate', 'camp_ops_camp', camp._id, { rating, evaluation: before }, { rating, evaluation: feedback.evaluations[rating] || null });
+  res.json({ data: feedback });
+}));
+
 /** The filters on Client Feedback, for the camps this person may see. */
 function feedbackInput(req) {
-  const [dateFrom, dateTo, client] = ['dateFrom', 'dateTo', 'client'].map((key) => trimStr(req.query[key]));
+  const [dateFrom, dateTo, client, search] = ['dateFrom', 'dateTo', 'client', 'search'].map((key) => trimStr(req.query[key]));
   if ([dateFrom, dateTo].some((day) => day && !/^\d{4}-\d{2}-\d{2}$/.test(day))) throw new AppError('Choose a valid date', 400, 'VALIDATION_ERROR');
   const visible = async (ids) => {
     const filter = await scopeCampFilter(req, { isDeleted: false, _id: { $in: ids } });
-    return new Map((await CampOpsCamp.find(filter).select('_id doctorName').limit(ids.length)).map((camp) => [String(camp._id), camp]));
+    return new Map((await CampOpsCamp.find(filter).select('_id doctorName startTime startTimeMissing inTime').limit(ids.length)).map((camp) => [String(camp._id), camp]));
   };
-  return { dateFrom, dateTo, client, visible, liveNames: enrichRowsWithLiveClientNames };
+  return { dateFrom, dateTo, client, search, visible, liveNames: enrichRowsWithLiveClientNames };
 }
 
 /** Averages by HCW, client and programme, with every answer. */
@@ -3523,15 +3544,17 @@ router.get('/feedback', requireFeedback, asyncHandler(async (req, res) => {
   res.json({ data: await feedbackResults(feedbackInput(req)) });
 }));
 
-router.get('/feedback/export', requireFeedback, asyncHandler(async (req, res) => {
-  const input = feedbackInput(req);
+const exportFeedback = asyncHandler(async (req, res) => {
+  const input = { ...feedbackInput(req), ids: exportIds(req) };
   const { headers, rows } = await feedbackExport(input);
   await audit(req, 'camp_ops.feedback_export', 'camp_ops_camp', null, null, {
     rows: rows.length, dateFrom: input.dateFrom, dateTo: input.dateTo, client: input.client,
   });
   res.set('Cache-Control', 'no-store');
   sendExcel(res, 'Client_Feedback.xlsx', headers, rows, { sheetName: 'Client Feedback' });
-}));
+});
+router.get('/feedback/export', requireFeedback, exportFeedback);
+router.post('/feedback/export', requireFeedback, exportFeedback);
 
 router.post(
   '/camps/:id/hcw-gap/approve',

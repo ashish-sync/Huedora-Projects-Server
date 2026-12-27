@@ -16,6 +16,10 @@ function minutesBetween(from, to) {
 /** Minutes the HCW arrived after the start; 0 when on time, or when no start or arrival time was given. */
 export const lateMinutes = (camp) => (camp.startTimeMissing ? 0 : Math.max(0, minutesBetween(camp.startTime, camp.inTime)));
 
+/** Minutes the HCW arrived after the start, or minus the minutes before it; null when it is not known. */
+export const arrivalMinutes = (camp) => (camp.startTimeMissing || parseTimeToMinutes(camp.startTime) == null || parseTimeToMinutes(camp.inTime) == null
+  ? null : minutesBetween(camp.startTime, camp.inTime));
+
 /** Minutes the HCW left before the end. Unknown, so 0, when the camp never had a start time. */
 export const leftEarlyMinutes = (camp) => (camp.startTimeMissing ? 0 : Math.max(0, minutesBetween(camp.outTime, resolveCampSchedule(camp).endTime)));
 
