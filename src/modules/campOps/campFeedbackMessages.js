@@ -6,13 +6,13 @@
  * | 7C feedbackProblem | a problem the client would notice was recorded, or the coordinator says there was one |
  * | 7B feedbackLate | the HCW arrived more than 15 minutes late |
  * | 7A feedbackSmooth | neither, with the number of people screened |
- * | feedbackNeutral | no patient count, or the coordinator did not confirm in a day how the camp went |
+ * | feedbackNeutral | no patient count, or the coordinator did not confirm in time how the camp went |
  *
- * 5 minutes after Mark Complete, 9 AM to 8 PM (IST), once per camp. A person gets one request a day, for
- * their latest camp: of several that are due together, the older ones are not asked about.
+ * Once per camp, on the day after the camp and never later: at 10 AM (IST), or 5 minutes after Mark Complete
+ * when that is later in the day, until 8 PM. The night in between gives the coordinator time to call about a problem.
  *
  * When nothing explains why a camp was not fully chargeable, or why the HCW left early, the message waits
- * up to one day for the coordinator to say whether there was a problem (`feedbackCheck` on the camp).
+ * until 12 noon for the coordinator to say whether there was a problem (`feedbackCheck` on the camp).
  */
 import { env } from '../../config/env.js';
 import { setFieldsByIds } from '../../store/persistence.js';
@@ -20,9 +20,9 @@ import { whatsapp } from '../whatsapp/index.js';
 import { findMany } from '../whatsapp/whatsapp.atomic.js';
 import { sendCoordinatorAlert } from './campCoordinatorAlerts.js';
 import {
-  FEEDBACK, FEEDBACK_STATUS, lowRatingText, noteLowAlert, openFeedbackRequest, settleFeedbackRequest, skipFeedbackRequest, unalertedLowAnswers,
+  FEEDBACK, FEEDBACK_STATUS, lowRatingText, noteLowAlert, openFeedbackRequest, settleFeedbackRequest, unalertedLowAnswers,
 } from './campFeedback.js';
-import { campDay, campStartMs, contactOf } from './campMessageLayout.js';
+import { addDays, campDay, contactOf } from './campMessageLayout.js';
 import { SELECT, SETTLE_MS, msOf, paramsFor, sendCampOneMessage, within } from './campOneMessages.js';
 import { onlyMessaged } from './campOnePilot.js';
 import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
@@ -31,13 +31,11 @@ import { normalizeAnyEscalation } from './campOps.lifecycle.js';
 import { CampOpsCamp } from './campOps.model.js';
 import { istMinutesOfDay, istTodayIso } from './istTime.js';
 
-const HOUR = 60 * 60_000;
-const DAY_MS = 24 * HOUR;
 const SWEEP_INTERVAL_MS = 5 * 60_000;
-const HOURS = { from: 9 * 60, until: 20 * 60 };
-const CONFIRM_MS = DAY_MS;
-/** One day to confirm, and up to two for the hours and the one-a-day rule. Nothing older is ever sent. */
-const WINDOW_MS = 3 * DAY_MS;
+const HOURS = { from: 10 * 60, until: 20 * 60 };
+const CONFIRM_UNTIL = 12 * 60;
+/** Covers the camp day and the day after it. */
+const WINDOW_MS = 2 * 24 * 60 * 60_000;
 const LATE_MINUTES = 15;
 const EARLY_MINUTES = 30;
 const MAX_CAMPS = 2000;
@@ -54,9 +52,14 @@ export function unclearReason(camp) {
   return early > EARLY_MINUTES ? `HCW left ${early} minutes early, with no problem recorded` : '';
 }
 
+const feedbackDay = (camp) => addDays(campDay(camp), 1);
+/** Whether the request can still go, today or tomorrow. */
+const isStillAhead = (camp, now) => /^\d{4}-\d{2}-\d{2}$/.test(campDay(camp)) && !camp.campDateUnconfirmed && istTodayIso(now) <= feedbackDay(camp);
+
 /** True while the coordinator's answer still decides the message. */
 export function isFeedbackCheckOpen(camp, now = new Date()) {
-  return isComplete(camp) && !camp.feedbackCheck?.result && Boolean(unclearReason(camp)) && now.getTime() - msOf(camp.markedCompleteAt) < CONFIRM_MS;
+  return isComplete(camp) && !camp.feedbackCheck?.result && Boolean(unclearReason(camp)) && isStillAhead(camp, now)
+    && (istTodayIso(now) < feedbackDay(camp) || istMinutesOfDay(now) < CONFIRM_UNTIL);
 }
 
 /** Which version fits. Pure. */
@@ -72,12 +75,13 @@ export function feedbackVersion(camp) {
   return peopleScreened(camp) > 1 ? 'feedbackSmooth' : 'feedbackNeutral';
 }
 
+const isSettled = (camp, now) => now.getTime() - msOf(camp.markedCompleteAt) >= SETTLE_MS;
+const isFeedbackTime = (camp, now) => isStillAhead(camp, now) && istTodayIso(now) === feedbackDay(camp) && within(HOURS, istMinutesOfDay(now));
+
 /** The version due now, or null. Pure. */
 export function dueFeedback(camp, now = new Date()) {
   if (!isComplete(camp) || isFeedbackCheckOpen(camp, now)) return null;
-  const age = now.getTime() - msOf(camp.markedCompleteAt);
-  if (age < SETTLE_MS || age > WINDOW_MS || !within(HOURS, istMinutesOfDay(now))) return null;
-  return feedbackVersion(camp);
+  return isSettled(camp, now) && isFeedbackTime(camp, now) ? feedbackVersion(camp) : null;
 }
 
 /** The coordinator says whether there was a problem. Only this field, so a colleague saving the camp loses nothing. */
@@ -94,7 +98,6 @@ export async function alertLowRating(row, camp, now = new Date()) {
 }
 
 const plain = (row) => (row?.toObject ? row.toObject() : row);
-const latestFirst = (a, b) => campDay(b).localeCompare(campDay(a)) || (campStartMs(b) ?? 0) - (campStartMs(a) ?? 0) || String(b._id).localeCompare(String(a._id));
 
 let running = false;
 
@@ -127,9 +130,13 @@ export async function runCampFeedbackSweep({ now = new Date(), enabled = env.cam
     if (!camps.length) return result;
 
     for (const camp of camps) {
-      if (!isFeedbackCheckOpen(camp, now) || now.getTime() - msOf(camp.markedCompleteAt) < SETTLE_MS) continue;
-      await attempt('confirm alert', camp, async () => {
-        const { notified } = await sendCoordinatorAlert({ camp, event: 'confirmFeedback', what: unclearReason(camp), ref: camp.markedCompleteAt, now });
+      if (!isComplete(camp) || !isStillAhead(camp, now) || !isSettled(camp, now)) continue;
+      const unclear = isFeedbackCheckOpen(camp, now);
+      if (!unclear && feedbackVersion(camp) !== 'feedbackProblem') continue;
+      await attempt('coordinator alert', camp, async () => {
+        const { notified } = await sendCoordinatorAlert({
+          camp, ref: camp.markedCompleteAt, now, ...(unclear ? { event: 'confirmFeedback', what: unclearReason(camp) } : { event: 'problemCamp' }),
+        });
         result.alerts += notified;
       });
     }
@@ -140,8 +147,7 @@ export async function runCampFeedbackSweep({ now = new Date(), enabled = env.cam
 
     const { data: rows } = await findMany(FEEDBACK, { _id: { $in: camps.map((camp) => String(camp._id)) } }, { limit: null, withTotal: false });
     const rowOf = new Map(rows.map((row) => [row._id, row]));
-    const due = new Map();
-    for (const camp of within(HOURS, istMinutesOfDay(now)) ? camps : []) {
+    for (const camp of camps.filter((c) => isFeedbackTime(c, now))) {
       const row = rowOf.get(String(camp._id));
       const kind = row?.status === FEEDBACK_STATUS.SENDING ? row.version : dueFeedback(camp, now);
       if (!kind || !ready[kind] || (row && row.status !== FEEDBACK_STATUS.SENDING)) continue;
@@ -150,35 +156,16 @@ export async function runCampFeedbackSweep({ now = new Date(), enabled = env.cam
       const params = paramsFor(kind, camp, now);
       if (!phone) result.noPhone += 1;
       else if (!params) result.incomplete += 1;
-      else due.set(phone, [...(due.get(phone) || []), { camp, kind, params, row }]);
-    }
-    if (!due.size) return result;
-
-    const today = await findMany(FEEDBACK, {
-      contactPhone: { $in: [...due.keys()] },
-      status: { $in: [FEEDBACK_STATUS.SENDING, FEEDBACK_STATUS.OPEN, FEEDBACK_STATUS.ANSWERED] },
-      requestedAt: { $gte: new Date(`${istTodayIso(now)}T00:00:00+05:30`).toISOString() },
-    }, { limit: null, withTotal: false });
-    const askedToday = new Map(today.data.map((row) => [row.contactPhone, row._id]));
-
-    for (const [phone, list] of due) {
-      const unfinished = list.find((item) => item.row);
-      // Someone asked already today: a camp completed since waits until tomorrow.
-      if (!unfinished && askedToday.has(phone)) continue;
-      const fresh = list.filter((item) => !item.row).sort((a, b) => latestFirst(a.camp, b.camp));
-      const chosen = unfinished || fresh.shift();
-      await attempt('message 7', chosen.camp, async () => {
-        const { camp, kind, params } = chosen;
-        const { row, url } = await openFeedbackRequest(camp, { version: kind, now });
-        if (row.status !== FEEDBACK_STATUS.SENDING) return;
+      if (!phone || !params) continue;
+      await attempt('message 7', camp, async () => {
+        const { row: request, url } = await openFeedbackRequest(camp, { version: kind, now });
+        if (request.status !== FEEDBACK_STATUS.SENDING) return;
         // 7C says the coordinator has been informed, so that comes first.
         if (kind === 'feedbackProblem') await sendCoordinatorAlert({ camp, event: 'problemCamp', ref: camp.markedCompleteAt, now });
         const outcome = await sendCampOneMessage({ kind, camp, phone, params, buttonUrl: url, idempotencyKey: `feedback|${camp._id}||` });
         if (outcome in result) result[outcome] += 1;
-        await settleFeedbackRequest(row._id, outcome !== 'blocked');
+        await settleFeedbackRequest(request._id, outcome !== 'blocked');
       });
-      if (unfinished) continue;
-      for (const { camp } of fresh) await attempt('skipping', camp, () => skipFeedbackRequest(camp, now));
     }
     return result;
   } finally {

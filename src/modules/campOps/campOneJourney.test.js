@@ -293,12 +293,12 @@ async function week(backend) {
   await submitForm('Gita', 'startSoon', '17:00', 20);
   await complete('two-am');
   await complete('two-pm', { chargeableStatus: 'Partial' });
-  await until(13, '18:00');
-  await rate('Vikram', 'feedbackSmooth', [5, 5, 4, 5, 5], 'Very good camp');
 
   // ── Thursday 14 ──
   await until(14, '09:00');
   await assign('noHcw', 'Hari');
+  await until(14, '10:30');
+  await rate('Vikram', 'feedbackSmooth', [5, 5, 4, 5, 5], 'Very good camp');
   await until(14, '11:00');
   await submitForm('Bina', 'formPending', '13:30', 35);
   await complete('late');
@@ -336,17 +336,16 @@ const WEEK = {
   '13 14:40': ['Gita startSoon (two-pm)'],
   '13 15:30': ['Bina formPending (late)'],
   '13 15:40': ['Bina button', 'Bina reply:asked', 'Priya waiting'],
-  '13 15:45': ['Vikram feedbackSmooth (smooth)', 'Rohan feedbackProblem (replaced)', 'Priya problemCamp (replaced)'],
-  '13 17:15': ['Farah feedbackSmooth (two-am)', 'Priya confirmFeedback (two-pm)'],
+  '13 15:45': ['Priya problemCamp (replaced)'],
+  '13 17:15': ['Priya confirmFeedback (two-pm)'],
   '14 09:05': ['Harsh hcwAssigned (noHcw)', 'Hari campAssigned (noHcw)'],
   '14 09:20': ['Harsh hcwDetails (noHcw)'],
-  '14 10:00': ['Priya formMissing (late)'],
+  '14 10:00': ['Priya formMissing (late)', 'Vikram feedbackSmooth (smooth)', 'Rohan feedbackProblem (replaced)', 'Farah feedbackSmooth (two-am)'],
   '14 11:05': ['Neha feedbackLate (late)'],
-  '14 12:00': ['Priya lowRating (late)'],
+  '14 12:00': ['Farah feedbackNeutral (two-pm)', 'Priya lowRating (late)'],
   '14 14:00': ['Hari text', 'Priya urgentAlert (noHcw)', 'Hari reply:cannotAttend', 'Priya cannotAttend (noHcw)'],
   '14 14:15': ['Boss urgentAlert (noHcw)', 'Boss backoutUnsettled (noHcw)'],
   '14 16:15': ['Priya urgentAlert (noHcw)', 'Priya cancelledAfterStart (noHcw)'],
-  '14 17:10': ['Farah feedbackNeutral (two-pm)'],
 };
 /** The doctors each person may read about. */
 const DOCTORS = {

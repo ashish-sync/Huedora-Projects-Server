@@ -68,8 +68,6 @@ export async function openFeedbackRequest(camp, { version, now = new Date() }) {
   return { row: doc, url: `${primaryClientOrigin()}/f/${live}` };
 }
 
-export const skipFeedbackRequest = (camp, now = new Date()) => insertIfAbsent(FEEDBACK, { ...recordOf(camp, now), status: FEEDBACK_STATUS.SKIPPED });
-
 /** Only from `sending`, so an answer that came in meanwhile is kept. */
 export const settleFeedbackRequest = (id, sent) => updateById(
   FEEDBACK, id, { set: { status: sent ? FEEDBACK_STATUS.OPEN : FEEDBACK_STATUS.NOT_SENT } }, { status: FEEDBACK_STATUS.SENDING },

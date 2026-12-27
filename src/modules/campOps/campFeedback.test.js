@@ -94,28 +94,36 @@ test('late and early are counted across midnight', () => {
   assert.equal(leftEarlyMinutes({ startTime: '10:00', endTime: '13:00', outTime: '13:20' }), 0);
 });
 
-test('unclear camps wait a day for the coordinator', () => {
+test('unclear camps wait for the coordinator until 12 noon the next day', () => {
   const unclear = (over) => row({ chargeableStatus: 'Partial', ...over });
   assert.match(unclearReason(unclear()), /marked Partial/);
   assert.match(unclearReason(row({ outTime: '12:59' })), /left 31 minutes early/);
   assert.equal(unclearReason(row({ outTime: '13:00' })), '');
-  assert.equal(dueFeedback(unclear(), at(16, '13:55')), null);
-  assert.equal(dueFeedback(unclear(), at(16, '14:00')), 'feedbackNeutral');
-  assert.equal(dueFeedback(unclear({ inTime: '11:00' }), at(16, '14:00')), 'feedbackLate');
-  assert.equal(dueFeedback(unclear({ feedbackCheck: { result: 'ok' } }), at(15, '15:00')), 'feedbackSmooth');
-  assert.equal(dueFeedback(unclear({ anyEscalation: 'SOP Not Followed' }), at(15, '15:00')), 'feedbackProblem', 'recording a problem settles it');
-  assert.equal(isFeedbackCheckOpen(unclear(), at(16, '14:00')), false);
+  assert.equal(isFeedbackCheckOpen(unclear(), at(15, '15:00')), true);
+  assert.equal(dueFeedback(unclear(), at(16, '11:59')), null);
+  assert.equal(dueFeedback(unclear(), at(16, '12:00')), 'feedbackNeutral');
+  assert.equal(isFeedbackCheckOpen(unclear(), at(16, '12:00')), false);
+  assert.equal(dueFeedback(unclear({ inTime: '11:00' }), at(16, '12:00')), 'feedbackLate');
+  const settled = unclear({ feedbackCheck: { result: 'ok' } });
+  assert.equal(dueFeedback(settled, at(15, '15:00')), null, 'the answer does not send it a day early');
+  assert.equal(dueFeedback(settled, at(16, '10:00')), 'feedbackSmooth');
+  assert.equal(dueFeedback(unclear({ anyEscalation: 'SOP Not Followed' }), at(16, '10:00')), 'feedbackProblem', 'recording a problem settles it');
 });
 
-test('only camps marked complete, 5 minutes later, 9 AM to 8 PM', () => {
-  assert.equal(dueFeedback(row(), at(15, '14:04')), null);
-  assert.equal(dueFeedback(row(), at(15, '14:05')), 'feedbackSmooth');
-  assert.equal(dueFeedback(row(), at(15, '20:00')), null);
-  assert.equal(dueFeedback(row(), at(16, '08:59')), null);
-  assert.equal(dueFeedback(row(), at(16, '09:00')), 'feedbackSmooth');
-  assert.equal(dueFeedback(row(), at(18, '14:01')), null, 'too old');
-  assert.equal(dueFeedback(row({ markedCompleteAt: null }), at(15, '15:00')), null, 'completed before this was recorded');
-  assert.equal(dueFeedback(row({ status: 'cancelled' }), at(15, '15:00')), null);
+test('only camps marked complete, on the day after the camp, from 10 AM', () => {
+  assert.equal(dueFeedback(row(), at(15, '14:05')), null, 'never on the camp day');
+  assert.equal(dueFeedback(row(), at(16, '09:59')), null);
+  assert.equal(dueFeedback(row(), at(16, '10:00')), 'feedbackSmooth');
+  assert.equal(dueFeedback(row(), at(16, '19:59')), 'feedbackSmooth');
+  assert.equal(dueFeedback(row(), at(16, '20:00')), null);
+  assert.equal(dueFeedback(row(), at(17, '10:00')), null, 'never after the next day');
+  const nextDay = row({ markedCompleteAt: at(16, '15:00').toISOString() });
+  assert.equal(dueFeedback(nextDay, at(16, '15:04')), null);
+  assert.equal(dueFeedback(nextDay, at(16, '15:05')), 'feedbackSmooth', 'completed later on the next day');
+  assert.equal(dueFeedback(row({ markedCompleteAt: at(17, '09:00').toISOString() }), at(17, '10:00')), null, 'completed too late');
+  assert.equal(dueFeedback(row({ campDate: '2027-01-31', markedCompleteAt: at(31, '14:00').toISOString() }), new Date('2027-02-01T10:00:00+05:30')), 'feedbackSmooth');
+  assert.equal(dueFeedback(row({ markedCompleteAt: null }), at(16, '10:00')), null, 'not marked complete');
+  assert.equal(dueFeedback(row({ status: 'cancelled' }), at(16, '10:00')), null);
 });
 
 test('Mark Complete records when', () => {
@@ -132,12 +140,11 @@ test('Mark Complete records when', () => {
 test('sent once, answered once, low stars alert the coordinator', (t) => bothBackends(t, 'whole', async (backend) => {
   await world(backend);
   const camp = await CampOpsCamp.create(row({ inTime: '10:55' }));
-  assert.deepEqual(await sweep(15, '14:05'), [`feedbackLate ${camp._id}`]);
-  assert.equal(sweep.last[0].renderedBody, 'Good Afternoon, Vikram Shah!\n\nYour camp has been completed. We know our Health Care Worker reached 25 minutes late, and we are sorry for the delay. We hope the rest of the camp went smoothly.\n\n*Doctor:* Dr. Rao\n*Clinic Date:* Friday, 15 January 2027\n*Booking ID:* CMP-1\n\nPlease rate the service at this camp. It takes less than a minute.\n\n– Zen, your Tylo Assistant');
+  assert.deepEqual(await sweep(16, '10:00'), [`feedbackLate ${camp._id}`]);
+  assert.equal(sweep.last[0].renderedBody, 'Good Morning, Vikram Shah!\n\nYour camp has been completed. We know our Health Care Worker reached 25 minutes late, and we are sorry for the delay. We hope the rest of the camp went smoothly.\n\n*Doctor:* Dr. Rao\n*Clinic Date:* Friday, 15 January 2027\n*Booking ID:* CMP-1\n\nPlease rate the service at this camp. It takes less than a minute.\n\n– Zen, your Tylo Assistant');
   const token = tokenOf(sweep.last[0]);
   assert.match(token, /^[\w-]{16}$/);
-  assert.deepEqual(await sweep(15, '14:10'), []);
-  assert.deepEqual(await sweep(16, '10:00'), []);
+  assert.deepEqual(await sweep(16, '10:05'), []);
 
   assert.deepEqual(await openFeedbackForm(token), { status: 'open', camp: { doctorName: 'Rao', date: 'Friday, 15 January 2027', bookingId: 'CMP-1' } });
   await assert.rejects(openFeedbackForm('wrong-token'), { code: 'LINK_INVALID' });
@@ -152,8 +159,8 @@ test('sent once, answered once, low stars alert the coordinator', (t) => bothBac
 
   // The route raises the alert at once; the sweep makes up for one that was missed.
   assert.deepEqual(await alerts(), []);
-  await sweep(16, '10:05');
   await sweep(16, '10:10');
+  await sweep(16, '10:15');
   assert.deepEqual(await alerts(), ['lowRating']);
   assert.match((await Notification.find({}))[0].title, /Punctuality 2 stars$/);
   const saved = await feedbackForCamp(String(camp._id));
@@ -166,27 +173,36 @@ test('sent once, answered once, low stars alert the coordinator', (t) => bothBac
 test('the link stops after 7 days, or when the camp is cancelled', (t) => bothBackends(t, 'expiry', async (backend) => {
   await world(backend);
   const camp = await CampOpsCamp.create(row());
-  await sweep(15, '14:05');
+  await sweep(16, '10:00');
   const token = tokenOf(sweep.last[0]);
-  assert.equal((await openFeedbackForm(token, at(22, '14:00'))).status, 'open');
-  await assert.rejects(openFeedbackForm(token, at(22, '14:05')), { code: 'LINK_EXPIRED' });
-  await assert.rejects(submitFeedback(token, { ratings: STARS }, at(22, '14:05')), { code: 'LINK_EXPIRED' });
+  assert.equal((await openFeedbackForm(token, at(23, '09:55'))).status, 'open');
+  await assert.rejects(openFeedbackForm(token, at(23, '10:05')), { code: 'LINK_EXPIRED' });
+  await assert.rejects(submitFeedback(token, { ratings: STARS }, at(23, '10:05')), { code: 'LINK_EXPIRED' });
   camp.status = 'cancelled';
   await camp.save();
   await assert.rejects(openFeedbackForm(token), { code: 'LINK_INVALID' });
 }));
 
-test('one request a day, for the latest camp', (t) => bothBackends(t, 'daily', async (backend) => {
+test('several camps for one person: one request for each', (t) => bothBackends(t, 'each', async (backend) => {
   await world(backend);
-  const older = await CampOpsCamp.create(row({ campId: 'CMP-1', campDate: '2027-01-14' }));
-  const latest = await CampOpsCamp.create(row({ campId: 'CMP-2' }));
-  const other = await CampOpsCamp.create(row({ campId: 'CMP-3', contactPersons: [{ name: 'Neha', phone: '9876522222' }] }));
-  assert.deepEqual(await sweep(15, '14:05'), [`feedbackSmooth ${latest._id}`, `feedbackSmooth ${other._id}`].sort());
-  assert.equal((await feedbackForCamp(String(older._id))).status, 'skipped');
-  const next = await CampOpsCamp.create(row({ campId: 'CMP-4', startTime: '15:00', endTime: '17:00', inTime: '15:00', outTime: '17:00', markedCompleteAt: at(15, '18:00').toISOString() }));
-  assert.deepEqual(await sweep(15, '18:05'), []);
-  assert.deepEqual(await sweep(16, '09:00'), [`feedbackSmooth ${next._id}`]);
-  assert.deepEqual(await sweep(17, '09:00'), []);
+  const camps = [];
+  for (const campId of ['CMP-1', 'CMP-2', 'CMP-3']) camps.push(await CampOpsCamp.create(row({ campId })));
+  const today = await CampOpsCamp.create(row({ campId: 'CMP-4', campDate: '2027-01-16', markedCompleteAt: at(16, '09:00').toISOString() }));
+  assert.deepEqual(await sweep(15, '14:05'), []);
+  assert.deepEqual(await sweep(16, '10:00'), camps.map((camp) => `feedbackSmooth ${camp._id}`).sort());
+  assert.equal(new Set(sweep.last.map(tokenOf)).size, 3, 'each with its own link');
+  assert.deepEqual(await sweep(16, '10:05'), []);
+  assert.deepEqual(await sweep(17, '10:00'), [`feedbackSmooth ${today._id}`]);
+  assert.deepEqual(await sweep(18, '10:00'), []);
+}));
+
+test('a recorded problem: the coordinator hears at once, the client the next day', (t) => bothBackends(t, 'problem', async (backend) => {
+  await world(backend);
+  const camp = await CampOpsCamp.create(row({ anyEscalation: 'HCW Backout' }));
+  assert.deepEqual(await sweep(15, '14:05'), []);
+  assert.deepEqual(await alerts(), ['problemCamp']);
+  assert.deepEqual(await sweep(16, '10:00'), [`feedbackProblem ${camp._id}`]);
+  assert.deepEqual(await alerts(), ['problemCamp'], 'once');
 }));
 
 test('unclear: the coordinator is asked once, and "Had a problem" sends the apology', (t) => bothBackends(t, 'confirm', async (backend) => {
@@ -196,7 +212,9 @@ test('unclear: the coordinator is asked once, and "Had a problem" sends the apol
   assert.deepEqual(await sweep(15, '14:10'), []);
   assert.deepEqual(await alerts(), ['confirmFeedback']);
   await saveFeedbackCheck(camp.toObject(), { result: 'problem', actor: { email: 'priya@t.test' } });
-  assert.deepEqual(await sweep(15, '15:00'), [`feedbackProblem ${camp._id}`]);
+  assert.deepEqual(await sweep(15, '15:00'), []);
+  assert.deepEqual(await alerts(), ['confirmFeedback', 'problemCamp']);
+  assert.deepEqual(await sweep(16, '10:00'), [`feedbackProblem ${camp._id}`]);
   assert.match(sweep.last[0].renderedBody, /did not go as planned.*Your coordinator has been informed/);
   assert.deepEqual(await alerts(), ['confirmFeedback', 'problemCamp']);
 }));
@@ -204,13 +222,13 @@ test('unclear: the coordinator is asked once, and "Had a problem" sends the apol
 test('nothing without approval or a number', (t) => bothBackends(t, 'not ready', async (backend) => {
   await world(backend, { status: 'PENDING' });
   await CampOpsCamp.create(row());
-  assert.deepEqual(await sweep(15, '14:05'), [], 'not approved by Meta yet');
+  assert.deepEqual(await sweep(16, '10:00'), [], 'not approved by Meta yet');
   assert.equal((await findMany('camp_ops_feedback', {})).data.length, 0, 'so it can still go later');
   await world(backend);
   await CampOpsCamp.create(row({ contactPersons: [], fieldPersonPhone: '' }));
-  assert.deepEqual(await sweep(15, '14:05'), []);
+  assert.deepEqual(await sweep(16, '10:00'), []);
   assert.equal((await findMany('camp_ops_feedback', {})).data.length, 0);
-  assert.deepEqual(await runCampFeedbackSweep({ now: at(15, '14:05'), enabled: false }), { skipped: 'off' });
+  assert.deepEqual(await runCampFeedbackSweep({ now: at(16, '10:00'), enabled: false }), { skipped: 'off' });
 }));
 
 test('averages cover only the camps this person may see', (t) => bothBackends(t, 'results', async (backend) => {
@@ -220,7 +238,7 @@ test('averages cover only the camps this person may see', (t) => bothBackends(t,
     const camp = await CampOpsCamp.create(row({ campId: `CMP-${i}`, contactPersons: [{ name: 'A', phone: `987651111${i}` }], ...over }));
     ids.push(String(camp._id));
   }
-  await sweep(15, '14:05');
+  await sweep(16, '10:00');
   const token = new Map(sweep.last.map((m) => [m.idempotencyKey.split('|')[1], tokenOf(m)]));
   await submitFeedback(token.get(ids[0]), { ratings: STARS });
   await submitFeedback(token.get(ids[1]), { ratings: { ...STARS, overall: 1 } });
@@ -236,7 +254,7 @@ test('averages cover only the camps this person may see', (t) => bothBackends(t,
 test('over the web: the answer is saved and the coordinator alerted at once', (t) => bothBackends(t, 'route', async (backend) => {
   await world(backend);
   await CampOpsCamp.create(row());
-  await sweep(15, '14:05');
+  await sweep(16, '10:00');
   const app = express().use(express.json()).use('/f', campFeedbackRoutes).use(errorHandler);
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   try {

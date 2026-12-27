@@ -48,9 +48,10 @@ Code: `campOneReplies.js`, and `campHcwBackout.js` for "I can't come". They run 
 
 Code: `campFeedbackMessages.js` (which version, and when), `campFeedback.js` (the answers), `campFeedback.routes.js` (the public form at `/f/:token`).
 
-- Goes 5 minutes after Mark Complete, 9 am to 8 pm IST, once per camp. Camps completed before this was built, and imported ones, are never asked about.
-- One request a day for each contact person, for their latest camp. Older camps due at the same moment are not asked about.
-- The coordinator is asked to choose "No problem" or "Had a problem" on the camp when it is Non-Chargeable or Partial, or the HCW left more than 30 minutes early, and no escalation is recorded. After a day the message goes without their answer.
+- Goes at 10 am IST on the day after the camp, once the camp is marked complete. A camp marked complete later that day is asked about 5 minutes after, until 8 pm. After that day no request goes. Camps completed before this was built, and imported ones, are never asked about.
+- One request for each camp, also when one contact person had several.
+- When a problem was recorded, the coordinator is alerted 5 minutes after Mark Complete, so they can call before the request goes.
+- The coordinator is asked to choose "No problem" or "Had a problem" on the camp when it is Non-Chargeable or Partial, or the HCW left more than 30 minutes early, and no escalation is recorded. At 12 noon on the day after the camp the message goes without their answer.
 - The link works for 7 days and takes one answer. Any 1 or 2 stars alerts the coordinator in Tylo One.
 - Answers show on the camp, and as averages in Camp One, Client Feedback.
 

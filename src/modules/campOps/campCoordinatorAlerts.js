@@ -52,8 +52,8 @@ export const COORDINATOR_ALERTS = Object.freeze({
   runningLate: { what: 'HCW is running late', action: 'Call the HCW and tell the contact person.', urgent: true },
   cancelledLate: { what: 'Camp cancelled within 3 hours of its start', action: 'Phone the contact person and the HCW.', urgent: true },
   cancelledAfterStart: { what: 'Camp cancelled after its start time', action: 'Phone the contact person and the HCW. No WhatsApp message is sent to them.', urgent: true },
-  confirmFeedback: { what: 'Confirm how this camp went', action: 'Open the camp and choose No problem or Had a problem within one day. The client’s feedback message depends on it.' },
-  problemCamp: { what: 'Client is told this camp did not go as planned', action: 'Call the contact person.' },
+  confirmFeedback: { what: 'Confirm how this camp went', action: 'Open the camp and choose No problem or Had a problem by 12 noon on the day after the camp. The client’s feedback message depends on it.' },
+  problemCamp: { what: 'This camp did not go as planned', action: 'Call the contact person now. They get an apology and a feedback request on the day after the camp.' },
   lowRating: { what: 'Client gave a low rating', action: 'Call the client. The full feedback is on the camp.' },
 });
 

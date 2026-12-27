@@ -96,6 +96,7 @@ async function week(client) {
     status: 'executed', markedCompleteAt: at(13, '14:00').toISOString(), inTime: '10:30', outTime: '13:30', actualPatients: 9, chargeableStatus: 'Chargeable', anyEscalation: 'No Escalation',
   }));
   await sweepAll(13, '14:06');
+  await sweepAll(14, '10:00'); // the feedback request goes the next day
   return rows.map((row) => String(row._id)).sort();
 }
 
