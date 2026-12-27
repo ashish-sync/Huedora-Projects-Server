@@ -9,6 +9,7 @@ import {
 } from './campOps.requestValidation.js';
 import { normalizePasteStartTime } from './pasteTimeNormalize.js';
 import { resolveContactPersonFields } from './campContactPersons.js';
+import { isStartTimeMissing } from './campBookingFacts.js';
 import { cleanSpaces, formatTextValue } from '../../utils/textFormat.js';
 import { formatDurationHhMm, normalizeTimeOfDay } from '../../utils/dateFormat.js';
 import { resolveZoneNameForState } from '../geo/geo.zones.js';
@@ -713,6 +714,7 @@ export function extractFieldsFromText(text) {
     pincode,
     campDate: parseLocalDateInput(campDate) || campDate,
     startTime: startTime || '09:00',
+    startTimeMissing: !startTime,
     endTime,
     expectedPatients: expectedPatients ? Number(expectedPatients) : 0,
     fieldPersonName,
@@ -811,6 +813,7 @@ export function validateMappedImportRows(rows, { source = 'excel', allowPartial 
       campDate,
       requestDate: requestDate || requestDateRaw || '',
       startTime: schedule.startTime,
+      startTimeMissing: isStartTimeMissing(row),
       endTime: schedule.endTime,
       durationHours: schedule.durationHours,
       expectedPatients: expectedPatients || 0,

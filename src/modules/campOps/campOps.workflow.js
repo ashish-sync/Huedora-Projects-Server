@@ -334,6 +334,7 @@ export function applyMarkCompleteTransition(camp, mappedConsumables = []) {
   camp.executionStatus = EXECUTION_STATUS.CAMP_COMPLETED;
   camp.lifecycleStage = 'financial';
   camp.status = 'executed';
+  camp.markedCompleteAt = new Date().toISOString();
   camp.paymentSubmitStatus = camp.paymentSubmitStatus || 'payment_not_checked';
 }
 

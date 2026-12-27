@@ -75,6 +75,7 @@ const NEVER_CACHE_COLLECTIONS = new Set([
   'camp_ops_consents',
   'camp_ops_patients',
   'camp_ops_patient_forms',
+  'camp_ops_feedback',
   'contacts',
   'assets',
   'asset_requests',
@@ -462,6 +463,14 @@ export async function ensureListIndexes({ only = null } = {}) {
     {
       name: 'camp_ops_patient_forms',
       indexes: [{ key: { campRefId: 1 }, name: 'lookup_camp' }],
+    },
+    {
+      name: 'camp_ops_feedback',
+      indexes: [
+        { key: { tokenHash: 1 }, name: 'lookup_token' },
+        { key: { contactPhone: 1, requestedAt: 1 }, name: 'lookup_phone_requested' },
+        { key: { status: 1, campDate: -1 }, name: 'list_status_date' },
+      ],
     },
     {
       name: 'camp_ops_clients',

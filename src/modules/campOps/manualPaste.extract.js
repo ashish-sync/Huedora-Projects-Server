@@ -10,6 +10,7 @@ import {
   compactFieldName,
   getDesignationContactPairs,
   getTextPasteLabels,
+  isDoctorPhoneLabel,
   isNullValue,
   normalizePastePhone,
   preprocessFieldName,
@@ -101,7 +102,7 @@ function pickLabeledValue(text, labels = []) {
   const lines = raw.split('\n');
   for (const line of lines) {
     const parsed = splitLabeledLine(line);
-    if (!parsed) continue;
+    if (!parsed || isDoctorPhoneLabel(parsed.left)) continue;
     for (const label of ordered) {
       if (labelMatches(parsed.left, label)) {
         return parsed.right;

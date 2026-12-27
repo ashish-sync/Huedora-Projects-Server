@@ -198,7 +198,7 @@ test('pending activity form is chased once, two hours after the camp', (t) => bo
 test('messages submitted to Meta match what the code sends', () => {
   const all = DOC;
   const byName = new Map(all.map((m) => [m.name, m]));
-  assert.equal(all.length, 58);
+  assert.equal(all.length, 76);
   assert.equal(byName.size, all.length);
   assert.equal(all.filter((m) => m.first).length, 9);
   for (const { name, body, paramCount, hasLinkButton = false } of Object.values(CAMP_WHATSAPP_TEMPLATES)) {

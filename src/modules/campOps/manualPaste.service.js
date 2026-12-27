@@ -39,6 +39,7 @@ import {
 } from './campDuplicate.js';
 import { findImportDuplicateToSkip } from './import/importSkipDuplicates.js';
 import { notifyCampCreates } from './campOps.notifications.js';
+import { markBulkBooking } from './campBookingFacts.js';
 
 const BLOCK_SEPARATOR = /(?:^|\n)\s*(?:---+|===+|\*\*\*+)\s*(?:\n|$)/;
 
@@ -485,6 +486,7 @@ export async function processManualPaste({ previewData, text = '', defaults = {}
       const requestDate = parseLocalDateInput(payload.requestDate) || today;
       if (!parseLocalDateInput(payload.campDate) && !trimStr(payload.campDate)) {
         payload.campDate = requestDate;
+        payload.campDateUnconfirmed = true;
       }
       payload.requestDate = requestDate;
 
@@ -571,6 +573,7 @@ export async function processManualPaste({ previewData, text = '', defaults = {}
     } catch (error) {
       // Surface policy failures immediately (do not bury as generic validation).
       if (error instanceof AppError && (error.status === 403 || error.code === 'FORBIDDEN')) {
+        await markBulkBooking(createdCamps.map((camp) => camp._id));
         throw error;
       }
       results.push({
@@ -596,6 +599,7 @@ export async function processManualPaste({ previewData, text = '', defaults = {}
     throw new AppError(firstError || 'No camps could be created from the pasted content', 400, 'VALIDATION_ERROR');
   }
 
+  await markBulkBooking(createdCamps.map((camp) => camp._id));
   await notifyCampCreates(createdCamps, actor?.id);
   return {
     created: created.length,

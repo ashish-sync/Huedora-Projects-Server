@@ -293,6 +293,7 @@ export async function handleInbound(ev, settings) {
   }
   const handled = !consentKeyword && await handledByModule({
     type: ev.content.type, text: ev.content.text, contextWamid: ev.contextWamid, wamid: ev.wamid, phoneE164, waContactId: waContact._id,
+    choice: ev.content.interactive?.id || '', conversation, senderName: waContact.displayName || waContact.profileName || phoneMasked, sendingOn: Boolean(settings.enabled),
   });
   if (!consentKeyword && !handled) {
     // The message is already stored for the team, so a failed answer must not fail the webhook.

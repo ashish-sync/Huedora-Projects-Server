@@ -5,6 +5,8 @@
  *   node scripts/submit-whatsapp-templates.mjs --site https://live-address           (check)
  *   node scripts/submit-whatsapp-templates.mjs --site https://live-address --send    (submit)
  *   add --update to also replace older wording already at Meta (not possible while it is in review)
+ *   add --camp-one for only the new Camp One messages
+ *   add --status to only show what Meta holds for these messages
  *   add --all for the second group too, and --skip name_one,name_two to leave some out
  *
  * Needs WHATSAPP_ACCESS_TOKEN and WHATSAPP_WABA_ID in the server .env to submit.
@@ -16,7 +18,7 @@ import dotenv from 'dotenv';
 const PLACEHOLDER = 'https://YOUR-TYLO-ONE-ADDRESS';
 const root = new URL('../', import.meta.url);
 
-/** Reads name, wording and samples of each message; `first` marks the "Submit first" group. */
+/** Reads name, wording and samples of each message; `first` marks the "Submit first" group, `campOne` the new Camp One messages. */
 export function readMessages(markdown) {
   return markdown.replace(/\r\n/g, '\n').split(/^## /m).slice(1).flatMap((group) => group.split(/^### /m).slice(1).map((part) => ({
     name: /`([a-z0-9_]+)`/.exec(part)[1],
@@ -25,6 +27,7 @@ export function readMessages(markdown) {
     link: /^Button: `(.+)` opens (\S+)$/m.exec(part)?.slice(1),
     quickReply: /^Quick reply: `(.+)`$/m.exec(part)?.[1],
     first: group.startsWith('Submit first'),
+    campOne: group.startsWith('Camp One, new messages'),
   })));
 }
 
@@ -62,9 +65,10 @@ async function main() {
   if (!/^https:\/\/[^\s/]+\.[^\s/]+$/.test(site)) throw new Error('Give the live address, for example: --site https://app.example.com');
   const markdown = fs.readFileSync(new URL('docs/whatsapp-centre/04-messages-for-approval.md', root), 'utf8');
   const skip = new Set(args.includes('--skip') ? (args[args.indexOf('--skip') + 1] || '').split(',') : []);
-  const templates = readMessages(markdown).filter((m) => (m.first || args.includes('--all')) && !skip.has(m.name)).map((m) => toMetaTemplate(m, site));
+  const templates = readMessages(markdown).filter((m) => (args.includes('--camp-one') ? m.campOne : m.first || args.includes('--all')) && !skip.has(m.name)).map((m) => toMetaTemplate(m, site));
 
-  if (!args.includes('--send')) {
+  const statusOnly = args.includes('--status');
+  if (!args.includes('--send') && !statusOnly) {
     for (const t of templates) console.log(`${t.name}\n  ${t.components[0].text}\n  Samples: ${t.components[0].example.body_text[0].join(' | ')}${t.components[1] ? `\n  Button: ${t.components[1].buttons.map((b) => [b.text, b.url].filter(Boolean).join(' -> ')).join(', ')}` : ''}\n`);
     console.log(`${templates.length} messages ready. Nothing was submitted. Add --send to submit.`);
     return;
@@ -80,10 +84,15 @@ async function main() {
       signal: AbortSignal.timeout(20_000),
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || json.error) throw new Error(json.error?.error_user_msg || json.error?.message || `Meta answered ${res.status}`);
+    if (!res.ok || json.error) {
+      // Meta repeats a malformed token in its error text.
+      throw new Error(String(json.error?.error_user_msg || json.error?.message || `Meta answered ${res.status}`).split(token).join('[token]'));
+    }
     return json;
   };
 
+  const account = await call('GET', '?fields=name', undefined, waba);
+  console.log(`WhatsApp account: ${account.name}`);
   const existing = new Map();
   for (let after = ''; ;) {
     const page = await call('GET', `?limit=100&fields=id,name,language,status,category,components${after ? `&after=${encodeURIComponent(after)}` : ''}`);
@@ -93,6 +102,10 @@ async function main() {
   }
   for (const t of templates) {
     const old = existing.get(t.name);
+    if (statusOnly) {
+      console.log(`${t.name}: ${old ? `${old.status}, ${old.category}${sameContent(old, t) ? '' : ', with older wording'}` : 'not at Meta yet'}`);
+      continue;
+    }
     if (old && (sameContent(old, t) || !args.includes('--update'))) {
       console.log(`${t.name}: already at Meta (${old.status}, ${old.category})${sameContent(old, t) ? '' : ', with older wording'}`);
       continue;

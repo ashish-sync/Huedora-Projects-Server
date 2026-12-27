@@ -17,6 +17,7 @@ import {
   resolveCreatedByEmail,
 } from './emailIngestService.js';
 import { markEmailMessageHandled } from './emailIngestSince.js';
+import { markBulkBooking } from '../../campBookingFacts.js';
 
 const MAX_BODY_CHARS = 50000;
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
@@ -527,6 +528,7 @@ export async function processInboundEmailRecord(id, user, options = {}) {
     throw new Error('No extractable camp data found. Run extract preview first.');
   }
 
+  await markBulkBooking(results.filter((item) => item.status === 'created').map((item) => item.id));
   const createdCampIds = results
     .filter((item) => item.status === 'created')
     .map((item) => item.campId);

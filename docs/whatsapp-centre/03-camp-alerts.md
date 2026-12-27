@@ -24,6 +24,36 @@ Checked every 5 minutes. Changes and cancellations go between 6 am and 10 pm IST
 
 Wording and samples for Meta: [04-messages-for-approval.md](04-messages-for-approval.md).
 
+## The new messages
+
+The rules above are being replaced by the new Camp One messages (`campOneMessages.js` has the timetable, `campCoordinatorAlerts.js` the alerts). Their own switch is `CAMP_ONE_MESSAGES_ENABLED`. While `CAMP_WHATSAPP_ENABLED` is also on, the new messages to contact persons and HCWs do not start.
+
+### Replies to the new messages
+
+Code: `campOneReplies.js`, and `campHcwBackout.js` for "I can't come". They run before Zen and work even when Zen is off.
+
+| Reply | What happens |
+|---|---|
+| Cannot attend, or an HCW's text such as "I can't come" or "nahi aa paungi" | Noted on the camp, urgent alert to the coordinator with the HCW's own words, and a reply to the HCW |
+| Running late | Urgent alert to the coordinator, once, and a reply to the HCW |
+| Ask coordinator, Need help | The coordinator is asked to reply in WhatsApp Centre |
+
+- The HCW stays on the camp. The coordinator assigns someone else, cancels, or presses "Still coming" on the camp.
+- Until then the contact person gets no HCW messages (2 and 4) and the HCW gets no reminders.
+- Within 3 hours of the start, the coordinator's reporting manager is alerted when nothing is settled after 15 minutes. Admins are alerted when there is no manager.
+- An HCW with several camps is asked which one. The coordinator is told at once that they tapped it.
+- Only clear texts in English, Hindi or Hindi in English letters count. Anything else goes to the coordinator as an ordinary message.
+
+### Message 7 and the feedback form
+
+Code: `campFeedbackMessages.js` (which version, and when), `campFeedback.js` (the answers), `campFeedback.routes.js` (the public form at `/f/:token`).
+
+- Goes 5 minutes after Mark Complete, 9 am to 8 pm IST, once per camp. Camps completed before this was built, and imported ones, are never asked about.
+- One request a day for each contact person, for their latest camp. Older camps due at the same moment are not asked about.
+- The coordinator is asked to choose "No problem" or "Had a problem" on the camp when it is Non-Chargeable or Partial, or the HCW left more than 30 minutes early, and no escalation is recorded. After a day the message goes without their answer.
+- The link works for 7 days and takes one answer. Any 1 or 2 stars alerts the coordinator in Tylo One.
+- Answers show on the camp, and as averages in Camp One, Client Feedback.
+
 ## Switching on
 
 1. Set the `WHATSAPP_*` keys on the server (see `.env.example`).

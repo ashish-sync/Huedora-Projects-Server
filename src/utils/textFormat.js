@@ -16,6 +16,7 @@ const PLAIN_FIELDS = new Set([
   'chargeableStatus', 'attire', 'labCoat', 'speciality', 'profession', 'supplyCategory',
   'healthcareWorker', 'hcwCategory', 'zone', 'method', 'remarks', 'hcwContactId',
   // Machine enums / ids — never title-case (breaks lifecycle & status checks)
+  'campDateConfirmedAt', 'hcwGapApprovedAt',
   'lifecycleStage', 'status', 'assignmentDecision', 'assignmentRefusalReason',
   'requestReviewStatus', 'paymentSubmitStatus', 'financePaymentStatus',
   'closureType', 'closureReasonCode', 'closureSubReason', 'closureReasonCategory',

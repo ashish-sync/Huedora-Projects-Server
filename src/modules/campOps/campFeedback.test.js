@@ -1,0 +1,253 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import express from 'express';
+import { readMessages, toMetaTemplate } from '../../../scripts/submit-whatsapp-templates.mjs';
+import { bothBackends, freshWorld, stopBackends } from '../whatsapp/testing/harness.js';
+import { setWhatsAppProviderForTests } from '../whatsapp/provider/index.js';
+import { createMockProvider } from '../whatsapp/provider/mockProvider.js';
+import { syncTemplates } from '../whatsapp/templates.service.js';
+import { findMany } from '../whatsapp/whatsapp.atomic.js';
+import { Notification } from '../notifications/notification.model.js';
+import { User } from '../users/user.model.js';
+import { primaryClientOrigin } from '../../config/corsOrigins.js';
+import { errorHandler } from '../../middleware/error.js';
+import campFeedbackRoutes from './campFeedback.routes.js';
+import { feedbackForCamp, feedbackResults, openFeedbackForm, submitFeedback } from './campFeedback.js';
+import { dueFeedback, feedbackVersion, isFeedbackCheckOpen, runCampFeedbackSweep, saveFeedbackCheck, unclearReason } from './campFeedbackMessages.js';
+import { CAMP_ONE_TEMPLATES } from './campOneTemplates.js';
+import { lateMinutes, leftEarlyMinutes } from './campOutcome.js';
+import { CampOpsCamp, CampOpsClientMaster } from './campOps.model.js';
+import { applyMarkCompleteTransition } from './campOps.workflow.js';
+
+const at = (day, time) => new Date(`2027-01-${String(day).padStart(2, '0')}T${time}:00+05:30`);
+mock.timers.enable({ apis: ['Date'], now: at(15, '14:00') });
+test.after(async () => {
+  mock.timers.reset();
+  await stopBackends();
+});
+
+const DOC = new Map(readMessages(fs.readFileSync(new URL('../../../docs/whatsapp-centre/04-messages-for-approval.md', import.meta.url), 'utf8')).map((m) => [m.name, m]));
+const KINDS = ['feedbackSmooth', 'feedbackLate', 'feedbackProblem', 'feedbackNeutral'];
+const KIND = Object.fromEntries(KINDS.map((kind) => [CAMP_ONE_TEMPLATES[kind].name, kind]));
+
+async function world(backend, { status = 'APPROVED' } = {}) {
+  mock.timers.setTime(at(15, '14:00').getTime());
+  await freshWorld(backend, { sync: false });
+  setWhatsAppProviderForTests(createMockProvider({
+    templates: KINDS.map((kind) => {
+      const { name } = CAMP_ONE_TEMPLATES[kind];
+      return { ...toMetaTemplate(DOC.get(name), primaryClientOrigin()), id: name, status, category: 'UTILITY' };
+    }),
+  }));
+  await syncTemplates();
+  await User.create({ fullName: 'Priya', email: 'priya@t.test', phone: '9876500001', systemRole: 'User' });
+  await CampOpsClientMaster.create({ clientId: 'c1', clientName: 'Intas', assignedUserEmails: ['priya@t.test'] });
+}
+
+const row = (over = {}) => ({
+  campId: 'CMP-1', clientId: 'c1', clientName: 'Intas', campaignType: 'Aleron', campaignName: 'BMD', doctorName: 'Dr. RAO', campDate: '2027-01-15',
+  startTime: '10:30', endTime: '13:30', inTime: '10:30', outTime: '13:30', actualPatients: 42, anyEscalation: 'No Escalation', chargeableStatus: 'Chargeable',
+  contactPersons: [{ name: 'vikram shah', phone: '98765 11111' }], hcwContactId: 'h1', hcwName: 'Asha', status: 'executed',
+  markedCompleteAt: at(15, '14:00').toISOString(), isDeleted: false, ...over,
+});
+const messages = async () => (await findMany('whatsapp_messages', {}, { limit: 200 })).data;
+const alerts = async () => (await Notification.find({ type: 'CAMP_COORDINATOR_ALERT' })).map((n) => n.meta.event).sort();
+
+async function sweep(day, time) {
+  mock.timers.setTime(at(day, time).getTime());
+  const before = new Set((await messages()).map((m) => m._id));
+  const result = await runCampFeedbackSweep({ now: at(day, time), enabled: true });
+  assert.equal(result.failed, 0);
+  sweep.last = (await messages()).filter((m) => !before.has(m._id));
+  return sweep.last.map((m) => `${KIND[m.template.name]} ${m.idempotencyKey.split('|')[1]}`).sort();
+}
+const tokenOf = (message) => message.template.linkButton.value;
+const STARS = { punctuality: 5, behaviour: 4, knowledge: 4, equipment: 5, overall: 4 };
+
+test('which version a camp gets', () => {
+  const version = (over) => feedbackVersion(row(over));
+  assert.equal(version(), 'feedbackSmooth');
+  assert.equal(version({ inTime: '10:45' }), 'feedbackSmooth', '15 minutes is not late');
+  assert.equal(version({ inTime: '10:46' }), 'feedbackLate');
+  assert.equal(version({ inTime: '10:55', startTimeMissing: true }), 'feedbackSmooth', 'a filled-in start time proves nothing');
+  assert.equal(version({ actualPatients: 0 }), 'feedbackNeutral');
+  assert.equal(version({ actualPatients: 1 }), 'feedbackNeutral');
+  for (const problem of ['HCW Backout', 'HCW Unavailability', 'Device / Inventory Issue', 'Grooming & Knowledge', 'SOP Not Followed']) {
+    assert.equal(version({ anyEscalation: problem, inTime: '11:30' }), 'feedbackProblem', problem);
+  }
+  for (const other of ['Request Issue', 'Delayed Confirmation', 'Onboarding & Training']) {
+    assert.equal(version({ anyEscalation: other, chargeableStatus: 'Partial' }), 'feedbackSmooth', other);
+    assert.equal(version({ anyEscalation: other, inTime: '11:00' }), 'feedbackLate', other);
+  }
+  assert.equal(version({ anyEscalation: 'Punctuality Related', inTime: '10:40' }), 'feedbackLate');
+  assert.equal(version({ anyEscalation: 'Punctuality Related' }), 'feedbackProblem');
+  assert.equal(version({ feedbackCheck: { result: 'problem' }, inTime: '11:00' }), 'feedbackProblem');
+});
+
+test('late and early are counted across midnight', () => {
+  assert.equal(lateMinutes({ startTime: '23:50', inTime: '00:20' }), 30);
+  assert.equal(lateMinutes({ startTime: '10:00', inTime: '' }), 0);
+  assert.equal(leftEarlyMinutes({ startTime: '20:00', endTime: '00:30', outTime: '23:50' }), 40);
+  assert.equal(leftEarlyMinutes({ startTime: '10:00', endTime: '13:00', outTime: '13:20' }), 0);
+});
+
+test('unclear camps wait a day for the coordinator', () => {
+  const unclear = (over) => row({ chargeableStatus: 'Partial', ...over });
+  assert.match(unclearReason(unclear()), /marked Partial/);
+  assert.match(unclearReason(row({ outTime: '12:59' })), /left 31 minutes early/);
+  assert.equal(unclearReason(row({ outTime: '13:00' })), '');
+  assert.equal(dueFeedback(unclear(), at(16, '13:55')), null);
+  assert.equal(dueFeedback(unclear(), at(16, '14:00')), 'feedbackNeutral');
+  assert.equal(dueFeedback(unclear({ inTime: '11:00' }), at(16, '14:00')), 'feedbackLate');
+  assert.equal(dueFeedback(unclear({ feedbackCheck: { result: 'ok' } }), at(15, '15:00')), 'feedbackSmooth');
+  assert.equal(dueFeedback(unclear({ anyEscalation: 'SOP Not Followed' }), at(15, '15:00')), 'feedbackProblem', 'recording a problem settles it');
+  assert.equal(isFeedbackCheckOpen(unclear(), at(16, '14:00')), false);
+});
+
+test('only camps marked complete, 5 minutes later, 9 AM to 8 PM', () => {
+  assert.equal(dueFeedback(row(), at(15, '14:04')), null);
+  assert.equal(dueFeedback(row(), at(15, '14:05')), 'feedbackSmooth');
+  assert.equal(dueFeedback(row(), at(15, '20:00')), null);
+  assert.equal(dueFeedback(row(), at(16, '08:59')), null);
+  assert.equal(dueFeedback(row(), at(16, '09:00')), 'feedbackSmooth');
+  assert.equal(dueFeedback(row(), at(18, '14:01')), null, 'too old');
+  assert.equal(dueFeedback(row({ markedCompleteAt: null }), at(15, '15:00')), null, 'completed before this was recorded');
+  assert.equal(dueFeedback(row({ status: 'cancelled' }), at(15, '15:00')), null);
+});
+
+test('Mark Complete records when', () => {
+  mock.timers.setTime(at(15, '14:00').getTime());
+  const camp = {
+    ...row({ status: 'approved', markedCompleteAt: null }), lifecycleStage: 'execution', executionStatus: 'Marked Executed', attire: 'No Issues', kmRoundTrip: 5, rxCount: 1,
+    executionDocuments: [{ docType: 'doctor_form' }, { docType: 'patient_form' }],
+  };
+  applyMarkCompleteTransition(camp, []);
+  assert.equal(camp.status, 'executed');
+  assert.equal(camp.markedCompleteAt, at(15, '14:00').toISOString());
+});
+
+test('sent once, answered once, low stars alert the coordinator', (t) => bothBackends(t, 'whole', async (backend) => {
+  await world(backend);
+  const camp = await CampOpsCamp.create(row({ inTime: '10:55' }));
+  assert.deepEqual(await sweep(15, '14:05'), [`feedbackLate ${camp._id}`]);
+  assert.equal(sweep.last[0].renderedBody, 'Good Afternoon, Vikram Shah!\n\nYour camp has been completed. We know our Health Care Worker reached 25 minutes late, and we are sorry for the delay. We hope the rest of the camp went smoothly.\n\n*Doctor:* Dr. Rao\n*Clinic Date:* Friday, 15 January 2027\n*Booking ID:* CMP-1\n\nPlease rate the service at this camp. It takes less than a minute.\n\n– Zen, your Tylo Assistant');
+  const token = tokenOf(sweep.last[0]);
+  assert.match(token, /^[\w-]{16}$/);
+  assert.deepEqual(await sweep(15, '14:10'), []);
+  assert.deepEqual(await sweep(16, '10:00'), []);
+
+  assert.deepEqual(await openFeedbackForm(token), { status: 'open', camp: { doctorName: 'Rao', date: 'Friday, 15 January 2027', bookingId: 'CMP-1' } });
+  await assert.rejects(openFeedbackForm('wrong-token'), { code: 'LINK_INVALID' });
+  for (const bad of [undefined, {}, { ratings: { ...STARS, overall: 6 } }, { ratings: { ...STARS, overall: '4' } }, { ratings: { ...STARS, overall: null } }]) {
+    await assert.rejects(submitFeedback(token, bad), { code: 'VALIDATION_ERROR' });
+  }
+  const answer = { ratings: { ...STARS, punctuality: 2, extra: 9 }, comment: ' Came late\n', name: 'Vikram' };
+  const both = await Promise.allSettled([submitFeedback(token, answer), submitFeedback(token, answer)]);
+  assert.deepEqual(both.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(both.find((r) => r.reason).reason.code, 'ALREADY_ANSWERED');
+  assert.equal((await openFeedbackForm(token)).status, 'answered');
+
+  // The route raises the alert at once; the sweep makes up for one that was missed.
+  assert.deepEqual(await alerts(), []);
+  await sweep(16, '10:05');
+  await sweep(16, '10:10');
+  assert.deepEqual(await alerts(), ['lowRating']);
+  assert.match((await Notification.find({}))[0].title, /Punctuality 2 stars$/);
+  const saved = await feedbackForCamp(String(camp._id));
+  assert.deepEqual(saved.ratings, { ...STARS, punctuality: 2 });
+  assert.equal(saved.comment, 'Came late');
+  assert.equal(saved.contactPhone.slice(-10), '9876511111');
+  assert.equal('tokenSealed' in saved || 'tokenHash' in saved, false);
+}));
+
+test('the link stops after 7 days, or when the camp is cancelled', (t) => bothBackends(t, 'expiry', async (backend) => {
+  await world(backend);
+  const camp = await CampOpsCamp.create(row());
+  await sweep(15, '14:05');
+  const token = tokenOf(sweep.last[0]);
+  assert.equal((await openFeedbackForm(token, at(22, '14:00'))).status, 'open');
+  await assert.rejects(openFeedbackForm(token, at(22, '14:05')), { code: 'LINK_EXPIRED' });
+  await assert.rejects(submitFeedback(token, { ratings: STARS }, at(22, '14:05')), { code: 'LINK_EXPIRED' });
+  camp.status = 'cancelled';
+  await camp.save();
+  await assert.rejects(openFeedbackForm(token), { code: 'LINK_INVALID' });
+}));
+
+test('one request a day, for the latest camp', (t) => bothBackends(t, 'daily', async (backend) => {
+  await world(backend);
+  const older = await CampOpsCamp.create(row({ campId: 'CMP-1', campDate: '2027-01-14' }));
+  const latest = await CampOpsCamp.create(row({ campId: 'CMP-2' }));
+  const other = await CampOpsCamp.create(row({ campId: 'CMP-3', contactPersons: [{ name: 'Neha', phone: '9876522222' }] }));
+  assert.deepEqual(await sweep(15, '14:05'), [`feedbackSmooth ${latest._id}`, `feedbackSmooth ${other._id}`].sort());
+  assert.equal((await feedbackForCamp(String(older._id))).status, 'skipped');
+  const next = await CampOpsCamp.create(row({ campId: 'CMP-4', startTime: '15:00', endTime: '17:00', inTime: '15:00', outTime: '17:00', markedCompleteAt: at(15, '18:00').toISOString() }));
+  assert.deepEqual(await sweep(15, '18:05'), []);
+  assert.deepEqual(await sweep(16, '09:00'), [`feedbackSmooth ${next._id}`]);
+  assert.deepEqual(await sweep(17, '09:00'), []);
+}));
+
+test('unclear: the coordinator is asked once, and "Had a problem" sends the apology', (t) => bothBackends(t, 'confirm', async (backend) => {
+  await world(backend);
+  const camp = await CampOpsCamp.create(row({ chargeableStatus: 'Non-Chargeable' }));
+  assert.deepEqual(await sweep(15, '14:05'), []);
+  assert.deepEqual(await sweep(15, '14:10'), []);
+  assert.deepEqual(await alerts(), ['confirmFeedback']);
+  await saveFeedbackCheck(camp.toObject(), { result: 'problem', actor: { email: 'priya@t.test' } });
+  assert.deepEqual(await sweep(15, '15:00'), [`feedbackProblem ${camp._id}`]);
+  assert.match(sweep.last[0].renderedBody, /did not go as planned.*Your coordinator has been informed/);
+  assert.deepEqual(await alerts(), ['confirmFeedback', 'problemCamp']);
+}));
+
+test('nothing without approval or a number', (t) => bothBackends(t, 'not ready', async (backend) => {
+  await world(backend, { status: 'PENDING' });
+  await CampOpsCamp.create(row());
+  assert.deepEqual(await sweep(15, '14:05'), [], 'not approved by Meta yet');
+  assert.equal((await findMany('camp_ops_feedback', {})).data.length, 0, 'so it can still go later');
+  await world(backend);
+  await CampOpsCamp.create(row({ contactPersons: [], fieldPersonPhone: '' }));
+  assert.deepEqual(await sweep(15, '14:05'), []);
+  assert.equal((await findMany('camp_ops_feedback', {})).data.length, 0);
+  assert.deepEqual(await runCampFeedbackSweep({ now: at(15, '14:05'), enabled: false }), { skipped: 'off' });
+}));
+
+test('averages cover only the camps this person may see', (t) => bothBackends(t, 'results', async (backend) => {
+  await world(backend);
+  const ids = [];
+  for (const [i, over] of [{}, { hcwContactId: 'h2', hcwName: 'Meena' }, { clientId: 'c2', clientName: 'Sun' }].entries()) {
+    const camp = await CampOpsCamp.create(row({ campId: `CMP-${i}`, contactPersons: [{ name: 'A', phone: `987651111${i}` }], ...over }));
+    ids.push(String(camp._id));
+  }
+  await sweep(15, '14:05');
+  const token = new Map(sweep.last.map((m) => [m.idempotencyKey.split('|')[1], tokenOf(m)]));
+  await submitFeedback(token.get(ids[0]), { ratings: STARS });
+  await submitFeedback(token.get(ids[1]), { ratings: { ...STARS, overall: 1 } });
+  const all = await feedbackResults({ visible: async (list) => new Set(list) });
+  assert.deepEqual([all.asked, all.answered, all.averages.overall], [3, 2, 2.5]);
+  assert.deepEqual(all.byHcw.map((g) => [g.name, g.averages.overall]), [['Meena', 1], ['Asha', 4]]);
+  assert.deepEqual(all.byProgramme.map((g) => [g.name, g.responses]), [['Intas · Aleron · BMD', 2]]);
+  const some = await feedbackResults({ visible: async () => new Set([ids[0]]) });
+  assert.deepEqual([some.asked, some.responses.length, some.responses[0].id], [1, 1, ids[0]]);
+  assert.equal((await feedbackResults({ dateFrom: '2027-01-16', visible: async (list) => new Set(list) })).asked, 0);
+}));
+
+test('over the web: the answer is saved and the coordinator alerted at once', (t) => bothBackends(t, 'route', async (backend) => {
+  await world(backend);
+  await CampOpsCamp.create(row());
+  await sweep(15, '14:05');
+  const app = express().use(express.json()).use('/f', campFeedbackRoutes).use(errorHandler);
+  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/f/${tokenOf(sweep.last[0])}`;
+    assert.equal((await fetch(url)).headers.get('cache-control'), 'no-store');
+    const post = (body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await post({ ratings: {} })).status, 400);
+    const sent = await post({ ratings: { ...STARS, overall: 1 } });
+    assert.equal(sent.status, 200);
+    assert.equal('ratings' in (await sent.json()).data, false);
+    assert.deepEqual(await alerts(), ['lowRating']);
+    assert.equal((await post({ ratings: STARS })).status, 409);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}));

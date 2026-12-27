@@ -630,6 +630,7 @@ async function createProgramCampFromBody(master, client, body = {}, form = null,
       createdById: null,
       createdByEmail: 'program-form',
       requestReviewStatus: 'review_pending',
+      bulkBooking: fromFile,
       ...tracking,
     }, {
       client,

@@ -37,7 +37,12 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   latitude: null,
   longitude: null,
   campDate: '',
+  /** No date could be read from the booking, so this one is a guess. See campBookingFacts.js. */
+  campDateUnconfirmed: false,
+  campDateConfirmedAt: '',
   startTime: '09:00',
+  /** Nobody gave a start time, so Tylo One filled in 9:00 AM. See campBookingFacts.js. */
+  startTimeMissing: false,
   endTime: '12:00',
   durationHours: 4,
   expectedPatients: 0,
@@ -47,6 +52,8 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   contactPersonLevel: '',
   contactPersons: [],
   source: 'dashboard',
+  /** From a file, or one of several camps added by one paste, email or message. See campBookingFacts.js. */
+  bulkBooking: false,
   lifecycleStage: 'request',
   requestDate: '',
   hq: '',
@@ -71,6 +78,10 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   hcwAssignmentHistory: [],
   /** True when HCW was assigned with < 30m gap; needs Reporting Manager approval. */
   hcwGapOverridePendingApproval: false,
+  /** When a short gap between this HCW's camps was approved; they are told about the camp after that. */
+  hcwGapApprovedAt: '',
+  /** The HCW said they cannot attend: { phone, at, words, settledAt, settledByEmail }. See campHcwBackout.js. */
+  hcwBackout: null,
   hcwGapOverrideAcknowledgedAt: null,
   executionStatus: 'Camp Scheduled',
   cancellationReason: '',
@@ -170,6 +181,12 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   cancelledBy: '',
   /** ISO timestamp when the camp was cancelled (Tylo or Client). */
   cancelledAt: null,
+  /** When the camp was cancelled or refused in Tylo One. `cancelledAt` is typed by staff and may be earlier. */
+  closedAt: null,
+  /** When Mark Complete was done; message 7 follows it. Empty on camps completed before this was recorded. */
+  markedCompleteAt: null,
+  /** The coordinator's word on an unclear camp: { result: 'ok' | 'problem', at, byEmail }. See campFeedbackMessages.js. */
+  feedbackCheck: null,
   /** Whatsapp | Email | Call | Others — how cancellation was communicated. */
   cancellationSource: '',
   /** Free text when cancellationSource is Others. */

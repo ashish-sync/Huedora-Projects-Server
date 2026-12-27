@@ -197,12 +197,14 @@ export function aiEventToCampRow(aiEvent = {}, { referenceDate = null } = {}) {
     if (!endTime) endTime = range.endTime;
   }
 
-  const doctor = people.find((p) => /doctor/i.test(String(p.role || ''))) || people[0] || {};
-  const contact = people.find((p) => /se|tm|abm|rsm|asm|zsm|flm|manager|coordinator|contact|employee/i.test(String(p.role || '')))
-    || people.find((p) => p !== doctor)
+  const isDoctor = (p) => /doctor/i.test(String(p.role || ''));
+  const doctor = people.find(isDoctor) || people[0] || {};
+  // Never the doctor: camp messages go to the contact's number.
+  const others = people.filter((p) => !isDoctor(p));
+  const contact = others.find((p) => /se|tm|abm|rsm|asm|zsm|flm|manager|coordinator|contact|employee/i.test(String(p.role || '')))
+    || others.find((p) => p !== doctor || trimStr(p.role))
     || {};
 
-  const doctorPhones = normalizeIndianPhones(doctor.mobileNumbers || []);
   const contactPhones = normalizeIndianPhones(contact.mobileNumbers || []);
 
   const address = [
@@ -232,7 +234,7 @@ export function aiEventToCampRow(aiEvent = {}, { referenceDate = null } = {}) {
     pincode: normalizePincode(location.pincode) || '',
     hq: formatTextValue(location.hq || location.stationPatch || '', 'hq') || '',
     fieldPersonName: formatContactPersonName(contact.name || '') || '',
-    fieldPersonPhone: contactPhones[0] || doctorPhones[0] || '',
+    fieldPersonPhone: contactPhones[0] || '',
     people,
     rawAddress: location.rawAddress || address || '',
     _dateRelative: dateInfo.relative,

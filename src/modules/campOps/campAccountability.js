@@ -40,13 +40,16 @@ function resolveEndReason(camp) {
 
 /**
  * Bring `hcwAssignmentHistory` in line with the camp's current HCW. Call after changing the
- * camp and before saving it; does nothing when the HCW has not changed.
+ * camp and before saving it; does nothing when the HCW has not changed. Also notes when the camp was
+ * cancelled or refused (`closedAt`), because every way of closing one passes through here.
  *
  * `before` is the camp as it was loaded. A worker assigned before this history existed is
  * added from it with no assigned time or person, because those were never recorded.
  */
 export function recordHcwAssignment(camp, { before = null, actor = null, endReason = '', now = new Date() } = {}) {
   const at = now.toISOString();
+  const isClosed = (c) => ['cancelled', 'rejected'].includes(trimStr(c?.status));
+  if (isClosed(camp) && !isClosed(before)) camp.closedAt = at;
   const history = (Array.isArray(camp.hcwAssignmentHistory) ? camp.hcwAssignmentHistory : []).map((e) => ({ ...e }));
   const by = { id: actor?.id || null, email: actor?.email || '' };
   let open = history.find((entry) => !entry.endedAt);

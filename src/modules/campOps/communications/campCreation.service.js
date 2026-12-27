@@ -13,6 +13,8 @@ import {
   createCampEnsuringNoDuplicate,
 } from './utils/campDuplicateHelpers.js';
 
+import { isCampDateUnconfirmed, isStartTimeMissing } from '../campBookingFacts.js';
+
 export { CampDuplicateError, createCampEnsuringNoDuplicate };
 
 export async function createCampFromRow({
@@ -58,7 +60,9 @@ export async function createCampFromRow({
     district: trimStr(row.district),
     pincode: trimStr(row.pincode),
     campDate: row.campDate,
+    campDateUnconfirmed: isCampDateUnconfirmed(row),
     startTime: schedule.startTime,
+    startTimeMissing: isStartTimeMissing(row),
     endTime: schedule.endTime,
     durationHours: schedule.durationHours,
     campSlot: schedule.campSlot || '',

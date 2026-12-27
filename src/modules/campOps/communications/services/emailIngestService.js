@@ -19,6 +19,7 @@ import { getMissingStandardHeaders, getStandardMapping } from '../utils/sampleEx
 import { buildEmailAutoReply } from '../utils/emailReplyTemplates.js';
 import { appendIngestReviewRemarks } from '../utils/ingestReviewNotes.js';
 import { logIngestError } from '../utils/processSafety.js';
+import { markBulkBooking } from '../../campBookingFacts.js';
 import { ingestWebhookEmailToInbox, syncImapMailbox } from './inboundEmailService.js';
 
 function buildIngestId(messageId, rowNumber) {
@@ -349,6 +350,8 @@ async function processIncomingEmailUnsafe(email, channel = 'unknown') {
   } else if (bodyText || emailMeta.subject) {
     results = await processEmailBody(bodyText, emailMeta, createdBy, submittedAt);
   }
+
+  await markBulkBooking(results.filter((item) => item.status === 'created').map((item) => item.id));
 
   const replyText = buildEmailAutoReply({
     results,

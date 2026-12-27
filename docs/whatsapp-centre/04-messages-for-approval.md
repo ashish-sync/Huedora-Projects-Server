@@ -1165,6 +1165,574 @@ Samples:
 1. Training Certificate
 2. CRT-000123
 
+## Camp One, new messages
+
+From Zen. They replace the older camp messages above, which stay unused.
+
+### 59. `camp_needs_attention`
+
+To: Coordinator. Automatic sending: built, switched off. Replaces `camp_worker_not_arrived` and `camp_worker_needed`.
+
+```text
+Good {{1}}, {{2}}!
+
+A camp needs your attention now. Here are the details:
+
+*What Happened:* {{3}}
+*Doctor:* {{4}}
+*Clinic Date:* {{5}}
+*Clinic Timing:* {{6}}
+*HCW Name:* {{7}}
+*HCW Number:* {{8}}
+*Booking ID:* {{9}}
+
+Please open the camp and take action.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Open camp` opens https://YOUR-TYLO-ONE-ADDRESS/camp-one/manage/{{1}}
+
+Samples:
+
+1. Morning
+2. Priya
+3. No In Selfie 15 minutes after the start
+4. Dr. Rao
+5. Friday, 15 January 2027
+6. 10:30 AM – 01:30 PM
+7. Asha Patil
+8. 98765 43210
+9. CMP-1024
+
+### 60. `camp_booking_received`
+
+To: Contact person. Automatic sending: built, switched off. Message 1. Replaces `camp_request_received`.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp booking has been received, and our team is working on the arrangements.
+
+Here are your booking details:
+
+*Doctor:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Camp Time:* {{5}}
+*Booking ID:* {{6}}
+
+If anything is incorrect, tap Ask coordinator. I'll keep you updated right here as your booking progresses.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Rao
+4. Friday, 15 January 2027
+5. 10:30 AM – 01:30 PM
+6. CMP-1024
+
+### 61. `camp_hcw_assigned`
+
+To: Contact person. Automatic sending: built, switched off. Message 2.
+
+```text
+Good {{1}}, {{2}}!
+
+A Health Care Worker has been assigned to your camp. I'll share their name and contact number with you {{3}}.
+
+Here are your camp details:
+
+*Doctor:* Dr. {{4}}
+*Clinic Date:* {{5}}
+*Camp Time:* {{6}}
+*Booking ID:* {{7}}
+
+If anything is incorrect, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. one day before the camp
+4. Rao
+5. Friday, 15 January 2027
+6. 10:30 AM – 01:30 PM
+7. CMP-1024
+
+### 62. `camp_new_assignment`
+
+To: HCW. Automatic sending: built, switched off. Message 3. Replaces `camp_assigned`.
+
+```text
+Good {{1}}, {{2}}!
+
+A new camp has been assigned to you. Here are the details:
+
+*Programme:* {{3}}
+*Doctor Name:* Dr. {{4}}
+*Clinic Date:* {{5}}
+*Clinic Timing:* {{6}}
+*Clinic Address:* {{7}}
+*Expected Patients:* {{8}}
+*Contact Person:* {{9}}
+*Contact Number:* {{10}}
+
+Please fill in the Activity Form on the camp day. If you cannot attend, tap Cannot attend and I'll inform your coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Activity Form` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
+Quick reply: `Cannot attend`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. INTAS Aleron
+4. Rao
+5. Friday, 15 January 2027
+6. 10:30 AM – 01:30 PM
+7. 12 MG Road, Pune
+8. 40
+9. Vikram Shah
+10. 98765 43210
+
+### 63. `camp_tomorrow`
+
+To: HCW. Automatic sending: built, switched off. The day-before reminder. Replaces `camp_reminder`.
+
+```text
+Good {{1}}, {{2}}!
+
+This is a reminder of your camp tomorrow. Here are the details:
+
+*Doctor Name:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Clinic Timing:* {{5}}
+*Clinic Address:* {{6}}
+*Contact Person:* {{7}}
+*Contact Number:* {{8}}
+
+If you cannot attend, tap Cannot attend now and I'll inform your coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Activity Form` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
+Quick reply: `Cannot attend`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. Rao
+4. Friday, 15 January 2027
+5. 10:30 AM – 01:30 PM
+6. 12 MG Road, Pune
+7. Vikram Shah
+8. 98765 43210
+
+### 64. `camp_tomorrow_schedule`
+
+To: HCW with two or more camps the next day. Automatic sending: built, switched off. Replaces `camp_day_plan`.
+
+```text
+Good {{1}}, {{2}}!
+
+This is a reminder of your camps tomorrow. Here is your schedule:
+
+*Clinic Date:* {{3}}
+*Number of Camps:* {{4}}
+*Schedule:* {{5}}
+
+If you cannot attend any of them, tap Cannot attend now and I'll inform your coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Cannot attend`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. Friday, 15 January 2027
+4. 2
+5. 10:30 AM Dr. Rao, Pune (CMP-1024); 03:00 PM Dr. Mehta, Pune (CMP-1025)
+
+### 65. `camp_hcw_details`
+
+To: Contact person. Automatic sending: built, switched off. Message 4. Replaces `camp_hcw_confirmed`.
+
+```text
+Good {{1}}, {{2}}!
+
+Here are the details of the Health Care Worker for your camp:
+
+*HCW Name:* {{3}}
+*HCW Number:* {{4}}
+*Doctor:* Dr. {{5}}
+*Clinic Date:* {{6}}
+*Camp Time:* {{7}}
+*Location:* {{8}}
+*Booking ID:* {{9}}
+
+If anything is incorrect, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Asha Patil
+4. 98765 43210
+5. Rao
+6. Friday, 15 January 2027
+7. 10:30 AM – 01:30 PM
+8. 12 MG Road, Pune
+9. CMP-1024
+
+### 66. `camp_hcw_details_list`
+
+To: Contact person with two or more camps the next day. Automatic sending: built, switched off. Replaces `camp_day_plan_client`.
+
+```text
+Good {{1}}, {{2}}!
+
+Here are the details of the Health Care Workers for your camps tomorrow:
+
+*Clinic Date:* {{3}}
+*Number of Camps:* {{4}}
+*Camps and HCWs:* {{5}}
+
+If anything is incorrect, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Friday, 15 January 2027
+4. 2
+5. 10:30 AM Dr. Rao, Pune, HCW Asha Patil 98765 43210 (CMP-1024); 03:00 PM Dr. Mehta, Pune, HCW Ravi Kumar 98765 43211 (CMP-1025)
+
+### 67. `camp_starting_soon`
+
+To: HCW. Automatic sending: built, switched off. Message 5.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp starts at {{3}} today. Here are the details:
+
+*Doctor Name:* Dr. {{4}}
+*Clinic Address:* {{5}}
+*Contact Person:* {{6}}
+*Contact Number:* {{7}}
+
+When you reach the clinic, open the Activity Form and upload your In Selfie to start the camp. If you are running late, tap Running late and I'll inform your coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Activity Form` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
+Quick reply: `Running late`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. 10:30 AM
+4. Rao
+5. 12 MG Road, Pune
+6. Vikram Shah
+7. 98765 43210
+
+### 68. `camp_form_pending`
+
+To: HCW. Automatic sending: built, switched off. Message 6. Replaces `camp_report_pending`.
+
+```text
+Good {{1}}, {{2}}!
+
+The Activity Form for your camp has not been submitted yet. Here are the details:
+
+*Doctor Name:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Clinic Timing:* {{5}}
+
+Please open the form and submit it today.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Activity Form` opens https://YOUR-TYLO-ONE-ADDRESS/e/{{1}}
+Quick reply: `Need help`
+
+Samples:
+
+1. Afternoon
+2. Asha Patil
+3. Rao
+4. Friday, 15 January 2027
+5. 10:30 AM – 01:30 PM
+
+### 69. `camp_cancelled_by_tylo`
+
+To: Contact person. Automatic sending: built, switched off. Message 8A. Replaces `camp_cancelled_client` and `camp_request_declined`.
+
+```text
+Good {{1}}, {{2}}!
+
+We are sorry, but we have had to cancel your camp. Here are the details:
+
+*Doctor:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Camp Time:* {{5}}
+*Booking ID:* {{6}}
+*Reason:* {{7}}
+
+Please let the doctor's clinic know. To discuss a new date, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Rao
+4. Friday, 15 January 2027
+5. 10:30 AM – 01:30 PM
+6. CMP-1024
+7. Resource Issue
+
+### 70. `camp_cancelled_by_client`
+
+To: Contact person. Automatic sending: built, switched off. Message 8B.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp has been cancelled, as requested by your team. Here are the details:
+
+*Doctor:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Camp Time:* {{5}}
+*Booking ID:* {{6}}
+
+If this is not correct, tap Ask coordinator.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Ask coordinator`
+
+Samples:
+
+1. Morning
+2. Vikram Shah
+3. Rao
+4. Friday, 15 January 2027
+5. 10:30 AM – 01:30 PM
+6. CMP-1024
+
+### 71. `camp_cancelled_hcw`
+
+To: HCW. Automatic sending: built, switched off. Message 8C. Replaces `camp_cancelled`.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp has been cancelled. Please do not travel to the clinic. Here are the details:
+
+*Doctor Name:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Clinic Timing:* {{5}}
+*Clinic Address:* {{6}}
+
+If you have a question, tap Need help.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Need help`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. Rao
+4. Friday, 15 January 2027
+5. 10:30 AM – 01:30 PM
+6. 12 MG Road, Pune
+
+### 72. `camp_hcw_released`
+
+To: The HCW who is no longer on the camp. Automatic sending: built, switched off. Message 8E. Replaces `camp_worker_released`.
+
+```text
+Good {{1}}, {{2}}!
+
+You are no longer assigned to this camp. Please do not travel to the clinic. Here are the details:
+
+*Doctor Name:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Clinic Timing:* {{5}}
+*Clinic Address:* {{6}}
+
+If you have a question, tap Need help.
+
+– Zen, your Tylo Assistant
+```
+
+Quick reply: `Need help`
+
+Samples:
+
+1. Morning
+2. Asha Patil
+3. Rao
+4. Friday, 15 January 2027
+5. 10:30 AM – 01:30 PM
+6. 12 MG Road, Pune
+
+### 73. `camp_feedback_smooth`
+
+To: Contact person. Automatic sending: built, switched off. Message 7A. Used when no problem was recorded and the HCW was not more than 15 minutes late. Replaces `camp_completed_client`.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp has been completed, and {{3}} people were screened. We hope everything went smoothly for you and the doctor.
+
+*Doctor:* Dr. {{4}}
+*Clinic Date:* {{5}}
+*Booking ID:* {{6}}
+
+Please rate the service at this camp. It takes less than a minute.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Give feedback` opens https://YOUR-TYLO-ONE-ADDRESS/f/{{1}}
+
+Samples:
+
+1. Afternoon
+2. Vikram Shah
+3. 42
+4. Rao
+5. Friday, 15 January 2027
+6. CMP-1024
+
+### 74. `camp_feedback_late`
+
+To: Contact person. Automatic sending: built, switched off. Message 7B. Used when the HCW arrived more than 15 minutes late.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp has been completed. We know our Health Care Worker reached {{3}} minutes late, and we are sorry for the delay. We hope the rest of the camp went smoothly.
+
+*Doctor:* Dr. {{4}}
+*Clinic Date:* {{5}}
+*Booking ID:* {{6}}
+
+Please rate the service at this camp. It takes less than a minute.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Give feedback` opens https://YOUR-TYLO-ONE-ADDRESS/f/{{1}}
+
+Samples:
+
+1. Afternoon
+2. Vikram Shah
+3. 25
+4. Rao
+5. Friday, 15 January 2027
+6. CMP-1024
+
+### 75. `camp_feedback_problem`
+
+To: Contact person. Automatic sending: built, switched off. Message 7C. Used when a problem the client would notice was recorded.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp has been completed. We know this camp did not go as planned, and we are sorry for the trouble. Your coordinator has been informed, and your feedback will help us put it right.
+
+*Doctor:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Booking ID:* {{5}}
+
+Please rate the service at this camp. It takes less than a minute.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Give feedback` opens https://YOUR-TYLO-ONE-ADDRESS/f/{{1}}
+
+Samples:
+
+1. Afternoon
+2. Vikram Shah
+3. Rao
+4. Friday, 15 January 2027
+5. CMP-1024
+
+### 76. `camp_feedback_neutral`
+
+To: Contact person. Automatic sending: built, switched off. Message 7, neutral. Used when there is no patient count, or the coordinator did not confirm in a day how the camp went.
+
+```text
+Good {{1}}, {{2}}!
+
+Your camp has been completed.
+
+*Doctor:* Dr. {{3}}
+*Clinic Date:* {{4}}
+*Booking ID:* {{5}}
+
+Please rate the service at this camp. It takes less than a minute.
+
+– Zen, your Tylo Assistant
+```
+
+Button: `Give feedback` opens https://YOUR-TYLO-ONE-ADDRESS/f/{{1}}
+
+Samples:
+
+1. Afternoon
+2. Vikram Shah
+3. Rao
+4. Friday, 15 January 2027
+5. CMP-1024
+
 ## How often to send
 
 Most messages go to the same people, so fewer and clearer ones keep the number's quality rating good. People who feel spammed block or report it, and Meta then limits sending.
@@ -1186,7 +1754,7 @@ node scripts/submit-whatsapp-templates.mjs --site https://live-address --all
 node scripts/submit-whatsapp-templates.mjs --site https://live-address --all --send
 ```
 
-The first line only shows what would be sent. The second submits. Leave out `--all` for the "Submit first" group only. It is safe to run again: messages already at Meta are skipped, and their status is shown. Add `--update` to also replace older wording once Meta has finished reviewing it.
+The first line only shows what would be sent. The second submits. Leave out `--all` for the "Submit first" group only, or use `--camp-one` in its place for only the new Camp One messages. `--status` in place of `--send` only shows what Meta holds. It is safe to run again: messages already at Meta are skipped, and their status is shown. Add `--update` to also replace older wording once Meta has finished reviewing it.
 
 ## Not on WhatsApp
 

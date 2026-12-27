@@ -306,6 +306,11 @@ import {
   releaseHcwOnReschedule,
   RESCHEDULE_CLEAR_KEYS,
 } from './campAccountability.js';
+import { isBackoutOpen, settleBackout } from './campHcwBackout.js';
+import { feedbackForCamp, feedbackResults } from './campFeedback.js';
+import { isFeedbackCheckOpen, saveFeedbackCheck, unclearReason } from './campFeedbackMessages.js';
+import { env } from '../../config/env.js';
+import { campDateFacts, isCampDateUnconfirmed, isStartTimeMissing, isStartTimeStillMissing } from './campBookingFacts.js';
 import {
   notifyCampWorkflow,
   notifyCampCreates,
@@ -430,6 +435,8 @@ async function enrichCamp(camp) {
     approvalBlockers.unshift('Request data is incomplete — complete all required fields before approval');
   }
   obj.approvalBlockers = approvalBlockers;
+  obj.hcwBackoutOpen = isBackoutOpen(obj);
+  obj.feedbackCheckReason = env.campOneMessagesEnabled && isFeedbackCheckOpen(obj) ? unclearReason(obj) : '';
   obj.requestStageComplete = approvalBlockers.length === 0;
   const pendingReview = obj.status === 'pending_review';
   obj.canApprove = pendingReview && approvalBlockers.length === 0;
@@ -1024,6 +1031,8 @@ function campPayloadFromBody(body, existing = null, client = null, options = {})
         : existing?.longitude ?? null,
     campDate: campDate || existing?.campDate || '',
     ...schedule,
+    ...(existing ? campDateFacts(existing, body) : { campDateUnconfirmed: isCampDateUnconfirmed(body) }),
+    startTimeMissing: existing ? isStartTimeStillMissing(existing, body) : isStartTimeMissing(body),
     expectedPatients: Math.max(
       0,
       Number(body.expectedPatients ?? existing?.expectedPatients ?? 0) || 0
@@ -2343,6 +2352,8 @@ router.get(
     if (enriched.isOverdue && camp.status === 'approved' && !camp.executionOverdueNotifiedAt) {
       camp.executionOverdueNotifiedAt = new Date().toISOString();
       await camp.save();
+      // Without this, the first save from this page is refused as "changed elsewhere".
+      enriched.updatedAt = camp.updatedAt;
       await notifyCampWorkflow({ camp, action: 'execution_overdue', actorId: null });
     }
     res.json({ data: enriched });
@@ -2900,6 +2911,7 @@ router.put(
     if (!admin && (lifecycleOnly || stage !== 'request')) {
       DUPLICATE_IDENTITY_FIELDS.forEach((key) => { delete payload[key]; });
       REQUEST_STAGE_PRESERVE_FIELDS.forEach((key) => { delete payload[key]; });
+      ['startTimeMissing', 'campDateUnconfirmed', 'campDateConfirmedAt'].forEach((key) => { delete payload[key]; });
     }
     // paymentSubmitStatus / financePaymentStatus are never free-select via Camp PUT:
     // Confirm Payment / Hold / Release Hold endpoints + Finance One Payment Done only.
@@ -3438,6 +3450,57 @@ router.post(
   canRequest,
   asyncHandler(async (req, res) => transitionCamp(req, res, 'pending_review', 'submit_review'))
 );
+/** The HCW said on WhatsApp that they cannot attend; the coordinator spoke to them and they are still coming. */
+router.post(
+  '/camps/:id/hcw-backout/still-coming',
+  canRequest,
+  asyncHandler(async (req, res) => {
+    const camp = await loadCampForUser(req, req.params.id);
+    if (!isBackoutOpen(camp)) {
+      throw new AppError('This is already settled. Reload the camp to see its current Health Care Worker.', 400, 'VALIDATION_ERROR');
+    }
+    const before = camp.toObject();
+    await settleBackout(before, { actor: actor(req) });
+    const saved = await loadCampForUser(req, req.params.id);
+    await audit(req, 'camp_ops.hcw_still_coming', 'camp_ops_camp', camp._id, before, saved.toObject());
+    res.json({ data: await enrichCamp(saved) });
+  })
+);
+/** A completed camp where it is unclear how it went: the answer decides the client's feedback message. */
+router.post(
+  '/camps/:id/feedback-check',
+  canRequest,
+  asyncHandler(async (req, res) => {
+    const { result } = req.body || {};
+    if (!['ok', 'problem'].includes(result)) throw new AppError('Choose No problem or Had a problem', 400, 'VALIDATION_ERROR');
+    const camp = await loadCampForUser(req, req.params.id);
+    if (!isFeedbackCheckOpen(camp)) {
+      throw new AppError('This is already settled. The feedback message no longer waits for an answer.', 400, 'VALIDATION_ERROR');
+    }
+    const before = camp.toObject();
+    await saveFeedbackCheck(before, { result, actor: actor(req) });
+    const saved = await loadCampForUser(req, req.params.id);
+    await audit(req, 'camp_ops.feedback_check', 'camp_ops_camp', camp._id, before, saved.toObject());
+    res.json({ data: await enrichCamp(saved) });
+  })
+);
+
+router.get('/camps/:id/feedback', canRead, asyncHandler(async (req, res) => {
+  const camp = await loadCampForUser(req, req.params.id);
+  res.json({ data: await feedbackForCamp(String(camp._id)) });
+}));
+
+/** Averages by HCW, client and programme, with every answer, for the camps this person may see. */
+router.get('/feedback', canRead, asyncHandler(async (req, res) => {
+  const { dateFrom = '', dateTo = '' } = req.query;
+  if ([dateFrom, dateTo].some((day) => day && !/^\d{4}-\d{2}-\d{2}$/.test(String(day)))) throw new AppError('Choose a valid date', 400, 'VALIDATION_ERROR');
+  const visible = async (ids) => {
+    const filter = await scopeCampFilter(req, { isDeleted: false, _id: { $in: ids } });
+    return new Set((await CampOpsCamp.find(filter).select('_id').limit(ids.length)).map((camp) => String(camp._id)));
+  };
+  res.json({ data: await feedbackResults({ dateFrom, dateTo, visible, liveNames: enrichRowsWithLiveClientNames }) });
+}));
+
 router.post(
   '/camps/:id/hcw-gap/approve',
   canApprove,
@@ -3448,6 +3511,7 @@ router.post(
     }
     const before = camp.toObject();
     camp.hcwGapOverridePendingApproval = false;
+    camp.hcwGapApprovedAt = new Date().toISOString();
     await camp.save();
     await audit(req, 'camp_ops.hcw_gap_approve', 'camp_ops_camp', camp._id, before, camp.toObject());
     await markMatchingNotificationsActioned({
@@ -6596,6 +6660,8 @@ router.post(
           requestDate: row.requestDate || localTodayIso(),
           lifecycleStage: 'request',
           ...schedule,
+          startTimeMissing: isStartTimeMissing(row),
+          bulkBooking: true,
           expectedPatients: row.expectedPatients || 0,
           ...contactFields,
           remarks: row.remarks || '',

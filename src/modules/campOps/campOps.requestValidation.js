@@ -159,6 +159,7 @@ export function getRequestStageBlockers(camp = {}, options = {}) {
   if (!hasText(camp.campaignType)) errors.push('Division / therapy is required');
   if (!hasText(camp.campaignName)) errors.push('Method is required');
   if (!hasText(camp.campDate)) errors.push('Camp date is required');
+  else if (camp.campDateUnconfirmed === true) errors.push('Camp date must be corrected or confirmed');
 
   const startTime = trimStr(camp.startTime);
   const endTime = trimStr(camp.endTime);

@@ -2,6 +2,7 @@ import {
   CAMP_PASTE_TABULAR_FIELD_KEYS,
   compactFieldName,
   getImportFieldDefinitions,
+  isDoctorPhoneLabel,
   preprocessFieldName,
 } from './pasteFieldRegistry.js';
 
@@ -33,7 +34,7 @@ function buildNormalizedCandidates(fieldDef) {
 function scoreHeaderToField(header, fieldDef) {
   const compact = compactFieldName(header);
   const normalized = preprocessFieldName(header);
-  if (!compact) return 0;
+  if (!compact || isDoctorPhoneLabel(header)) return 0;
 
   const compactCandidates = buildCompactCandidates(fieldDef);
   const normalizedCandidates = buildNormalizedCandidates(fieldDef);

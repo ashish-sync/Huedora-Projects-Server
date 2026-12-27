@@ -26,6 +26,12 @@ export function compactFieldName(value) {
   return preprocessFieldName(value).replace(/\s+/g, '');
 }
 
+/** "Doctor Mobile", "Dr. Contact No": camp messages go to the contact number, so it is never taken from here. */
+export function isDoctorPhoneLabel(label) {
+  const words = preprocessFieldName(label);
+  return /\b(dr|doctor|doctors|hcp)\b/.test(words) && /\b(mobile|mob|phone|cell|whatsapp|contact)\b/.test(words) && !/\bperson\b/.test(words);
+}
+
 export function isNullValue(value) {
   const normalized = preprocessFieldName(value);
   return NULL_VALUES.has(normalized);

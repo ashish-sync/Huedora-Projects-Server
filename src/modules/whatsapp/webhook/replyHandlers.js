@@ -1,7 +1,7 @@
 /** Modules that act on the answers to their own messages, such as the birthday card's buttons. */
 const handlers = [];
 
-/** `handle({ type, text, contextWamid, wamid, phoneE164, waContactId })` returns true when nobody else needs to answer. */
+/** `handle({ type, text, choice, contextWamid, wamid, phoneE164, waContactId, conversation, senderName, sendingOn })` returns true when nobody else needs to answer. */
 export function registerReplyHandler(handle) {
   handlers.push(handle);
 }

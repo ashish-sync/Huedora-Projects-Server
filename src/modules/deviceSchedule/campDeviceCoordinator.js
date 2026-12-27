@@ -235,6 +235,9 @@ export async function finalizeCampTerminalWithDeviceRelease({
     campPlain.deviceAllocationStatus = 'pending';
   }
 
+  // This write keeps whatever it is given, and a cancelled camp has just changed: messages about it look here.
+  campPlain.updatedAt = new Date().toISOString();
+
   // Persist cancelled/refused camp outside scheduling TX so Cancel by Tylo/Client
   // is not blocked by SCHEDULE_TX_REQUIRED on standalone Mongo.
   const { bulkUpsertDocuments } = await import('../../store/persistence.js');

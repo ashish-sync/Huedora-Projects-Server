@@ -27,6 +27,7 @@ export function parsedFieldsToCampRow(parsedFields = {}, defaults = {}, pinMaste
     campaignName: trimStr(defaults.campaignName) || 'BMD',
     campDate: trimStr(parsedFields.camp_date),
     startTime: trimStr(parsedFields.camp_start_time) || '09:00',
+    startTimeMissing: !trimStr(parsedFields.camp_start_time),
     endTime: trimStr(parsedFields.camp_end_time),
     doctorName: trimStr(parsedFields.doctor_name),
     doctorCode: trimStr(parsedFields.doctor_code),

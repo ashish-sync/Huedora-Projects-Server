@@ -630,6 +630,17 @@ async function main() {
     import('./modules/campOps/campWhatsAppAlerts.js')
       .then(({ startCampWhatsAppAlerts }) => startCampWhatsAppAlerts())
       .catch((err) => console.warn('[camp-whatsapp] failed to start:', err?.message || err));
+    import('./modules/campOps/campOneMessages.js')
+      .then(async ({ startCampOneMessages }) => {
+        if (!startCampOneMessages()) return;
+        (await import('./modules/campOps/campClosedMessages.js')).startCampClosedMessages();
+        (await import('./modules/campOps/campOneReplies.js')).startCampOneReplies();
+        (await import('./modules/campOps/campFeedbackMessages.js')).startCampFeedback();
+      })
+      .catch((err) => console.warn('[camp-one] failed to start:', err?.message || err));
+    import('./modules/campOps/campCoordinatorAlerts.js')
+      .then(({ startCoordinatorAlerts }) => startCoordinatorAlerts())
+      .catch((err) => console.warn('[coordinator-alerts] failed to start:', err?.message || err));
     import('./modules/greetings/birthdayGreetings.js')
       .then(({ startBirthdayGreetings }) => startBirthdayGreetings())
       .catch((err) => console.warn('[birthday] failed to start:', err?.message || err));

@@ -14,6 +14,7 @@ import {
 } from '../utils/whatsappParser.js';
 import { buildWhatsAppAutoReply } from '../utils/emailReplyTemplates.js';
 import { appendIngestReviewRemarks } from '../utils/ingestReviewNotes.js';
+import { markBulkBooking } from '../../campBookingFacts.js';
 
 export function normalizeWhatsAppPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -182,6 +183,8 @@ export async function processWhatsAppMessage(message) {
     });
     results.push({ ...result, partial: camp.partial, partialFields: camp.partialFields });
   }
+
+  await markBulkBooking(results.filter((item) => item.status === 'created').map((item) => item.id));
 
   const replyText = buildWhatsAppAutoReply({ results });
   await sendWhatsAppText(message.from, replyText);

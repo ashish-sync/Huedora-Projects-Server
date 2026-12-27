@@ -1,6 +1,7 @@
 import { normalizeCampName } from '../config/campNames.js';
 import { formatCampTextPayload } from '../../campOps.helpers.js';
 import { findStateInText } from '../../../geo/indianStateNames.js';
+import { istTodayIso } from '../../istTime.js';
 import { parseLocalDateInput, computeEndTime, parseTimeToMinutes, resolveClinicHospitalName } from './campHelpers.js';
 import {
   cleanFieldValue,
@@ -100,43 +101,34 @@ export function extractDateFromText(text) {
   return null;
 }
 
+/** The next time this day and month comes round, today included, when the message gives no year. */
+function dayAndMonthToIso(day, month, year) {
+  if (month == null) return null;
+  const iso = (y) => parseLocalDateInput(`${y}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+  if (year) return iso(year);
+  const today = istTodayIso();
+  const thisYear = Number(today.slice(0, 4));
+  const date = iso(thisYear);
+  return date && date >= today ? date : iso(thisYear + 1);
+}
+
+/** YYYY-MM-DD, or null when the text is not a date. */
 export function parseFlexibleDate(value) {
   const text = String(value || '').trim();
   if (!text) return null;
 
-  const local = parseLocalDateInput(text);
-  if (local) return local;
-
-  const dmy = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/.exec(text);
-  if (dmy) {
-    let year = Number(dmy[3]);
-    if (year < 100) year += 2000;
-    const date = new Date(year, Number(dmy[2]) - 1, Number(dmy[1]));
-    return Number.isNaN(date.getTime()) ? null : date;
-  }
-
-  const dayMonthYear = /^(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{4})?$/i.exec(text);
+  // Before the general reader, which puts a date without a year in 2001.
+  const dayMonthYear = /^(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*(\d{4})?$/i.exec(text);
   if (dayMonthYear) {
-    const month = monthIndex(dayMonthYear[2]);
-    if (month == null) return null;
-    let year = dayMonthYear[3] ? Number(dayMonthYear[3]) : new Date().getFullYear();
-    const date = new Date(year, month, Number(dayMonthYear[1]));
-    if (!dayMonthYear[3] && date < new Date()) date.setFullYear(year + 1);
-    return Number.isNaN(date.getTime()) ? null : date;
+    return dayAndMonthToIso(dayMonthYear[1], monthIndex(dayMonthYear[2]), dayMonthYear[3]);
   }
 
   const monthDayYear = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+(\d{4}))?$/i.exec(text);
   if (monthDayYear) {
-    const month = monthIndex(monthDayYear[1]);
-    if (month == null) return null;
-    let year = monthDayYear[3] ? Number(monthDayYear[3]) : new Date().getFullYear();
-    const date = new Date(year, month, Number(monthDayYear[2]));
-    if (!monthDayYear[3] && date < new Date()) date.setFullYear(year + 1);
-    return Number.isNaN(date.getTime()) ? null : date;
+    return dayAndMonthToIso(monthDayYear[2], monthIndex(monthDayYear[1]), monthDayYear[3]);
   }
 
-  const parsed = new Date(text);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  return parseLocalDateInput(text);
 }
 
 function extractTimingRange(text) {
@@ -326,14 +318,8 @@ export function normalizeCampRow(raw = {}, { from = '', knownClients = [] } = {}
     fields.clientName = normalizeClientLabel(fields.clientName);
   }
 
-  let campDate = fields.campDate;
-  if (typeof campDate === 'string') {
-    campDate = parseFlexibleDate(campDate) || extractDateFromText(campDate);
-  }
-  if (!(campDate instanceof Date) || Number.isNaN(campDate.getTime())) {
-    campDate = extractDateFromText(JSON.stringify(fields)) || new Date();
-    campDate.setHours(0, 0, 0, 0);
-  }
+  const givenDate = readCampDate(fields.campDate);
+  const campDate = givenDate || extractDateFromText(JSON.stringify(fields)) || istTodayIso();
 
   const startTime = normalizeTimeString(fields.startTime) || '09:00';
   let endTime = normalizeTimeString(fields.endTime) || '';
@@ -358,7 +344,9 @@ export function normalizeCampRow(raw = {}, { from = '', knownClients = [] } = {}
     state: String(fields.state || '').trim(),
     pincode: String(fields.pincode || '').trim(),
     campDate,
+    campDateGuess: givenDate ? '' : campDate,
     startTime,
+    startTimeMissing: !normalizeTimeString(fields.startTime),
     endTime,
     durationHours,
     expectedPatients,
@@ -369,13 +357,17 @@ export function normalizeCampRow(raw = {}, { from = '', knownClients = [] } = {}
   });
 }
 
+function readCampDate(value) {
+  return value instanceof Date ? parseLocalDateInput(value) : parseFlexibleDate(value) || extractDateFromText(value);
+}
+
 export function parseCampMessageBlock(text, options = {}) {
   const fields = extractLabeledFieldsFromBlock(text);
   const row = normalizeCampRow(fields, options);
   const partialFields = [];
 
   if (row.clientName === PENDING_IMPORT_CLIENT_NAME) partialFields.push('clientName');
-  if (!fields.campDate) partialFields.push('campDate');
+  if (!readCampDate(fields.campDate)) partialFields.push('campDate');
   if (!fields.doctorName) partialFields.push('doctorName');
   if (!fields.city) partialFields.push('city');
 

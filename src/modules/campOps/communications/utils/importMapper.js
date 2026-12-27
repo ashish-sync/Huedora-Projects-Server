@@ -3,6 +3,7 @@ import { parseLocalDateInput, computeDurationHours, resolveCampSchedule, resolve
 import { CAMP_IMPORT_FIELDS } from '../../campOps.constants.js';
 import { matchImportColumns, getImportFieldDefinitions } from '../../import/importColumnMatcher.js';
 import { formatCampTextPayload } from '../../campOps.helpers.js';
+import { isStartTimeMissing } from '../../campBookingFacts.js';
 
 export { CAMP_IMPORT_FIELDS };
 export { matchImportColumns, getImportFieldDefinitions };
@@ -96,6 +97,7 @@ export function validateMappedRows(rows) {
       pincode: String(row.pincode || '').trim(),
       campDate,
       startTime: schedule.startTime,
+      startTimeMissing: isStartTimeMissing(row),
       endTime: schedule.endTime,
       durationHours: schedule.durationHours,
       expectedPatients: expectedPatients ?? 0,
