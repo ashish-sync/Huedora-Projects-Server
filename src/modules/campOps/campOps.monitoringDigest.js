@@ -20,8 +20,9 @@ import {
   isMonitoringCohortCamp,
 } from './campOps.monitoring.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
+import { formatDate, formatWeekdayDate } from '../../utils/dateFormat.js';
 import { istDateTimeParts, istTodayIso } from './istTime.js';
-import { ATTENTION, FONT, INK, ON_TRACK, RULE, buttonHtml as linkButtonHtml, escapeHtml } from '../emailCenter/emailLayout.js';
+import { ATTENTION, ATTENTION_TEXT, FONT, INK, MUTED_INK, ON_TRACK, RULE, buttonHtml as linkButtonHtml, escapeHtml } from '../emailCenter/emailLayout.js';
 import { isEmailRuleOn, isEmailTransportConfigured, queueEmail } from '../emailCenter/emailCenter.service.js';
 
 /** Send once after this hour IST (18:00). */
@@ -34,8 +35,7 @@ export const UNASSIGNED_CAMPS_TRIGGER = 'camp-monitoring-unassigned';
 const DIGEST_BODY_LIMIT = 84_000;
 const ON_TRACK_LIMIT = 40;
 
-const MUTED = 'font-size:13px;color:#51647A;';
-const ATTENTION_TEXT = '#9A4A00';
+const MUTED = `font-size:13px;color:${MUTED_INK};`;
 
 /** Exceptions in the order the email shows them. */
 const EXCEPTION_LABEL = {
@@ -85,14 +85,6 @@ function formatExceptionList(exceptions = []) {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** 2026-12-26 → 26 December 2026 */
-function longDate(iso) {
-  const day = new Date(`${iso}T00:00:00Z`);
-  return Number.isNaN(day.getTime())
-    ? iso
-    : day.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-}
-
 function exceptionCounts(byException = {}) {
   return Object.keys(EXCEPTION_LABEL)
     .map((code) => ({ code, label: MONITORING_EXCEPTION_LABEL[code] || code, count: Number(byException[code]) || 0 }))
@@ -129,7 +121,7 @@ function buildAnalysisLines(summary = {}) {
   return lines;
 }
 
-const cellHtml = (html, style = '') => `<td valign="top" style="${FONT}padding:11px 12px 11px 0;border-bottom:1px solid ${RULE};font-size:14px;line-height:20px;color:${INK};${style}">${html}</td>`;
+const cellHtml = (html, style = '') => `<td valign="top" style="${FONT}padding:11px 12px 11px 0;border-bottom:1px solid ${RULE};font-size:15px;line-height:22px;color:${INK};${style}">${html}</td>`;
 const mutedHtml = (text) => `<br><span style="${MUTED}">${escapeHtml(text)}</span>`;
 
 /** The day in one bar: the amber share needs attention, the teal share is on track. */
@@ -145,7 +137,7 @@ function splitBarHtml(attention, total, selfies) {
   return [
     '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>',
     part(ATTENTION, share), part(ON_TRACK, 100 - share), '</tr></table>',
-    `<p style="${FONT}margin:10px 0 0;font-size:14px;line-height:24px;color:${INK};">`,
+    `<p style="${FONT}margin:10px 0 0;font-size:15px;line-height:24px;color:${INK};">`,
     key(ATTENTION, `${attention} need${attention === 1 ? 's' : ''} attention`),
     key(ON_TRACK, `${total - attention} on track`),
     `<span style="white-space:nowrap;">Selfies uploaded: ${selfies} of ${total}</span></p>`,
@@ -156,7 +148,7 @@ function exceptionFiguresHtml(byException = {}) {
   const cells = Object.entries(EXCEPTION_LABEL).map(([code, label], i) => {
     const count = Number(byException[code]) || 0;
     return [
-      `<td class="fig" width="25%" valign="top" style="${FONT}padding:2px 8px 2px ${i ? 16 : 0}px;${i ? `border-left:1px solid ${RULE};` : ''}color:${count ? INK : '#51647A'};">`,
+      `<td class="fig" width="25%" valign="top" style="${FONT}padding:2px 8px 2px ${i ? 16 : 0}px;${i ? `border-left:1px solid ${RULE};` : ''}color:${count ? INK : MUTED_INK};">`,
       `<div style="font-size:24px;line-height:30px;font-weight:600;">${count}</div>`,
       `<div style="font-size:13px;line-height:18px;">${label}</div></td>`,
     ].join('');
@@ -185,7 +177,7 @@ const campColumns = (last) => [['Camp', '23%'], ['Client', '33%'], ['HCW', '22%'
 
 function campTableHtml(title, rowsHtml, columns) {
   const head = columns
-    .map(([name, width]) => `<th align="left" width="${width}" style="${FONT}padding:0 12px 8px 0;border-bottom:2px solid ${INK};font-size:13px;line-height:18px;font-weight:600;color:#51647A;">${name}</th>`)
+    .map(([name, width]) => `<th align="left" width="${width}" style="${FONT}padding:0 12px 8px 0;border-bottom:2px solid ${INK};font-size:13px;line-height:18px;font-weight:600;color:${MUTED_INK};">${name}</th>`)
     .join('');
   return [
     `<h2 style="${FONT}margin:32px 0 12px;font-size:18px;line-height:24px;font-weight:600;color:${INK};">${title}</h2>`,
@@ -243,7 +235,7 @@ export function renderMonitoringDigestBody(payload = {}) {
   }
 
   const digestText = [
-    `${headline}, ${longDate(date)}`,
+    `${headline}, ${formatDate(date)}`,
     '',
     ...analysis.map((line) => `• ${line}`),
     '',
@@ -257,9 +249,9 @@ export function renderMonitoringDigestBody(payload = {}) {
 
   return {
     date,
-    subject: `Camp monitoring, ${longDate(date)}: ${headline}`,
+    subject: `Camp monitoring, ${formatDate(date)}: ${headline}`,
     title: headline,
-    periodLabel: longDate(date),
+    periodLabel: formatWeekdayDate(date),
     digestHtml,
     digestText,
     analysis,
@@ -309,13 +301,13 @@ export function renderUnassignedCampsBody(camps = [], { now = new Date() } = {})
   }
 
   const title = `${plural(total, 'camp')} ${total === 1 ? 'has' : 'have'} no assigned user`;
-  const subject = `${title}, ${longDate(date)}`;
+  const subject = `${title}, ${formatDate(date)}`;
   return {
     date,
     total,
     subject,
     title,
-    periodLabel: longDate(date),
+    periodLabel: formatWeekdayDate(date),
     digestHtml: [
       campTableHtml('Programmes to fix', rowsHtml, [['Client and programme', '45%'], ['Camps', '55%']]),
       listed < total

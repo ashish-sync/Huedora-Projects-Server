@@ -3,6 +3,8 @@ import {
   isEmailReplyEnabled,
   sendTransactionalEmail,
 } from './communications/services/emailClient.js';
+import { formatDate } from '../../utils/dateFormat.js';
+import { detailsHtml, emailHtml, escapeHtml, noteHtml, textHtml } from '../emailCenter/emailLayout.js';
 
 export function isCampStakeholderEmailEnabled() {
   if (process.env.CAMP_STAKEHOLDER_EMAIL_ENABLED === 'false') return false;
@@ -47,6 +49,22 @@ export function buildCampStakeholderEmail({
   return {
     subject,
     text: lines.join('\n'),
+    html: emailHtml({
+      title: escapeHtml(title),
+      line: audience === 'manager' ? 'Copy for the reporting manager' : 'For the assigned coordinator',
+      moduleName: 'Camp One',
+      body: [
+        textHtml(greeting),
+        textHtml(body),
+        detailsHtml([
+          ['Camp', campLabel],
+          ['Client', camp.clientName],
+          ['Method', camp.campaignName],
+          ['Camp date', formatDate(camp.campDate)],
+        ].filter(([, value]) => value).map(([label, value]) => [label, escapeHtml(value)])),
+        noteHtml(audienceNote),
+      ].join(''),
+    }),
   };
 }
 
@@ -66,7 +84,7 @@ export async function sendCampStakeholderEmail({
     return { sent: false, skipped: true, reason: 'missing_email' };
   }
 
-  const { subject, text } = buildCampStakeholderEmail({
+  const { subject, text, html } = buildCampStakeholderEmail({
     title,
     body,
     camp,
@@ -75,7 +93,7 @@ export async function sendCampStakeholderEmail({
   });
 
   try {
-    await sendTransactionalEmail({ to: email, subject, text });
+    await sendTransactionalEmail({ to: email, subject, text, html });
     return { sent: true, email };
   } catch (error) {
     console.error(`[camp-email] Failed to send ${audience} alert to ${email}:`, error?.message || error);

@@ -170,6 +170,7 @@ export async function createSupportRequest(body = {}, extras = {}) {
     line: `New support request, ${ticketRef}`,
     moduleName: 'Support',
     body: [
+      paragraphHtml('Hello Support team,'),
       paragraphHtml(escapeHtml(description), 'margin:0;white-space:pre-wrap;'),
       detailsHtml([
         ['Ticket', ticketRef],

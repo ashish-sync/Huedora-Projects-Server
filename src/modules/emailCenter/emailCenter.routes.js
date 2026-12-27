@@ -19,6 +19,7 @@ import {
   updateEmailTemplate,
   updateEmailTrigger,
 } from './emailCenter.service.js';
+import { withSamples } from './emailSamples.js';
 
 const router = Router();
 const canManageEmailCenter = requirePermission(PERMISSIONS.ALL);
@@ -60,6 +61,7 @@ router.get(
   '/overview',
   asyncHandler(async (_req, res) => {
     const data = await getEmailCenterOverview();
+    data.templates = data.templates.map(withSamples);
     res.json({ data });
   })
 );
@@ -107,7 +109,7 @@ router.get(
   '/templates',
   asyncHandler(async (_req, res) => {
     const data = await listEmailTemplates();
-    res.json({ data });
+    res.json({ data: data.map(withSamples) });
   })
 );
 

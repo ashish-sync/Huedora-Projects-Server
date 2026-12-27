@@ -69,7 +69,7 @@ describe('Camp monitoring daily digest', () => {
     });
 
     assert.equal(rendered.date, '2026-12-09');
-    assert.equal(rendered.subject, 'Camp monitoring, 9 December 2026: 2 of 3 camps need attention');
+    assert.equal(rendered.subject, 'Camp monitoring, 09-12-2026: 2 of 3 camps need attention');
     assert.equal(rendered.total, 3);
     assert.equal(rendered.attentionCount, 2);
     assert.ok(rendered.analysis.some((line) => /2 camps need attention/i.test(line)));

@@ -19,6 +19,7 @@ import {
 import { DEFAULT_EMAIL_TEMPLATES, DEFAULT_EMAIL_TRIGGERS } from './emailCenter.defaults.js';
 import { formatDateTime } from '../../utils/dateFormat.js';
 import { inlineImagesFor } from './emailImages.js';
+import { withLetterhead } from './emailLayout.js';
 
 const SETTINGS_ID = 'default';
 const MAX_QUEUE_ATTEMPTS = 3;
@@ -427,7 +428,7 @@ export async function queueEmail({
     replyTo: normalizeEmail(replyTo),
     attachments: storedAttachments,
     subject: String(rendered.subject || subject || '').trim(),
-    html: String(rendered.html || html || ''),
+    html: withLetterhead({ html: rendered.html || html, text: rendered.text || text, subject: rendered.subject || subject }),
     text: String(rendered.text || text || ''),
     payload: payload && typeof payload === 'object' ? payload : {},
     attempts: 0,
@@ -460,7 +461,8 @@ export async function sendNow({
   }
   const identity = getSystemEmailIdentity();
   const transport = getTransport();
-  const files = [...(attachments || []), ...(await inlineImagesFor(html))];
+  const designed = withLetterhead({ html, text, subject });
+  const files = [...(attachments || []), ...(await inlineImagesFor(designed))];
   return transport.sendMail({
     from: fromName ? { name: fromName, address: identity.fromEmail } : identity.from,
     replyTo: replyTo || identity.replyTo,
@@ -469,7 +471,7 @@ export async function sendNow({
     ...(bcc?.length ? { bcc } : {}),
     ...(files.length ? { attachments: files } : {}),
     subject,
-    html,
+    html: designed,
     text,
   });
 }

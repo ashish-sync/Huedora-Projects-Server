@@ -58,6 +58,7 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     subject: '{{subject}}',
     html: emailHtml({
       title: '{{title}}',
+      line: 'About your TYLO ONE account',
       moduleName: 'Account security',
       body: [HELLO, paragraphHtml('{{message}}')].join(''),
     }),
@@ -72,11 +73,13 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     category: 'important',
     subject: '{{subject}}',
     html: emailHtml({
-      wide: true,
       title: '{{title}}',
-      line: 'For {{recipientName}}, <span style="white-space:nowrap;">{{periodLabel}}</span>',
-      intro: 'Nobody received these camps in today’s monitoring email, because no active user is assigned to their programme. In Client Master, add an Assigned User to each programme below, and check its division and camp type are filled in.',
-      body: '{{digestHtml}}',
+      line: 'Camp monitoring, {{periodLabel}}',
+      body: [
+        HELLO,
+        paragraphHtml('Nobody received these camps in today’s monitoring email, because no active user is assigned to their programme. In Client Master, add an Assigned User to each programme below, and check its division and camp type are filled in.'),
+        '{{digestHtml}}',
+      ].join(''),
       moduleName: 'Camp One',
     }),
     text: 'Hello {{recipientName}},\n\n{{digestText}}\n',
@@ -90,10 +93,9 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     category: 'important',
     subject: '{{subject}}',
     html: emailHtml({
-      wide: true,
       title: '{{title}}',
-      line: 'Camp monitoring for {{recipientName}}, <span style="white-space:nowrap;">{{periodLabel}}</span>',
-      body: '{{digestHtml}}',
+      line: 'Camp monitoring, {{periodLabel}}',
+      body: [HELLO, '{{digestHtml}}'].join(''),
       moduleName: 'Camp One',
     }),
     text: 'Hello {{recipientName}},\n\n{{digestText}}\n',
@@ -108,8 +110,10 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     subject: 'TYLO ONE email test',
     html: emailHtml({
       title: 'Email is working',
+      line: 'Test email from Email Centre',
       moduleName: 'Email Centre',
       body: [
+        paragraphHtml('Hello,'),
         paragraphHtml('This test confirms that TYLO ONE can send email with its current settings.'),
         detailsHtml([['Sent at', '{{sentAt}}']]),
       ].join(''),
@@ -126,6 +130,7 @@ export const DEFAULT_EMAIL_TEMPLATES = [
     html: emailHtml({
       title: '{{title}}',
       line: 'From {{senderName}}',
+      moduleName: 'Message',
       body: [HELLO, paragraphHtml('{{messageHtml}}', 'margin:0;')].join(''),
     }),
     text: 'Hello {{recipientName}},\n\n{{message}}\n\nSent by {{senderName}}\n',

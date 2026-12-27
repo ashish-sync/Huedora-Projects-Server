@@ -3,6 +3,8 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 
 import { getSystemFromEmail } from '../../../../config/systemEmail.js';
+import { inlineImagesFor } from '../../../emailCenter/emailImages.js';
+import { withLetterhead } from '../../../emailCenter/emailLayout.js';
 import { getAllowedEmailDomains } from '../utils/emailParser.js';
 import { buildImapFetchQuery, describeImapFetchQuery, logEmailProcessSince } from './emailIngestSince.js';
 
@@ -133,7 +135,8 @@ function getSmtpTransport() {
   });
 }
 
-export async function sendTransactionalEmail({ to, subject, text, html }) {
+/** `title`, `line` and `moduleName` head the email when `html` is not a finished one. */
+export async function sendTransactionalEmail({ to, subject, text, html, title, line, moduleName = 'Camp One' }) {
   if (!isEmailReplyEnabled()) {
     console.log('[email] Transactional email skipped — EMAIL_REPLY_ENABLED=false');
     return null;
@@ -145,20 +148,22 @@ export async function sendTransactionalEmail({ to, subject, text, html }) {
   }
 
   const transport = getSmtpTransport();
+  const designed = withLetterhead({ html, text, subject, title, line, moduleName });
   const info = await transport.sendMail({
     from: getSystemFromEmail(),
     to,
     subject,
     text,
-    html,
+    html: designed,
+    attachments: await inlineImagesFor(designed),
   });
 
   console.log(`[email] Transactional email sent | to=${to} | subject="${subject}"`);
   return info;
 }
 
-export async function sendEmailReply({ to, subject, text }) {
-  return sendTransactionalEmail({ to, subject, text });
+export async function sendEmailReply({ to, subject, text, title, line }) {
+  return sendTransactionalEmail({ to, subject, text, title, line });
 }
 
 export async function parseRawEmail(buffer) {

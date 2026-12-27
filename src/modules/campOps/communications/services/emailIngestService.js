@@ -328,6 +328,8 @@ async function processIncomingEmailUnsafe(email, channel = 'unknown') {
         to: from,
         subject: 'HueDora Connect — camp email format',
         text: EMAIL_HELP_TEXT,
+        title: 'How to send a camp request by email',
+        line: 'Automatic reply',
       });
     } catch (error) {
       logIngestError('email', error, { action: 'help-reply', messageId, from });
@@ -365,6 +367,8 @@ async function processIncomingEmailUnsafe(email, channel = 'unknown') {
         to: from,
         subject: `Re: ${subject || 'Camp submission'}`,
         text: replyText,
+        title: 'We received your camp request',
+        line: 'Automatic reply',
       });
     } catch (error) {
       logIngestError('email', error, { action: 'auto-reply', messageId, from });

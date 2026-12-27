@@ -3,6 +3,7 @@
  * One email per kind of problem per hour, however often it happens.
  */
 import { formatDateTime } from '../../utils/dateFormat.js';
+import { withLetterhead } from './emailLayout.js';
 import { isValidEmail } from '../../utils/identityNormalize.js';
 import { isLiveSite } from '../clientMis/clientMis.runs.js';
 import { userIsSuperAdmin } from '../users/systemRole.js';
@@ -59,7 +60,7 @@ export async function sendSystemAlert({ key, title, message, now = Date.now(), l
         dedupeKey: `system-alert:${key}:${Math.floor(now / HOUR)}`,
       });
     } catch {
-      await sendNow({ to, subject, text: safe, html: `<p>${safe}</p>` });
+      await sendNow({ to, subject, text: safe, html: withLetterhead({ text: safe, title, line: 'Needs immediate attention', moduleName: 'System alert' }) });
     }
     return { sent: true };
   } catch (error) {

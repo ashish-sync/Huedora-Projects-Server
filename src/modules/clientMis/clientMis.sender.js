@@ -12,7 +12,7 @@ import {
   queueEmail,
   sendNow,
 } from '../emailCenter/emailCenter.service.js';
-import { FONT, emailHtml, escapeHtml, headingHtml } from '../emailCenter/emailLayout.js';
+import { FONT, emailHtml, escapeHtml, headingHtml, paragraphHtml } from '../emailCenter/emailLayout.js';
 import { notifyEvent } from '../notifications/notifyEvent.js';
 import { User } from '../users/user.model.js';
 import { ClientMisRun, ClientMisSchedule } from './clientMis.model.js';
@@ -223,10 +223,10 @@ async function sendAlerts() {
       subject: `${isLiveSite() ? '' : '[Practice] '}${title}`,
       html: emailHtml({
         title: escapeHtml(title),
+        line: 'Needs attention',
         moduleName: 'Client MIS',
         attention: true,
-        intro: escapeHtml(closing),
-        body: items.map(block).join(''),
+        body: [paragraphHtml('Hello,'), paragraphHtml(escapeHtml(closing)), ...items.map(block)].join(''),
       }),
       text: [...items.map((item) => [item.title, ...item.problems.map((p) => `- ${p}`)].join('\n')), closing].join('\n\n'),
     });

@@ -122,7 +122,7 @@ export function fillPlaceholders(text, values) {
   return String(text || '').replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key) => values[key] ?? match);
 }
 
-const CELL = `${FONT}padding:10px 0;border-bottom:1px solid ${RULE};font-size:14px;line-height:20px;color:${INK};`;
+const CELL = `${FONT}padding:10px 0;border-bottom:1px solid ${RULE};font-size:15px;line-height:22px;color:${INK};`;
 
 function summaryHtml(summary, asOf) {
   const head = (text, align) =>
@@ -143,7 +143,7 @@ function misHtml({ title, subtitle, message, summary, asOf, testNote }) {
   return emailHtml({
     title: escapeHtml(title),
     line: escapeHtml(subtitle),
-    moduleName: 'Camp report',
+    moduleName: 'Client MIS',
     footer: FOOTER,
     body: [
       testNote ? paragraphHtml(escapeHtml(testNote), 'padding:10px 14px;background:#FFF3E3;font-size:13px;line-height:20px;') : '',
