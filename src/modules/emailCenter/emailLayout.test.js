@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { buildCampStakeholderEmail } from '../campOps/campOps.notificationEmail.js';
 import { DEFAULT_EMAIL_TEMPLATES } from './emailCenter.defaults.js';
-import { detailsHtml, emailHtml, escapeHtml, withLetterhead } from './emailLayout.js';
+import { buttonHtml, detailsHtml, emailHtml, escapeHtml, withLetterhead } from './emailLayout.js';
 import { withSamples } from './emailSamples.js';
 
 const LETTERHEAD = emailHtml({ title: '', body: '' }).split('<h1')[0].replace('>TYLO ONE</td>', '></td>');
@@ -83,4 +83,10 @@ test('the footer can be replaced, and typed text can be made safe', () => {
   const html = emailHtml({ title: 'T', body: detailsHtml([['From', escapeHtml('<img src=x>"')]]), footer: 'No reply' });
   assert.match(html, /No reply/);
   assert.doesNotMatch(html, /updates@tylocare|<img src=x>/);
+});
+
+test('a button keeps its space in Outlook, which ignores padding on links', () => {
+  const html = buttonHtml('View full report', 'https://example.com');
+  assert.match(html, /<td [^>]*bgcolor="#1B2FA6"[^>]*mso-padding-alt:13px 28px;/);
+  assert.match(html, /<a href="https:\/\/example\.com"[^>]*;padding:13px 28px;mso-padding-alt:0;/);
 });

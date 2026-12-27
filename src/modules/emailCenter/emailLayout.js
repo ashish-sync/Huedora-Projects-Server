@@ -27,11 +27,16 @@ export const paragraphHtml = (html, style = '') => `<p style="${FONT}margin:0 0 
 export const noteHtml = (html) => paragraphHtml(html, `margin:20px 0 0;font-size:13px;line-height:20px;color:${MUTED_INK};`);
 export const headingHtml = (html) => `<h2 style="${FONT}margin:28px 0 10px;font-size:18px;line-height:24px;font-weight:600;color:${INK};">${html}</h2>`;
 
+/**
+ * Outlook ignores padding on a link and margins on a table, so the space is on the cells there (mso-padding-alt).
+ * Everywhere else it stays on the link, so the whole button can be clicked.
+ */
 export function buttonHtml(label, url) {
   return [
-    '<table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:26px;"><tr>',
-    `<td bgcolor="${BRAND}" style="background:${BRAND};border-radius:4px;">`,
-    `<a href="${url}" style="${FONT}display:inline-block;padding:12px 22px;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;">${label}</a>`,
+    '<table role="presentation" border="0" cellspacing="0" cellpadding="0" style="border-collapse:separate;">',
+    '<tr><td height="18" style="height:18px;font-size:0;line-height:18px;">&nbsp;</td></tr><tr>',
+    `<td align="center" valign="middle" bgcolor="${BRAND}" style="background:${BRAND};border-radius:6px;mso-padding-alt:13px 28px;">`,
+    `<a href="${url}" target="_blank" style="${FONT}display:inline-block;padding:13px 28px;mso-padding-alt:0;border-radius:6px;font-size:15px;line-height:20px;font-weight:600;color:#FFFFFF;text-align:center;text-decoration:none;white-space:nowrap;"><span style="color:#FFFFFF;">${label}</span></a>`,
     '</td></tr></table>',
   ].join('');
 }

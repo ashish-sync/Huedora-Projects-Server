@@ -28,6 +28,8 @@ Wording and samples for Meta: [04-messages-for-approval.md](04-messages-for-appr
 
 The rules above are being replaced by the new Camp One messages (`campOneMessages.js` has the timetable, `campCoordinatorAlerts.js` the alerts). Their own switch is `CAMP_ONE_MESSAGES_ENABLED`. While `CAMP_WHATSAPP_ENABLED` is also on, the new messages to contact persons and HCWs do not start.
 
+Camps from a bulk booking get no messages: an uploaded file, or a paste, email or WhatsApp message that added two or more camps (`bulkBooking` on the camp). Coordinators are still alerted about them. An HCW who was already told about such a camp is still told when it is off.
+
 ### Replies to the new messages
 
 Code: `campOneReplies.js`, and `campHcwBackout.js` for "I can't come". They run before Zen and work even when Zen is off.

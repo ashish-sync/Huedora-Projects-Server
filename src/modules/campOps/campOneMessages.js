@@ -4,13 +4,15 @@
  *
  * | Message | To | When (IST) |
  * | --- | --- | --- |
- * | 1 received | contact person | 5 min after booking, 8 AM to 9 PM; not for bulk bookings |
- * | 2 hcwAssigned | contact person | 5 min after assignment, 8 AM to 9 PM, once per camp; not for bulk bookings |
+ * | 1 received | contact person | 5 min after booking, 8 AM to 9 PM |
+ * | 2 hcwAssigned | contact person | 5 min after assignment, 8 AM to 9 PM, once per camp |
  * | 3 campAssigned | HCW | 5 min after assignment, 6 AM to 10 PM; every new HCW |
  * | dayBefore | HCW | from 10 AM the day before; not when assigned after 6 AM that day |
  * | 4 hcwDetails | contact person | from 11:30 AM the day before; later ones 15 min after message 2; again when the HCW changes |
  * | 5 startSoon | HCW | 15 to 20 min before the start, at any hour |
  * | 6 formPending | HCW | 2 hours after the end, 8 AM to 9 PM, once |
+ *
+ * Camps from a bulk booking get none of these. Coordinators are still alerted about them.
  *
  * While an HCW's "Cannot attend" is not settled, only message 1 can go: the contact person hears nothing
  * and the HCW gets no reminders until the coordinator decides.
@@ -118,7 +120,7 @@ function campEndMs(camp) {
  *   when message 2 went out, whether it can still go, and whether the contact person already has HCW details
  */
 export function dueCampOneMessages(camp, now = new Date(), { message2At = null, message2Coming = true, detailsSent = false } = {}) {
-  if (camp.campDateUnconfirmed || ['cancelled', 'rejected'].includes(camp.status)) return [];
+  if (camp.bulkBooking || camp.campDateUnconfirmed || ['cancelled', 'rejected'].includes(camp.status)) return [];
   const out = [];
   const at = now.getTime();
   const minutes = istMinutesOfDay(now);
@@ -128,14 +130,14 @@ export function dueCampOneMessages(camp, now = new Date(), { message2At = null, 
   const upcoming = isUpcoming(camp, now);
 
   const bookedAt = Math.max(msOf(camp.createdAt) || 0, msOf(camp.campDateConfirmedAt) || 0);
-  if (upcoming && contactHours && !camp.bulkBooking && isFresh(bookedAt, at)) out.push('received');
+  if (upcoming && contactHours && isFresh(bookedAt, at)) out.push('received');
   if (!hasActiveHcw(camp) || isBackoutOpen(camp)) return out;
 
   const assignedAt = assignedMs(camp);
   const isTomorrow = day === addDays(today, 1);
   if (upcoming) {
     // It promises the HCW's details, so it is pointless once they have been sent.
-    const message2Due = !camp.bulkBooking && !detailsSent && contactHours && isFresh(assignedAt, at);
+    const message2Due = !detailsSent && contactHours && isFresh(assignedAt, at);
     if (message2Due) out.push('hcwAssigned');
     if (within(HCW_HOURS, minutes) && isFresh(assignedAt, at)) out.push('campAssigned');
 

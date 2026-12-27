@@ -95,10 +95,22 @@ test('cancelled by Tylo: 8A with the main reason only, 8C to the HCW, once, and 
 
 test('cancelled or rescheduled by the client: 8B with no apology and no reason, and 8C', async () => {
   await world();
-  await cancel(await toldCamp({ bulkBooking: true }), 13, '11:00', BY_CLIENT);
+  await cancel(await toldCamp(), 13, '11:00', BY_CLIENT);
   assert.deepEqual(await closedSweep(13, '11:05'), ['cancelledByClient -', 'hcwCancelled 3210']);
   assert.match(body('cancelledByClient'), /^Good Morning, Vikram Shah!\n\nYour camp has been cancelled, as requested by your team\./);
   assert.doesNotMatch(body('cancelledByClient'), /Reason|sorry/);
+});
+
+test('bulk bookings: a cancellation is not announced, except to an HCW who already knew about the camp', async () => {
+  await world();
+  await cancel(await toldCamp({ bulkBooking: true }), 13, '11:00', BY_CLIENT);
+  assert.deepEqual(await closedSweep(13, '11:05'), [], 'nobody was told about the camp');
+
+  await world();
+  const camp = await toldCamp();
+  camp.bulkBooking = true;
+  await cancel(camp, 13, '11:00', BY_CLIENT);
+  assert.deepEqual(await closedSweep(13, '11:05'), ['hcwCancelled 3210']);
 });
 
 test('typed remarks are never sent: Other shows as Others', async () => {

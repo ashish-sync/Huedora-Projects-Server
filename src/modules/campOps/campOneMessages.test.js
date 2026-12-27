@@ -135,7 +135,7 @@ test('several camps tomorrow: one schedule for the HCW, one list for the contact
 /** Books camps for the 15th with one contact person and a different HCW each. */
 async function manyCamps(count, over = () => ({})) {
   for (let i = 1; i <= count; i += 1) {
-    await assign(await book(10, '10:00', { campId: `CMP-${10 + i}`, bulkBooking: true, ...over(i) }), 10, '10:00', { hcwName: 'Meena Das', hcwContact: `98765432${10 + i}`, ...over(i) });
+    await assign(await book(10, '10:00', { campId: `CMP-${10 + i}`, ...over(i) }), 10, '10:00', { hcwName: 'Meena Das', hcwContact: `98765432${10 + i}`, ...over(i) });
   }
 }
 /** The combined and single HCW details sent now, and every camp they name. */
@@ -189,11 +189,17 @@ test('until Meta approves the combined messages, each camp goes on its own, and 
   assert.deepEqual((await detailsSent()), { sent: ['hcwDetails', 'hcwDetailsList2'], camps: ids(3) });
 });
 
-test('bulk bookings get no message 1 or 2, but the HCW details still go', async () => {
+test('bulk bookings get no messages at all, neither the contact person nor the HCW', async () => {
   await world('file');
   await assign(await book(12, '10:00', { bulkBooking: true }), 12, '10:00');
-  assert.deepEqual(await sweep(12, '10:05'), ['campAssigned 3210']);
-  assert.deepEqual(await sweep(14, '11:30'), ['dayBefore 3210', 'hcwDetails 1111']);
+  for (const [day, time] of [[12, '10:05'], [14, '10:00'], [14, '11:30'], [15, '10:15'], [15, '15:30']]) assert.deepEqual(await sweep(day, time), [], `${day} ${time}`);
+});
+
+test('a combined message leaves out the camp from a bulk booking', async () => {
+  await world('file');
+  for (const over of [{ campId: 'CMP-1' }, { campId: 'CMP-2', startTime: '15:00', endTime: '17:00' }, { campId: 'CMP-3', bulkBooking: true }]) await assign(await book(10, '10:00', over), 10, '10:00');
+  assert.deepEqual(await sweep(14, '11:30'), ['dayBeforeList2 3210', 'hcwDetailsList2 1111']);
+  assert.doesNotMatch(body('hcwDetailsList2'), /CMP-3/);
 });
 
 test('a late assignment: "shortly", then the details 15 minutes later, and no day-before reminder', async () => {
