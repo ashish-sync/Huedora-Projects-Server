@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requirePermission } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
-import { PERMISSIONS } from '../../config/constants.js';
+import { PERMISSIONS, RAISE_REQUEST_PERMISSIONS } from '../../config/constants.js';
 import { Movement } from './movement.model.js';
 import { sendExcel } from '../../utils/excelExport.js';
 import { clearStaleLegacyMovementLocks } from './retireLegacyMovements.js';
@@ -25,7 +25,7 @@ const canReadMovements = requirePermission(
   PERMISSIONS.MOVEMENTS_REQUEST,
   PERMISSIONS.MOVEMENTS_APPROVE,
   PERMISSIONS.ASSET_REQUESTS_READ,
-  PERMISSIONS.ASSET_REQUESTS_REQUEST,
+  ...RAISE_REQUEST_PERMISSIONS,
   PERMISSIONS.ASSET_REQUESTS_APPROVE
 );
 router.use((req, res, next) => {

@@ -36,8 +36,8 @@ test.before(async () => {
   configurePersistence({ backend: 'file', dataDirectory: tempDir });
   await hydratePersistence();
   await makeUser('admin', { systemRole: 'Super Admin', grantedPermissions: ['*'] });
-  await makeUser('editor', { grantedPermissions: ['agreements:read', 'agreements:write'] });
-  await makeUser('reader', { grantedPermissions: ['agreements:read'] });
+  await makeUser('editor', { grantedPermissions: ['masters:people:read', 'masters:people:write'] });
+  await makeUser('reader', { grantedPermissions: ['masters:people:read'] });
   const app = express();
   app.use(express.json());
   app.use('/contacts', contactRoutes);

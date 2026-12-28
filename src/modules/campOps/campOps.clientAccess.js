@@ -1,11 +1,8 @@
 import { AppError } from '../../utils/helpers.js';
 import { normalizeEntityId } from '../../utils/entityIds.js';
 import { normalizeDesignationKey } from '../users/designationAccess.js';
-import { resolveSystemRole } from '../users/systemRole.js';
-import {
-  requiresTeamDataScope,
-  resolveTeamMemberEmails,
-} from '../users/userTeamScope.js';
+import { resolveTeamMemberEmails } from '../users/userTeamScope.js';
+import { isCampSuperAdmin } from './campOps.auth.js';
 import { CampOpsClientMaster } from './campOps.model.js';
 import {
   campMatchesProgramAssignment,
@@ -26,11 +23,7 @@ function normalizeClientId(value) {
 const CAMP_COORDINATOR_DESIGNATION_KEY = 'healthcare camp coordinator';
 const CAMP_COORDINATOR_ROLE_NAME = 'camp coordinator';
 
-/**
- * Assigned-Users camp/program scoping applies to Healthcare Camp Coordinators
- * (legacy designation/role path) and to System role "User".
- * Admin / Super Admin remain organisation-wide.
- */
+/** Healthcare Camp Coordinators, by designation or by role. */
 export function isHealthcareCampCoordinator(user = {}) {
   if (normalizeDesignationKey(user.designation) === CAMP_COORDINATOR_DESIGNATION_KEY) {
     return true;
@@ -44,14 +37,9 @@ export function isHealthcareCampCoordinator(user = {}) {
   });
 }
 
-/** True when camp visibility must be limited to Client Master assigned programmes. */
+/** Only Super Admin sees every programme. Everyone else, Admins included, sees their own and their team's. */
 export function requiresCampProgramScope(user = {}) {
-  if (isHealthcareCampCoordinator(user)) return true;
-  const systemRole = resolveSystemRole({
-    systemRole: user.systemRole,
-    designation: user.designation,
-  });
-  return systemRole === 'User';
+  return !isCampSuperAdmin(user);
 }
 
 export function parseAssignedUserEmails(raw) {
@@ -102,12 +90,11 @@ export function collectAssignmentsForEmails(masters, allowedEmails) {
  * Returns [] when the user has no matching assignments.
  * Returns assignment rows `{ clientId, programName, campName }` when listed on masters.
  *
- * Final Camp One visibility (systemRole + designation):
+ * Who sees what:
  * - Super Admin → unrestricted (null).
- * - Admin – non–Team Leader → unrestricted (null).
- * - Admin – Team Leader → programmes assigned to self + direct/indirect reports
- *   (Client Master assignedUserEmails). No reports → own email assignments only.
- * - User (and Healthcare Camp Coordinators) → own Client Master assignments only.
+ * - Everyone else, Admins included, whatever their designation → programmes assigned to
+ *   self + everyone reporting to them, at any level (Client Master assignedUserEmails).
+ *   A reporting manager needs no assignment of their own. No reports → own assignments only.
  *
  * When no Client Master rows have assignedUserEmails configured, scope is treated
  * as not enabled (null) for all actors — same as legacy behaviour.
@@ -116,23 +103,13 @@ export async function resolveCampClientScope(user = {}) {
   const email = normalizeEmail(user.email);
   if (!email) return null;
 
-  const masters = await CampOpsClientMaster.find({ isDeleted: false });
-
-  // Admin (Team Leader): own camps + reporting Users via Client Master assignments.
-  // Without reports, allowed emails collapse to self → own Client Master scope.
-  if (requiresTeamDataScope(user)) {
-    const teamEmails = await resolveTeamMemberEmails(user._id || user.id, { includeSelf: true });
-    const allowed = teamEmails.length ? teamEmails : [email];
-    const { anyAssignmentsConfigured, assignments } = collectAssignmentsForEmails(masters, allowed);
-    if (!anyAssignmentsConfigured) return null;
-    return assignments;
-  }
-
-  // User / Camp Coordinator: assigned Client Master scope only.
-  // Admin (non–Team Leader) / Super Admin: requiresCampProgramScope is false → null.
   if (!requiresCampProgramScope(user)) return null;
 
-  const { anyAssignmentsConfigured, assignments } = collectAssignmentsForEmails(masters, [email]);
+  const [masters, teamEmails] = await Promise.all([
+    CampOpsClientMaster.find({ isDeleted: false }),
+    resolveTeamMemberEmails(user._id || user.id, { includeSelf: false }),
+  ]);
+  const { anyAssignmentsConfigured, assignments } = collectAssignmentsForEmails(masters, [email, ...teamEmails]);
   if (!anyAssignmentsConfigured) return null;
   return assignments;
 }

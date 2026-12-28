@@ -32,7 +32,7 @@ before(async () => {
   await person('admin', null, true, { systemRole: 'Admin' });
   await person('super', null, true, { systemRole: 'Super Admin' });
   await person('exadmin', null, false, { systemRole: 'Admin' });
-  // Admin by role, but the app shows Team Leaders only their team's camps.
+  // Admins see only their team's camps, so they could not open these.
   await person('teamlead', null, true, { systemRole: 'Admin', designation: 'Team Leader' });
 
   const master = (clientId, programName, emails) => CampOpsClientMaster.create({
@@ -79,10 +79,10 @@ it('sends each person only their own camps, and managers their team’s', async 
   assert.equal(result.queued, 4);
 });
 
-it('tells Admins, once a day, about the camps nobody received', async () => {
+it('tells Super Admins, once a day, about the camps nobody received', async () => {
   await runCampMonitoringDigest({ now });
   const rows = await EmailDelivery.find({ isDeleted: false, triggerCode: UNASSIGNED_CAMPS_TRIGGER });
-  assert.deepEqual(rows.map((row) => row.to[0]).sort(), ['admin@example.test', 'super@example.test']);
+  assert.deepEqual(rows.map((row) => row.to[0]).sort(), ['super@example.test']);
   for (const row of rows) {
     assert.match(row.subject, /^1 camp has no assigned user/);
     for (const body of [row.html, row.text]) {
@@ -107,9 +107,9 @@ it('sends Admins nothing while their rule is off', async () => {
   assert.equal(result.adminsQueued, 0);
 });
 
-it('still tells Admins when nobody at all gets the daily email', async () => {
+it('still tells Super Admins when nobody at all gets the daily email', async () => {
   await updateEmailTrigger(UNASSIGNED_CAMPS_TRIGGER, { emailEnabled: true });
   const result = await runCampMonitoringDigest({ now: new Date(now.getTime() + 86_400_000) });
   assert.equal(result.reason, 'no_recipients');
-  assert.equal(result.adminsQueued, 2);
+  assert.equal(result.adminsQueued, 1);
 });

@@ -60,6 +60,8 @@ const canReadForms = requirePermission(
   PERMISSIONS.AGREEMENTS_READ,
   PERMISSIONS.AGREEMENTS_WRITE,
   PERMISSIONS.MASTERS_READ,
+  PERMISSIONS.MASTERS_PEOPLE_READ,
+  PERMISSIONS.MASTERS_PEOPLE_WRITE,
   PERMISSIONS.CAMPS_READ,
   PERMISSIONS.CAMPS_REQUEST,
 );
@@ -122,7 +124,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const payload = normalizeFormPayload(req.body);
     if (!payload.name) throw new AppError('Form name is required', 400, 'VALIDATION_ERROR');
@@ -162,7 +164,7 @@ router.post(
 
 router.patch(
   '/:id',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const row = await FormMaster.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Form format not found', 404);

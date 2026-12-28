@@ -4,7 +4,7 @@ import { pipeUploadToResponse } from '../../storage/serveUpload.js';
 import { createHash, randomBytes } from 'crypto';
 import { authenticate, requirePermission, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
-import { PERMISSIONS } from '../../config/constants.js';
+import { PERMISSIONS, RAISE_REQUEST_PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
 import { applyArchiveListFilter } from '../retention/archivePolicy.js';
 import { applyLinkedSearch, linkedTo } from '../../utils/textSearch.js';
@@ -38,10 +38,12 @@ import {
 import { DeviceMaster } from '../devices/device.model.js';
 import { Contact } from '../contacts/contact.model.js';
 import {
+  LogisticsCategory,
   LogisticsExpenseCategory,
   LogisticsExpenseSubCategory,
   LogisticsProduct,
   LogisticsUom,
+  LogisticsWarehouse,
 } from '../logistics/logistics.model.js';
 import { CampOpsCamp, CampOpsClient, CampOpsClientMaster } from '../campOps/campOps.model.js';
 import {
@@ -52,6 +54,8 @@ import {
 import { nextRequestNumber } from './requestNumbering.js';
 import { notifyEvent, notifyUser } from '../notifications/notifyEvent.js';
 import { scopeApproversToSubjectManagers } from '../notifications/notificationRecipients.js';
+import { notifyRmInvolvement } from '../users/rmInvolve.js';
+import { hasDirectReports } from '../users/user.hierarchy.js';
 import { User } from '../users/user.model.js';
 import { Role } from '../users/role.model.js';
 import { sendExcel } from '../../utils/excelExport.js';
@@ -86,6 +90,7 @@ import {
   canViewRequestAsync,
   isRequestAdmin,
   isRequestOwner,
+  resolveTeamIds,
 } from './requestAccess.js';
 import {
   buildHiringUpdateEntry,
@@ -107,15 +112,22 @@ import fs from 'fs';
 const router = Router();
 router.use(authenticate);
 
-const canRead = requirePermission(
+const hasReadPermission = requirePermission(
   PERMISSIONS.ASSET_REQUESTS_READ,
-  PERMISSIONS.ASSET_REQUESTS_REQUEST,
+  ...RAISE_REQUEST_PERMISSIONS,
   PERMISSIONS.ASSET_REQUESTS_APPROVE,
   PERMISSIONS.REPAIRS_READ,
   // Deprecated aliases (kept for existing roles until catalog cleanup settles)
   PERMISSIONS.MOVEMENTS_READ,
   ...ALL_TYPE_MANAGE_PERMISSIONS
 );
+
+/** Managers get in without a Request One permission; every route here still limits them to their own team. */
+const canRead = (req, res, next) =>
+  hasReadPermission(req, res, (denied) => {
+    if (!denied || !req.user) return next(denied);
+    return hasDirectReports(req.user._id).then((manages) => next(manages ? undefined : denied), next);
+  });
 
 router.get(
   '/meta',
@@ -126,10 +138,55 @@ router.get(
   })
 );
 const canRequest = requirePermission(
-  PERMISSIONS.ASSET_REQUESTS_REQUEST,
+  ...RAISE_REQUEST_PERMISSIONS,
   PERMISSIONS.REPAIRS_WRITE,
   PERMISSIONS.MAINTENANCE_WRITE,
   PERMISSIONS.MOVEMENTS_REQUEST
+);
+
+const FORM_ASSET_FIELDS = [
+  '_id', 'assetTag', 'serialNumber', 'deviceNameSnapshot', 'name', 'status', 'custody', 'location', 'hcwId',
+  'custodianName', 'custodianContact', 'custodianCity', 'custodianState',
+];
+const pick = (row, fields) => Object.fromEntries(fields.map((field) => [field, row[field]]));
+
+/**
+ * Lists the New Request form needs. Anyone who may raise a request gets them, without
+ * needing Movement One or Asset One; prices and other module data are left out.
+ */
+router.get(
+  '/form-options',
+  canRequest,
+  asyncHandler(async (req, res) => {
+    const may = (...permissions) =>
+      hasAnyPermission(req, [PERMISSIONS.ASSET_REQUESTS_REQUEST, PERMISSIONS.MOVEMENTS_REQUEST, ...permissions]);
+    const forGoods = may(PERMISSIONS.LOGISTICS_REQUEST);
+    const forProducts = forGoods || may(PERMISSIONS.MASTERS_PRODUCTS_REQUEST);
+    const forAssets =
+      forGoods || may(PERMISSIONS.ASSETS_REQUEST, PERMISSIONS.REPAIRS_WRITE, PERMISSIONS.MAINTENANCE_WRITE);
+    const active = { isDeleted: false, isActive: true };
+    const [products, uoms, categories, warehouses, assets] = await Promise.all([
+      forProducts ? LogisticsProduct.find(active).sort('name').limit(2000) : [],
+      forProducts ? LogisticsUom.find(active).sort('name').limit(200) : [],
+      forProducts ? LogisticsCategory.find(active).sort('name').limit(500) : [],
+      forProducts ? LogisticsWarehouse.find(active).sort('name').limit(500) : [],
+      forAssets
+        ? Asset.find({ isDeleted: false }).populate('contactId', 'name').sort('-createdAt').limit(2000)
+        : [],
+    ]);
+    res.json({
+      data: {
+        products: products.map((row) => pick(row, ['_id', 'name', 'sku', 'productType', 'categoryId', 'uomId'])),
+        uoms: uoms.map((row) => pick(row, ['_id', 'name', 'code'])),
+        categories: categories.map((row) => pick(row, ['_id', 'name', 'code'])),
+        warehouses: warehouses.map((row) => pick(row, ['_id', 'name', 'code'])),
+        assets: assets.map((row) => ({
+          ...pick(row, FORM_ASSET_FIELDS),
+          contactId: row.contactId?._id ? pick(row.contactId, ['_id', 'name']) : row.contactId || null,
+        })),
+      },
+    });
+  })
 );
 
 function hasAnyPermission(req, permissions) {
@@ -147,6 +204,8 @@ const REQUEST_SEARCH_FIELDS = [
 
 /** Shared list/export filters: type, status, text search, created date range. */
 async function applyRequestListQueryFilters(filter, query = {}) {
+  const requestId = String(query.requestId || '').trim();
+  if (requestId) filter._id = requestId;
   if (query.status) {
     filter.status = String(query.status).trim().toUpperCase();
   }
@@ -192,11 +251,35 @@ async function applyRequestListQueryFilters(filter, query = {}) {
   return filter;
 }
 
-function assertCreatePermission(req, requestType) {
+/** The module Request level that covers this request. Hiring, Training and other topics need Request One's own. */
+function moduleRequestPermission(requestType, details) {
+  switch (requestType) {
+    case 'REPAIR':
+    case 'MAINTENANCE':
+      return PERMISSIONS.ASSETS_REQUEST;
+    case 'LOGISTICS':
+    case 'MOVEMENT':
+      return PERMISSIONS.LOGISTICS_REQUEST;
+    case 'REIMBURSEMENT':
+      return PERMISSIONS.FINANCE_REQUEST;
+    case 'MASTER_ADD':
+      return ['inventory', 'movement'].includes(moduleForEntity(details.masterEntity))
+        ? PERMISSIONS.MASTERS_PRODUCTS_REQUEST
+        : PERMISSIONS.MASTERS_PEOPLE_REQUEST;
+    case 'OTHER':
+      if (details.otherCategory === 'Asset Request') return PERMISSIONS.ASSETS_REQUEST;
+      return details.otherCategory === 'Document Request' ? PERMISSIONS.AGREEMENTS_REQUEST : null;
+    default:
+      return null;
+  }
+}
+
+function assertCreatePermission(req, requestType, details) {
   const permissions = [PERMISSIONS.ASSET_REQUESTS_REQUEST];
   if (requestType === 'REPAIR') permissions.push(PERMISSIONS.REPAIRS_WRITE);
   else if (requestType === 'MAINTENANCE') permissions.push(PERMISSIONS.MAINTENANCE_WRITE);
-  // LOGISTICS / Goods Issuance: asset-requests:request only (movements:* retired for create)
+  const own = moduleRequestPermission(requestType, details);
+  if (own) permissions.push(own);
   if (!hasAnyPermission(req, permissions)) {
     throw new AppError('Forbidden for this request type', 403, 'FORBIDDEN');
   }
@@ -782,6 +865,30 @@ function validateTypeDetails(requestType, details) {
 }
 
 async function notifyApprovers({ request, actorId, reason }) {
+  const label = typeLabel(request.requestType);
+  const subject = request.assetName || request.trainingTopic || request.payeeName || 'Request';
+  const message = {
+    type: 'ASSET_REQUEST_APPROVAL',
+    title: `${label} ${request.requestNumber} needs approval`,
+    body: reason || `${subject} · ${request.custodianName || '-'}`,
+    entityType: 'AssetRequest',
+    entityId: request._id,
+    includeWatchers: true,
+    module: 'assets',
+  };
+
+  // The direct manager decides these, whatever their designation. Admins are told only when there is no manager.
+  if (!['HIRING', 'MASTER_ADD'].includes(request.requestType)) {
+    await notifyRmInvolvement({
+      ...message,
+      level: 'approve',
+      subjectUserId: request.requestorId || actorId,
+      actor: actorId,
+    });
+    return;
+  }
+
+  // Hiring is assigned and master records are added by the people who handle them.
   const roles = await Role.find({ isDeleted: false });
   const roleById = new Map(roles.map((r) => [String(r._id), r]));
 
@@ -802,18 +909,9 @@ async function notifyApprovers({ request, actorId, reason }) {
     isPlatformAdmin: (user) => isAdminApprover(user),
   });
 
-  const label = typeLabel(request.requestType);
-  const subject = request.assetName || request.trainingTopic || request.payeeName || 'Request';
-
   await notifyEvent({
-    type: 'ASSET_REQUEST_APPROVAL',
-    title: `${label} request ${request.requestNumber} needs approval`,
-    body: reason || `${subject} · ${request.custodianName || '-'}`,
-    entityType: 'AssetRequest',
-    entityId: request._id,
+    ...message,
     recipients: approvers.map((a) => a._id),
-    includeWatchers: true,
-    module: 'assets',
     meta: { kind: 'approval' },
   });
 }
@@ -1002,7 +1100,8 @@ router.get(
     const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 500 });
     const filter = { isDeleted: false };
     applyArchiveListFilter(filter, req.query);
-    await applyActorListScope(filter, req.user, req.permissions);
+    const teamIds = await resolveTeamIds(req.user._id);
+    await applyActorListScope(filter, req.user, req.permissions, { reportIds: teamIds });
     await applyRequestListQueryFilters(filter, req.query);
     const [data, total] = await Promise.all([
       AssetRequest.find(filter)
@@ -1018,7 +1117,12 @@ router.get(
         .limit(limit),
       AssetRequest.countDocuments(filter),
     ]);
-    res.json(paginated(data, total, page, limit));
+    const team = new Set(teamIds);
+    const rows = data.map((row) => ({
+      ...(row.toObject?.() || row),
+      viewerIsManager: team.has(String(row.requestorId?._id || row.requestorId)),
+    }));
+    res.json(paginated(rows, total, page, limit));
   })
 );
 
@@ -1499,10 +1603,10 @@ router.post(
       );
     }
     const requestType = normalizeRequestType(rawType);
-    assertCreatePermission(req, requestType);
     const reason = String(req.body.reason || req.body.description || '').trim();
 
     const details = pickDetails(req.body);
+    assertCreatePermission(req, requestType, details);
     validateTypeDetails(requestType, details);
     if (requestType === 'HIRING') {
       details.engagementDateTime = await resolveHiringEngagementDateTime(details);
@@ -1823,6 +1927,7 @@ router.post(
       subjectUserId: row.requestorId,
       permissions: req.permissions,
       action: 'approve',
+      includeManagersAbove: true,
     });
     if (row.requestType === 'REIMBURSEMENT' && !row.billAttachment) {
       throw new AppError(
@@ -2063,6 +2168,7 @@ router.post(
       subjectUserId: row.requestorId,
       permissions: req.permissions,
       action: 'reject',
+      includeManagersAbove: true,
     });
 
     const rejectedAt = new Date().toISOString();

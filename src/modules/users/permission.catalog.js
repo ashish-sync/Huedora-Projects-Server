@@ -55,6 +55,7 @@ export const MODULE_ACCESS_CATALOG = [
     description: 'Asset register and stock overview',
     actions: withAll({
       view: [PERMISSIONS.ASSETS_READ],
+      request: [PERMISSIONS.ASSETS_REQUEST],
       add: [
         PERMISSIONS.ASSETS_WRITE,
         PERMISSIONS.ASSETS_TRANSITION,
@@ -77,6 +78,7 @@ export const MODULE_ACCESS_CATALOG = [
     description: 'Contracts, approvals, and signed records',
     actions: withAll({
       view: [PERMISSIONS.AGREEMENTS_READ],
+      request: [PERMISSIONS.AGREEMENTS_REQUEST],
       add: [PERMISSIONS.AGREEMENTS_WRITE],
       delete: [PERMISSIONS.AGREEMENTS_WRITE],
       upload: [PERMISSIONS.DOCUMENTS_WRITE],
@@ -95,10 +97,11 @@ export const MODULE_ACCESS_CATALOG = [
   {
     id: 'camps',
     label: 'Camp One',
-    description: 'Request, approve, and monitor camps',
+    description: 'View, create and edit, and approve camps',
     actions: withAll({
       view: [PERMISSIONS.CAMPS_READ],
-      request: [PERMISSIONS.CAMPS_REQUEST],
+      // Creating a camp is changing Camp One itself, so this is Edit, not the ask-only Request level.
+      add: [PERMISSIONS.CAMPS_REQUEST],
       approve: [PERMISSIONS.CAMPS_APPROVE],
     }),
   },
@@ -135,11 +138,13 @@ export const MODULE_ACCESS_CATALOG = [
     actions: {
       ...withAll({
         view: [PERMISSIONS.LOGISTICS_READ],
+        request: [PERMISSIONS.LOGISTICS_REQUEST],
         add: [PERMISSIONS.LOGISTICS_WRITE],
         delete: [PERMISSIONS.LOGISTICS_WRITE],
       }),
       all: [
         PERMISSIONS.LOGISTICS_READ,
+        PERMISSIONS.LOGISTICS_REQUEST,
         PERMISSIONS.LOGISTICS_WRITE,
         PERMISSIONS.LOGISTICS_MASTER,
       ],
@@ -151,6 +156,7 @@ export const MODULE_ACCESS_CATALOG = [
     description: 'Expenses, invoices, and payment tracking',
     actions: withAll({
       view: [PERMISSIONS.FINANCE_READ],
+      request: [PERMISSIONS.FINANCE_REQUEST],
       add: [PERMISSIONS.FINANCE_WRITE],
       delete: [PERMISSIONS.FINANCE_WRITE],
       verify: [PERMISSIONS.FINANCE_VERIFY],
@@ -160,13 +166,23 @@ export const MODULE_ACCESS_CATALOG = [
     }),
   },
   {
-    id: 'masterData',
-    label: 'Master One',
-    description: 'Shared reference data across modules',
+    id: 'mastersProducts',
+    label: 'Master One: Products & Finance',
+    description: 'Products, vendors, suppliers and expense categories',
     actions: withAll({
-      view: [PERMISSIONS.LOGISTICS_READ, PERMISSIONS.AGREEMENTS_READ],
-      add: [PERMISSIONS.LOGISTICS_MASTER, PERMISSIONS.LOGISTICS_WRITE, PERMISSIONS.AGREEMENTS_WRITE],
-      delete: [PERMISSIONS.LOGISTICS_MASTER, PERMISSIONS.LOGISTICS_WRITE, PERMISSIONS.AGREEMENTS_WRITE],
+      view: [PERMISSIONS.MASTERS_PRODUCTS_READ],
+      request: [PERMISSIONS.MASTERS_PRODUCTS_REQUEST],
+      add: [PERMISSIONS.MASTERS_PRODUCTS_WRITE],
+    }),
+  },
+  {
+    id: 'mastersPeople',
+    label: 'Master One: People & Documents',
+    description: 'Contact Directory, document templates, signatures, forms and settings',
+    actions: withAll({
+      view: [PERMISSIONS.MASTERS_PEOPLE_READ],
+      request: [PERMISSIONS.MASTERS_PEOPLE_REQUEST],
+      add: [PERMISSIONS.MASTERS_PEOPLE_WRITE],
     }),
   },
   {

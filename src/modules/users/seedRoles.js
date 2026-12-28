@@ -40,10 +40,11 @@ export function planSystemRoleSeed(existing, name, templatePermissions) {
 }
 
 /**
- * Designation access: assign template roleIds only when the user has none.
+ * Designation access: assign template roleIds only when the user has no role and no hand-picked permissions.
  * Never reset Super Admin custom role bundles on boot (RBAC-07).
  */
-export function shouldApplyDesignationRoleIds(currentRoleIds) {
+export function shouldApplyDesignationRoleIds(currentRoleIds, grantedPermissions = []) {
+  if (grantedPermissions?.length) return false;
   const current = [...new Set((currentRoleIds || []).map((id) => String(id?._id || id)).filter(Boolean))];
   return current.length === 0;
 }

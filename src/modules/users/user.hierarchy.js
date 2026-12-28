@@ -1,4 +1,6 @@
 import { AppError } from '../../utils/helpers.js';
+import { notifyEvent } from '../notifications/notifyEvent.js';
+import { userIsSuperAdmin } from './systemRole.js';
 import { User } from './user.model.js';
 
 function managerIdOf(user = {}) {
@@ -48,12 +50,64 @@ export async function assertReportingManager({ userId, reportingManagerId }) {
   return nextId;
 }
 
-export async function clearReportingManagerForUser(userId) {
-  const reports = await User.find({ isDeleted: false, reportingManagerId: String(userId) });
-  for (const report of reports) {
-    report.reportingManagerId = null;
-    await report.save();
+/** The closest active manager above this person, skipping any who left earlier. */
+async function nextActiveManager(user) {
+  const seen = new Set([String(user._id)]);
+  let id = managerIdOf(user);
+  while (id && !seen.has(id)) {
+    seen.add(id);
+    const manager = await User.findOne({ _id: id });
+    if (!manager) return null;
+    if (!manager.isDeleted && manager.isActive !== false) return manager;
+    id = managerIdOf(manager);
   }
+  return null;
+}
+
+/**
+ * When someone leaves, their direct reports move to the manager above, so nobody higher up loses sight
+ * of that team. Without one they are left with no manager. Super Admins are told either way.
+ */
+export async function moveReportsUp(leaver) {
+  const next = await nextActiveManager(leaver);
+  const reports = await User.find({ isDeleted: false, reportingManagerId: String(leaver._id) });
+  const moved = [];
+  for (const report of reports) {
+    const manager = next && String(next._id) !== String(report._id) ? next : null;
+    report.reportingManagerId = manager ? String(manager._id) : null;
+    // Without clearKeys a null is ignored on save and the old manager would stay.
+    await report.save({ clearKeys: manager ? [] : ['reportingManagerId'] });
+    if (report.isActive !== false) moved.push(report);
+  }
+  if (moved.length) await tellSuperAdmins(leaver, next, moved);
+  return { manager: next, moved };
+}
+
+async function tellSuperAdmins(leaver, manager, moved) {
+  const users = await User.find({ isDeleted: false, isActive: true }).populate('roleIds');
+  const nameOf = (user) => user.fullName || user.email;
+  const names = moved.slice(0, 5).map(nameOf).join(', ') + (moved.length > 5 ? ` and ${moved.length - 5} more` : '');
+  const one = moved.length === 1;
+  await notifyEvent({
+    type: 'TEAM_MANAGER_LEFT',
+    title: manager
+      ? `${nameOf(leaver)} is no longer active: ${one ? '1 person moved' : `${moved.length} people moved`} to ${nameOf(manager)}`
+      : `${nameOf(leaver)} is no longer active: ${one ? '1 person has' : `${moved.length} people have`} no reporting manager`,
+    body: manager
+      ? `${names} now ${one ? 'reports' : 'report'} to ${nameOf(manager)}. Change it in Access Control if needed.`
+      : `${names}: choose a reporting manager in Access Control. Until then only Super Admins see their camps and chats.`,
+    entityType: 'access_check',
+    entityId: String(leaver._id),
+    recipients: users.filter((user) => userIsSuperAdmin(user)).map((user) => user._id),
+    includeWatchers: false,
+  });
+}
+
+/** True when at least one active person reports directly to this user. */
+export async function hasDirectReports(userId) {
+  const id = asId(userId);
+  if (!id) return false;
+  return Boolean(await User.findOne({ isDeleted: false, isActive: true, reportingManagerId: id }));
 }
 
 /** Active users who report directly to this manager. */
@@ -95,7 +149,7 @@ export async function resolveManagerChainIds(userId, { maxDepth = 16 } = {}) {
 /**
  * All active users under a manager (direct + nested reports).
  */
-export async function listSubtreeUserIds(managerId, { maxDepth = 16 } = {}) {
+export async function listSubtreeUserIds(managerId, { maxDepth = 64 } = {}) {
   const root = asId(managerId);
   if (!root) return [];
   const out = [];

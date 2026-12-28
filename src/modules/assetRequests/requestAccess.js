@@ -4,7 +4,7 @@
  * Visibility (any ONE is enough):
  *  - Super Admin / *
  *  - Request creator (requestorId)
- *  - Creator's current Reporting Manager
+ *  - Any manager above the creator (Reporting Manager, their manager, and so on)
  *  - Department processors with asset-requests:<type>:manage for that type only
  *
  * Critical rule: access to one request type never grants another.
@@ -14,10 +14,8 @@
 import { PERMISSIONS } from '../../config/constants.js';
 import { User } from '../users/user.model.js';
 import { userIsSuperAdmin } from '../users/systemRole.js';
-import {
-  isTeamLeaderUser,
-  resolveTeamMemberIds,
-} from '../users/userTeamScope.js';
+import { isInManagerChain, listSubtreeUserIds } from '../users/user.hierarchy.js';
+import { isTeamLeaderUser } from '../users/userTeamScope.js';
 
 export const TYPE_MANAGE_PERMISSION = Object.freeze({
   REPAIR: PERMISSIONS.ASSET_REQUESTS_SERVICE_MANAGE,
@@ -130,14 +128,10 @@ export function canViewRequest(user, permissions, row) {
   return canProcessRequestType(user, permissions, row?.requestType);
 }
 
-/** Async view check that includes Team Leader subtree (nested reports). */
+/** Async view check that includes every manager above the requestor. */
 export async function canViewRequestAsync(user, permissions, row) {
   if (canViewRequest(user, permissions, row)) return true;
-  if (!isTeamLeaderUser(user)) return false;
-  const requestorId = row?.requestorId?._id || row?.requestorId;
-  if (!requestorId) return false;
-  const memberIds = await resolveTeamMemberIds(actorUserId(user), { includeSelf: false });
-  return memberIds.includes(String(requestorId));
+  return isInManagerChain(actorUserId(user), row?.requestorId);
 }
 
 export function canCancelRequest(user, permissions, row) {
@@ -169,6 +163,15 @@ export function managedRequestTypes(user, permissions) {
   return [...types];
 }
 
+/** Everyone below this person. Direct reports count even when switched off, so their open requests stay visible. */
+export async function resolveTeamIds(managerId) {
+  const [direct, team] = await Promise.all([
+    resolveDirectReportIds(managerId),
+    listSubtreeUserIds(managerId),
+  ]);
+  return [...new Set([...direct, ...team].map(String))];
+}
+
 export async function resolveDirectReportIds(managerId) {
   const id = String(managerId || '').trim();
   if (!id) return [];
@@ -180,8 +183,7 @@ export async function resolveDirectReportIds(managerId) {
 }
 
 /**
- * List/export scope: own requests ∪ direct reports' requests ∪ managed types.
- * Team Leaders use the full reporting subtree (not only direct reports).
+ * List/export scope: own requests ∪ requests from everyone below them ∪ managed types.
  * null = unscoped (admin) — except Team Leaders stay scoped even with Admin systemRole.
  */
 export async function listFilterForActor(user, permissions, { reportIds } = {}) {
@@ -191,12 +193,7 @@ export async function listFilterForActor(user, permissions, { reportIds } = {}) 
   if (!userId) return { requestorId: null };
 
   const managed = teamLeader ? [] : (managedRequestTypes(user, permissions) || []);
-  const reports =
-    reportIds !== undefined
-      ? reportIds
-      : teamLeader
-        ? await resolveTeamMemberIds(userId, { includeSelf: false })
-        : await resolveDirectReportIds(userId);
+  const reports = reportIds !== undefined ? reportIds : await resolveTeamIds(userId);
 
   const or = [{ requestorId: userId }];
   if (reports?.length) {

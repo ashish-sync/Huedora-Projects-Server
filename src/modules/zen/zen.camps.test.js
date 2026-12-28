@@ -43,7 +43,7 @@ test.before(async () => {
   configurePersistence({ backend: 'file', dataDirectory: dir });
   await hydratePersistence();
   admin = await User.create({ email: 'admin@tylo.test', fullName: 'Admin', systemRole: 'Super Admin', isActive: true });
-  coordinator = await User.create({ email: 'coord@tylo.test', fullName: 'Coord', systemRole: 'User', isActive: true });
+  coordinator = await User.create({ email: 'coord@tylo.test', fullName: 'Coord', systemRole: 'User', isActive: true, grantedPermissions: ['camps:read'] });
   master = await CampOpsClientMaster.create({
     clientId: 'c1', clientName: 'Demo Pharma', programName: 'Bone Health', campName: 'BMD', isActive: true, isDeleted: false,
     spocName: 'Test Spoc', spocNumber: SPOC, assignedUserEmails: ['coord@tylo.test'],

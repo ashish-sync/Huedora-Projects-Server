@@ -4,13 +4,16 @@ import { Router } from 'express';
 import { authenticate, requirePermission, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
 import { importAppError } from '../../utils/importErrors.js';
-import { PERMISSIONS } from '../../config/constants.js';
+import { PERMISSIONS, RAISE_REQUEST_PERMISSIONS } from '../../config/constants.js';
 import {
   canAccessCampModule,
   canEditCampRecord,
   canPerformCampAction,
   canRecoverCamps,
+  canRejectCamps,
+  canSaveFinancialChanges,
   isCampAdmin as isCampAdminUser,
+  isCampAdminWithAccess,
   requireCampAdmin,
   requireCampApprove,
   requireCampBulk,
@@ -19,6 +22,7 @@ import {
   requireCampRead,
   requireCampRecover,
   requireCampRequest,
+  requireCampSubmitToFinance,
   requireCampUnhold,
 } from './campOps.auth.js';
 import { writeAudit } from '../../utils/audit.js';
@@ -366,7 +370,6 @@ import { staffConsentSummary, staffPatientList, staffStopYearlyConsent } from '.
 import { patientExport } from './campPatientExport.js';
 import { doctorConsentExport, doctorConsentList } from './campDoctorConsents.js';
 import { requireCampAuth } from './campOps.auth.js';
-import { requiresTeamDataScope } from '../users/userTeamScope.js';
 import { campMatchesProgramme, readTestReportRule } from './campPatientForm.js';
 
 const campUploadRoot = uploadDir('camp-ops');
@@ -666,10 +669,10 @@ async function sendCampExportResponse(res, camps, columnKeys, format, meta = {})
 const router = Router();
 router.use(authenticate);
 
-/** Camp One actions — systemRole only (no camps:* / finance:* bypass). */
+/** Camp One actions follow the Camp One ticks in Access Control (campOps.auth.js). */
 const canRead = requireCampRead;
 /**
- * Client Master (brands + programs) — Camp One system roles, or Request/Finance One
+ * Client Master (brands + programs) — anyone with Camp One, or Request/Finance One
  * association readers (cross-module; not a Camp One action bypass).
  */
 const canReadClientMaster = (req, res, next) => {
@@ -677,7 +680,7 @@ const canReadClientMaster = (req, res, next) => {
   if (canAccessCampModule(req.user)) return next();
   return requirePermission(
     PERMISSIONS.ASSET_REQUESTS_READ,
-    PERMISSIONS.ASSET_REQUESTS_REQUEST,
+    ...RAISE_REQUEST_PERMISSIONS,
     PERMISSIONS.ASSET_REQUESTS_APPROVE,
     PERMISSIONS.FINANCE_READ,
     PERMISSIONS.FINANCE_WRITE,
@@ -984,6 +987,12 @@ async function resolveClientFromBody(body, { allowCreate = false, syncBilling = 
     isActive: true,
     ...(syncBilling ? extractClientBilling(body) : {}),
   });
+}
+
+/** Refusing or cancelling through an ordinary save needs Approve, like the Refuse and Cancel buttons. */
+function assertMayCloseCamp(req, before) {
+  if (['rejected', 'cancelled'].includes(before.status) || canRejectCamps(req.user)) return;
+  throw new AppError('You need Approve access in Camp One to refuse or cancel a camp', 403, 'FORBIDDEN');
 }
 
 function campPayloadFromBody(body, existing = null, client = null, options = {}) {
@@ -2002,7 +2011,7 @@ router.post(
   '/camps/bulk-save-confirmed-financial',
   canBulkCampAction,
   asyncHandler(async (req, res) => {
-    if (!isCampAdmin(req)) {
+    if (!canSaveFinancialChanges(req.user)) {
       throw new AppError(
         'Only Admin or Super Admin can Save Changes on Payment Confirmed camps',
         403,
@@ -2667,15 +2676,15 @@ router.get(
   }),
 );
 
-/** Covers every client, so Team Leaders, who see only their own programmes, are left out. */
+/** Each Admin gets the doctors of the camps they may see. */
 const requireDoctorConsents = requireCampAuth(
-  (user) => isCampAdminUser(user) && !requiresTeamDataScope(user),
+  isCampAdminWithAccess,
   'Only Admin or Super Admin can see doctor consents',
 );
 
 /** Doctor name, contact number, state and date of consent. Every view and download is logged. */
 router.get('/doctor-consents', requireDoctorConsents, asyncHandler(async (req, res) => {
-  const rows = await doctorConsentList();
+  const rows = await doctorConsentList(await resolveScopedCampPredicate(req));
   await audit(req, 'camp_ops.doctor_consents_view', 'camp_ops_consent', null, null, { consents: rows.length });
   res.set('Cache-Control', 'no-store');
   res.json({ data: rows });
@@ -2692,7 +2701,7 @@ function exportIds(req) {
 }
 
 const exportDoctorConsents = asyncHandler(async (req, res) => {
-  const { headers, rows } = await doctorConsentExport(exportIds(req));
+  const { headers, rows } = await doctorConsentExport(exportIds(req), await resolveScopedCampPredicate(req));
   await audit(req, 'camp_ops.doctor_consents_export', 'camp_ops_consent', null, null, { consents: rows.length });
   res.set('Cache-Control', 'no-store');
   sendExcel(res, 'Doctor_Consents.xlsx', headers, rows, { sheetName: 'Doctor Consents' });
@@ -3047,6 +3056,7 @@ router.put(
         throw new AppError(err.message || 'Invalid assignment', 400, 'VALIDATION_ERROR');
       }
       if (camp.status === 'rejected') {
+        assertMayCloseCamp(req, before);
         recordHcwAssignment(camp, { before, actor: actor(req) });
         const { finalizeCampTerminalWithDeviceRelease } = await import('../deviceSchedule/campDeviceCoordinator.js');
         await finalizeCampTerminalWithDeviceRelease({
@@ -3125,6 +3135,7 @@ router.put(
       if (alreadyFinancial) {
         // Admin (or a financial camp) is correcting execution details — do not re-run Mark Complete.
       } else if (isExecutionCancellationForFinance(camp)) {
+        assertMayCloseCamp(req, before);
         camp.lifecycleStage = 'financial';
         camp.paymentSubmitStatus = camp.paymentSubmitStatus || 'payment_not_checked';
       } else {
@@ -3242,11 +3253,11 @@ router.put(
 
 router.post(
   '/camps/:id/submit-to-finance',
-  canRequest,
+  requireCampSubmitToFinance,
   asyncHandler(async (req, res) => {
     const camp = await loadCampForUser(req, req.params.id);
     camp.lifecycleStage = normalizeLifecycleStage(camp.lifecycleStage, 'request');
-    // Submit to Finance One is allowed for all Camp One roles after Confirm Payment.
+    // Submit to Finance One needs Approve, after Confirm Payment.
     // Payment Confirmed still locks ordinary Financial edits for Users.
     if (normalizeLifecycleStage(camp.lifecycleStage, 'request') !== 'financial') {
       throw new AppError('Submit to Finance One is only allowed in Financial', 400, 'VALIDATION_ERROR');
@@ -3512,7 +3523,7 @@ router.post(
 );
 
 /** What clients answered is for Admin and Super Admin only. */
-const requireFeedback = requireCampAuth(isCampAdminUser, 'Only Admin or Super Admin can see client feedback');
+const requireFeedback = requireCampAuth(isCampAdminWithAccess, 'Only Admin or Super Admin can see client feedback');
 
 router.get('/camps/:id/feedback', requireFeedback, asyncHandler(async (req, res) => {
   const camp = await loadCampForUser(req, req.params.id);

@@ -43,7 +43,7 @@ async function world(backend, { status = 'APPROVED', assigned = true } = {}) {
   const boss = await User.create({ fullName: 'Boss', email: 'boss@t.test', phone: '9000000001', systemRole: 'User' });
   await User.create({ fullName: 'priya shah', email: 'priya@t.test', phone: '98765 00001', systemRole: 'User', reportingManagerId: boss._id });
   await User.create({ fullName: 'No Phone', email: 'nophone@t.test', systemRole: 'User' });
-  await User.create({ fullName: 'Ad Min', email: 'admin@t.test', phone: '9000000002', systemRole: 'Admin' });
+  await User.create({ fullName: 'Ad Min', email: 'admin@t.test', phone: '9000000002', systemRole: 'Super Admin' });
   await CampOpsClientMaster.create({ clientId: 'c1', clientName: 'Intas', assignedUserEmails: assigned ? ['priya@t.test', 'nophone@t.test'] : [] });
 }
 const camp = (over = {}) => ({
@@ -85,7 +85,7 @@ test('no HCW by 11:30 AM: coordinators only, once, in Tylo One and on WhatsApp',
   assert.equal(note.priority, 'critical');
 }));
 
-test('Admins are told when nobody is assigned to the client', async () => {
+test('Super Admins are told when nobody is assigned to the client', async () => {
   await world('file', { assigned: false });
   await CampOpsCamp.create(camp());
   const r = await sweep(at(12, '11:30'));

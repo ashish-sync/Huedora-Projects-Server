@@ -38,16 +38,18 @@ function notFound(what) {
   return new PolicyViolation('NOT_FOUND', `${what} not found`, { status: 404 });
 }
 
-export async function getOverview() {
+/** `waContactIds` counts only those people's conversations; null = everyone's. */
+export async function getOverview({ waContactIds = null } = {}) {
+  const theirs = waContactIds ? { waContactId: { $in: waContactIds } } : {};
   const [settings, outbound, webhooks, templates, approved, conversations, waiting, ...waitingByGroup] = await Promise.all([
     getSettings(),
     countByStatus(),
     webhookStats(),
     countWhere(WA_COLLECTIONS.TEMPLATES, {}),
     countWhere(WA_COLLECTIONS.TEMPLATES, { status: 'APPROVED', remoteMissingAt: null }),
-    countWhere(WA_COLLECTIONS.CONVERSATIONS, { lastMessageAt: { $ne: null } }),
-    countWhere(WA_COLLECTIONS.CONVERSATIONS, { waitingSince: { $ne: null } }),
-    ...CONVERSATION_GROUPS.map((group) => countWhere(WA_COLLECTIONS.CONVERSATIONS, { waitingSince: { $ne: null }, ...groupFilter(group) })),
+    countWhere(WA_COLLECTIONS.CONVERSATIONS, { lastMessageAt: { $ne: null }, ...theirs }),
+    countWhere(WA_COLLECTIONS.CONVERSATIONS, { waitingSince: { $ne: null }, ...theirs }),
+    ...CONVERSATION_GROUPS.map((group) => countWhere(WA_COLLECTIONS.CONVERSATIONS, { waitingSince: { $ne: null }, ...groupFilter(group), ...theirs })),
   ]);
   const cfg = getWhatsAppConfig();
   return {
@@ -59,6 +61,8 @@ export async function getOverview() {
       optOutKeywords: settings.optOutKeywords,
       optInKeywords: settings.optInKeywords,
     },
+    /** This person sees only their own and their team's conversations. */
+    limited: Boolean(waContactIds),
     config: describeWhatsAppConfig(cfg),
     readyToSend: Boolean(settings.enabled) && (cfg.provider === 'mock' || isMetaConfigured(cfg)),
     /** Switched on in the server settings, separately from sending. */
@@ -142,7 +146,9 @@ function presentConversation(c, contact, { revealPii }) {
 
 export async function listConversations({ q = '', unreadOnly = false, waitingOnly = false, group = '', page = 1, limit = 30, updatedSince = null }, viewer) {
   const settings = await getSettings();
-  const ids = await waContactIdsForSearch(q, settings, viewer);
+  const found = await waContactIdsForSearch(q, settings, viewer);
+  const mine = viewer?.access?.ids;
+  const ids = found && mine ? found.filter(viewer.access.sees) : found || mine || null;
   if (Array.isArray(ids) && !ids.length) return { data: [], total: 0, page, limit };
   const safeLimit = Math.min(100, Math.max(1, Number(limit) || 30));
   const safePage = Math.max(1, Number(page) || 1);

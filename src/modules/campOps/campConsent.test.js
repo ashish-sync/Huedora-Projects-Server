@@ -342,6 +342,14 @@ test('Admins see and download every doctor consent: name, number, state and date
   assert.deepEqual([rao.division, rao.method], ['Bone Health', 'BMD']);
   assert.match(rao.consentDate, /^\d{2}-\d{2}-\d{4}$/);
   const paper = data.find((row) => row.doctorName === 'Mehta');
+  const [master] = await CampOpsClientMaster.find({});
+  const assignTo = (emails) => CampOpsClientMaster.updateMany({ _id: master._id }, { $set: { assignedUserEmails: emails } });
+  const seen = async () => (await call('GET', '/camp-ops/doctor-consents')).body.data.length;
+  await assignTo(['someone@tylo.local']);
+  assert.equal(await seen(), 0, 'another team’s programme');
+  assert.equal(await (await fetch(`${base}/camp-ops/doctor-consents/export`, { headers: { authorization: `Bearer ${staff}` } })).text().then((t) => t.includes('Mehta')), false);
+  await assignTo(['Admin@tylo.local']);
+  assert.equal(await seen(), 2, 'their own programme');
   assert.deepEqual([paper.mobile, paper.state, paper.status, paper.how], ['', '', 'one_camp', 'Signed paper form']);
 
   const res = await fetch(`${base}/camp-ops/doctor-consents/export`, { headers: { authorization: `Bearer ${staff}` } });

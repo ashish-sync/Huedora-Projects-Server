@@ -7,6 +7,8 @@ import {
   isCampUser,
   canAccessCampModule,
   canReadCamps,
+  canRequestCamps,
+  isCampAdminWithAccess,
   canApproveCamps,
   canConfirmPayment,
   canSubmitToFinance,
@@ -22,9 +24,10 @@ import {
 } from './campOps.auth.js';
 
 const superAdmin = { systemRole: 'Super Admin', designation: 'Business Head', email: 'sa@tylo.local' };
-const admin = { systemRole: 'Admin', designation: 'Ops. Manager', email: 'admin@tylo.local' };
-const teamLeader = { systemRole: 'Admin', designation: 'Team Leader', email: 'tl@tylo.local' };
-const user = { systemRole: 'User', designation: 'Camp Coordinator', email: 'user@tylo.local' };
+const roleIds = [{ name: 'Camp Coordinator', permissions: ['camps:read', 'camps:request', 'camps:approve'] }];
+const admin = { roleIds, systemRole: 'Admin', designation: 'Ops. Manager', email: 'admin@tylo.local' };
+const teamLeader = { roleIds, systemRole: 'Admin', designation: 'Team Leader', email: 'tl@tylo.local' };
+const user = { roleIds, systemRole: 'User', designation: 'Camp Coordinator', email: 'user@tylo.local' };
 const noRole = { designation: '', email: 'none@tylo.local' };
 
 test('resolveCampSystemRole uses stored systemRole then designation', () => {
@@ -47,7 +50,21 @@ test('role helpers classify the three tiers', () => {
   assert.equal(canAccessCampModule(noRole), false);
 });
 
-test('all three roles can read, approve, confirm, submit to finance, and export', () => {
+test('the Camp One ticks decide, whatever the System Role', () => {
+  for (const systemRole of ['User', 'Admin']) {
+    const holding = (...grantedPermissions) => ({ systemRole, grantedPermissions });
+    const can = (actor) => [canReadCamps, canRequestCamps, canApproveCamps, canSubmitToFinance].map((check) => check(actor));
+    assert.deepEqual(can(holding()), [false, false, false, false]);
+    assert.deepEqual(can(holding('camps:read')), [true, false, false, false]);
+    assert.deepEqual(can(holding('camps:read', 'camps:request')), [true, true, false, false]);
+    assert.deepEqual(can(holding('camps:read', 'camps:approve')), [true, false, true, true]);
+    assert.equal(canPerformCampAction(holding('camps:request'), 'approve'), false);
+    assert.equal(isCampAdminWithAccess(holding()), false);
+  }
+  assert.equal(canApproveCamps({ systemRole: 'Super Admin' }), true);
+});
+
+test('with all three ticks, everyone can read, approve, confirm, submit to finance, and export', () => {
   for (const actor of [superAdmin, admin, user]) {
     assert.equal(canReadCamps(actor), true);
     assert.equal(canApproveCamps(actor), true);

@@ -46,10 +46,10 @@ export function extractContactName(text) {
 /** Mirrors canReadClientMaster in campOps.routes.js; keep the two in step. */
 export function canReadClientMasters({ user, permissions }) {
   if (zenAccess.canAccessCampModule(user)) return true;
-  const { PERMISSIONS, hasPermission } = zenAccess;
+  const { PERMISSIONS, RAISE_REQUEST_PERMISSIONS, hasPermission } = zenAccess;
   return [
     PERMISSIONS.ASSET_REQUESTS_READ,
-    PERMISSIONS.ASSET_REQUESTS_REQUEST,
+    ...RAISE_REQUEST_PERMISSIONS,
     PERMISSIONS.ASSET_REQUESTS_APPROVE,
     PERMISSIONS.FINANCE_READ,
     PERMISSIONS.FINANCE_WRITE,

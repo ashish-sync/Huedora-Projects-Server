@@ -39,6 +39,7 @@ export const WHATSAPP_INDEX_SPECS = [
       { key: { status: 1, leaseUntil: 1 }, name: 'dispatch_status_lease' },
       { key: { sourceModule: 1, sourceRef: 1 }, name: 'by_source' },
       { key: { createdAt: -1 }, name: 'by_created' },
+      { key: { createdBy: 1, waContactId: 1 }, name: 'by_sender_contact' },
     ],
   },
   {

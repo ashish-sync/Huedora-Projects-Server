@@ -139,6 +139,14 @@ New permission keys (added to `PERMISSIONS`, the Control Center catalog module `
 | `whatsapp:manage` | Settings, kill switch, template sync, opt-out management, retry ambiguous messages |
 | `whatsapp:pii` | See full phone numbers, export |
 
+These keys say what someone may do; which conversations they may do it in follows the camps (`conversationAccess.js`):
+
+- Super Admin: every conversation.
+- Everyone else, Admins included: Health Care Workers (camp in the last 30 days or coming) and clients of programs assigned to them or to anyone reporting to them, at any level. A person in two teams' programs is seen by both, with the whole conversation.
+- A number in no assigned program (unknown, a colleague): Super Admin, plus the colleague who wrote to it and the managers above.
+
+The dashboard counts, search, media and new messages follow the same rule, and only people who may open a conversation are alerted about it.
+
 Maker-checker (Phase 2): server enforces `approverId ≠ createdBy` and `approverId ≠ lastEditedBy`; any edit after approval resets to `draft`; approval binds to a content hash of (template, variables mapping, audience snapshot id, schedule). Admin `*` cannot self-approve either.
 
 ---

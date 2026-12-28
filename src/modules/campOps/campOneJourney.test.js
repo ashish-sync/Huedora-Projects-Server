@@ -83,7 +83,7 @@ async function week(backend) {
   await syncTemplates();
   const boss = await User.create({ fullName: 'Boss Mehta', email: 'boss@t.test', phone: PEOPLE.Boss, systemRole: 'User', isActive: true, roleIds: [] });
   const priya = await User.create({
-    fullName: 'Priya Nair', email: 'priya@t.test', username: 'priya', phone: PEOPLE.Priya, systemRole: 'User', designation: 'Healthcare Camp Coordinator', reportingManagerId: boss._id, passwordHash: 'x', isActive: true, tokenVersion: 0, roleIds: [],
+    fullName: 'Priya Nair', email: 'priya@t.test', username: 'priya', phone: PEOPLE.Priya, systemRole: 'User', designation: 'Healthcare Camp Coordinator', reportingManagerId: boss._id, passwordHash: 'x', isActive: true, tokenVersion: 0, roleIds: [], grantedPermissions: ['camps:read', 'camps:request', 'camps:approve'],
   });
   const client = await CampOpsClient.create({ name: 'Intas', code: 'INT', isDeleted: false });
   const clientId = String(client._id);

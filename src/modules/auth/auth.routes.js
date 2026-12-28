@@ -152,7 +152,7 @@ router.get(
     const user = await User.findOne({ _id: req.user._id, isDeleted: false })
       .populate('roleIds')
       .populate('reportingManagerId', 'fullName email designation');
-    res.json({ data: authService.publicUser(user || req.user) });
+    res.json({ data: await authService.sessionUser(user || req.user) });
   })
 );
 

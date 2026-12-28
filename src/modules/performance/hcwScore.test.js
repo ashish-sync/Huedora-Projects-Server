@@ -121,7 +121,7 @@ test('month and access rules', () => {
   assert.throws(() => resolveMonth('2027-01', now), /earlier/);
   assert.throws(() => resolveMonth('2026-13', now), /Choose a month/);
   assert.equal(canSeeHcwScores({ systemRole: 'Super Admin' }), true);
-  assert.equal(canSeeHcwScores({ systemRole: 'Admin', designation: 'Ops. Manager' }), true);
+  assert.equal(canSeeHcwScores({ systemRole: 'Admin', designation: 'Ops. Manager' }), false);
   assert.equal(canSeeHcwScores({ systemRole: 'Admin', designation: 'Team Leader' }), false);
   assert.equal(canSeeHcwScores({ systemRole: 'User' }), false);
 });

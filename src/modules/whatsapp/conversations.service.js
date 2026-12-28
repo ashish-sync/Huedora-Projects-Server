@@ -64,6 +64,11 @@ export function saveKnownAs(conversationId, { name = '', role = '' }) {
   return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { knownAs: { name: String(name).slice(0, 120), role: String(role).slice(0, 160) } } });
 }
 
+/** The programme they wrote about, for someone whose number is not on it. See conversationAccess.js. */
+export function saveProgramme(conversationId, { clientId, campaignType = '', campaignName = '' }) {
+  return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { programme: { clientId: String(clientId), campaignType, campaignName } } });
+}
+
 /** Someone needs an answer from a person. Keeps the time they first asked. */
 export function markWaiting(conversationId, at = new Date().toISOString()) {
   return updateById(WA_COLLECTIONS.CONVERSATIONS, conversationId, { set: { waitingSince: at } }, { waitingSince: null });

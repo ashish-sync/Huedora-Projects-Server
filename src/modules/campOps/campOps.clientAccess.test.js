@@ -32,11 +32,11 @@ test('isHealthcareCampCoordinator matches designation or Camp Coordinator role',
   }), false);
 });
 
-test('requiresCampProgramScope covers System role User and coordinators', () => {
+test('requiresCampProgramScope covers everyone but Super Admin', () => {
   assert.equal(requiresCampProgramScope({ systemRole: 'User' }), true);
   assert.equal(requiresCampProgramScope({ designation: 'Data Analyst' }), true);
   assert.equal(requiresCampProgramScope({ designation: 'Healthcare Camp Coordinator' }), true);
-  assert.equal(requiresCampProgramScope({ systemRole: 'Admin' }), false);
+  assert.equal(requiresCampProgramScope({ systemRole: 'Admin' }), true);
   assert.equal(requiresCampProgramScope({ systemRole: 'Super Admin' }), false);
 });
 
@@ -254,7 +254,63 @@ test('resolveCampClientScope scopes Team Leaders to programmes assigned to their
   assert.equal(String(scoped[0].clientId), String(clientId));
 });
 
-test('resolveCampClientScope leaves Admin/Super Admin unrestricted even when not assigned', async (t) => {
+test('a reporting manager sees their team\'s programmes without being assigned, whatever their designation', async (t) => {
+  const { User } = await import('../users/user.model.js');
+  const { moveReportsUp } = await import('../users/user.hierarchy.js');
+  const suffix = Date.now();
+  const rows = [];
+  const person = async (name, designation, reportingManagerId = null) => {
+    const row = await User.create({
+      email: `${name}-${suffix}@tylo.test`, fullName: name, username: `${name}${suffix}`, designation, systemRole: 'User', reportingManagerId, passwordHash: 'x', isActive: true,
+    });
+    rows.push(row);
+    return row;
+  };
+  const program = async (letter, programName, owner) => {
+    const row = await CampOpsClientMaster.create({
+      clientId: `${letter.repeat(16)}${String(suffix).slice(-8)}`, clientName: `${programName} ${suffix}`, programName, campName: 'BMD', assignedUserEmails: [owner.email],
+    });
+    rows.push(row);
+    return row;
+  };
+  t.after(async () => {
+    for (const row of rows) {
+      row.isDeleted = true;
+      await row.save();
+    }
+  });
+  // Ramesh > Anita > head > leader > ... > top: every level sees his camps, whatever the designation
+  let above = null;
+  const chain = [];
+  for (let level = 20; level > 0; level -= 1) {
+    above = await person(`level${level}`, ['Team Leader', 'Data Analyst', 'Business Head', ''][level % 4], above?._id || null);
+    chain.push(above);
+  }
+  const head = await person('head', 'Operations Manager', above._id);
+  const anita = await person('anita', 'Operations Manager', head._id);
+  const ramesh = await person('ramesh', 'Healthcare Camp Coordinator', anita._id);
+  const outsider = await person('outsider', 'Healthcare Camp Coordinator');
+  const cardio = await program('d', 'Cardio', ramesh);
+  await program('e', 'Ortho', outsider);
+  const seen = async (user) => (await resolveCampClientScope(user)).map((row) => row.programName).sort().join();
+
+  assert.equal(await seen(ramesh), 'Cardio');
+  assert.equal(await seen(anita), 'Cardio', 'not assigned herself');
+  assert.equal(await seen(head), 'Cardio', 'and the manager above her');
+  for (const manager of chain) assert.equal(await seen(manager), 'Cardio', `${manager.fullName} (${manager.designation || 'no designation'})`);
+  assert.equal(await seen(outsider), 'Ortho', 'nobody else\'s team');
+  await assertCampClientAccess(anita, { clientId: cardio.clientId, campaignType: 'Cardio', campaignName: 'BMD' });
+
+  await program('f', 'Neuro', anita);
+  assert.equal(await seen(anita), 'Cardio,Neuro', 'her own as well');
+  assert.equal(await seen(ramesh), 'Cardio', 'never upwards');
+
+  await moveReportsUp(anita);
+  assert.equal(await seen(anita), 'Neuro', 'gone once he no longer reports to her');
+  for (const manager of chain) assert.match(await seen(manager), /Cardio/, 'those above her still see it');
+});
+
+test('only Super Admin is unrestricted; an Admin sees assigned and team programmes', async (t) => {
   const suffix = Date.now();
   const master = await CampOpsClientMaster.create({
     clientId: `ccccccccccccccc${String(suffix).slice(-8)}`.slice(0, 24),
@@ -275,7 +331,7 @@ test('resolveCampClientScope leaves Admin/Super Admin unrestricted even when not
     designation: 'Operations Leader',
     roleIds: [{ name: 'Admin', permissions: [PERMISSIONS.ALL] }],
   });
-  assert.equal(adminScope, null);
+  assert.deepEqual(adminScope, []);
 
   const superAdminScope = await resolveCampClientScope({
     email: `super-${suffix}@tylo.test`,

@@ -50,6 +50,7 @@ function signRefresh(user) {
 }
 
 import { collectUserPermissions } from '../users/userAccess.js';
+import { hasDirectReports } from '../users/user.hierarchy.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 
 export function collectPermissions(user) {
@@ -94,6 +95,11 @@ export function publicUser(user) {
     passwordChangedAt: user.passwordChangedAt || null,
     avatarUrl: storedAvatar ? toSignedUploadUrl(storedAvatar) : '',
   };
+}
+
+/** What the app gets about the signed-in person. Managers can open Request One to decide their team's requests. */
+export async function sessionUser(user) {
+  return { ...publicUser(user), managesTeam: await hasDirectReports(user._id) };
 }
 
 async function findUserByLoginEmail(email) {
@@ -230,7 +236,7 @@ export async function login({ email, password, ip, userAgent, requestId }) {
     requestId,
   });
 
-  return { accessToken, refreshToken, user: publicUser(user) };
+  return { accessToken, refreshToken, user: await sessionUser(user) };
 }
 
 export async function refresh({ refreshToken, ip, userAgent, requestId }) {
@@ -298,7 +304,7 @@ export async function refresh({ refreshToken, ip, userAgent, requestId }) {
     requestId,
   });
 
-  return { accessToken: signAccess(user), refreshToken, user: publicUser(user) };
+  return { accessToken: signAccess(user), refreshToken, user: await sessionUser(user) };
 }
 
 export async function logout({ refreshToken, user, ip, userAgent, requestId }) {

@@ -38,8 +38,8 @@ async function setup(t) {
   clearPersistenceCache();
   const addUser = (email, grantedPermissions) =>
     User.create({ email, username: email, fullName: email, passwordHash: 'x', systemRole: 'User', grantedPermissions });
-  const editor = await addUser('editor@example.com', ['agreements:read', 'agreements:write']);
-  const reader = await addUser('reader@example.com', ['agreements:read']);
+  const editor = await addUser('editor@example.com', ['masters:people:read', 'masters:people:write']);
+  const reader = await addUser('reader@example.com', ['masters:people:read']);
   const app = express();
   app.use(express.json(), cookieParser());
   app.use('/t', templateRoutes);

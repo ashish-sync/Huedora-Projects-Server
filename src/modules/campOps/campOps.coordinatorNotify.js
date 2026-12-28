@@ -2,6 +2,7 @@ import { CampOpsClientMaster } from './campOps.model.js';
 import { User } from '../users/user.model.js';
 import { notifyUser } from '../notifications/notifyEvent.js';
 import { parseAssignedUserEmails } from './campOps.clientAccess.js';
+import { campMatchesProgramAssignment, masterDivisionLabel, masterMethodLabel } from './clientMaster.programScope.js';
 import { sendCampStakeholderEmail } from './campOps.notificationEmail.js';
 
 function normalizeEmail(value) {
@@ -18,9 +19,11 @@ function managerIdsFromCoordinators(coordinators = []) {
 }
 
 /**
- * Client Master assigned users (coordinators) and their reporting managers.
+ * Client Master assigned users (coordinators) and their reporting managers. With a camp, only those of
+ * its own programme: another team can look after the client's other programmes. A record without a
+ * division or method covers the whole client.
  */
-export async function resolveCoordinatorStakeholders(clientId) {
+export async function resolveCoordinatorStakeholders(clientId, camp = null) {
   if (!clientId) return { coordinators: [], managers: [] };
 
   const masters = await CampOpsClientMaster.find({
@@ -29,7 +32,10 @@ export async function resolveCoordinatorStakeholders(clientId) {
   });
 
   const emailSet = new Set();
+  const ofOneProgramme = Boolean(camp?.campaignType && camp?.campaignName);
   for (const master of masters) {
+    const programme = { clientId: master.clientId, programName: masterDivisionLabel(master), campName: masterMethodLabel(master) };
+    if (ofOneProgramme && programme.programName && programme.campName && !campMatchesProgramAssignment({ clientId, campaignType: camp.campaignType, campaignName: camp.campaignName }, programme)) continue;
     parseAssignedUserEmails(master.assignedUserEmails).forEach((email) => emailSet.add(email));
   }
   if (!emailSet.size) return { coordinators: [], managers: [] };
@@ -82,7 +88,7 @@ export async function notifyCampCoordinatorStakeholders({
   body,
   excludeUserIds = [],
 }) {
-  const { coordinators, managers } = await resolveCoordinatorStakeholders(camp.clientId);
+  const { coordinators, managers } = await resolveCoordinatorStakeholders(camp.clientId, camp);
   const excluded = new Set((excludeUserIds || []).filter(Boolean).map(String));
   const coordinatorRecipients = coordinators.filter((user) => !excluded.has(String(user._id)));
   const managerRecipients = managers.filter((user) => !excluded.has(String(user._id)));

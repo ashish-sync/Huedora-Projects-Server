@@ -203,7 +203,7 @@ export const ZEN_GUIDES = Object.freeze([
     module: 'Request One',
     title: 'Raise and approve a request',
     words: 'request raise new request repair service goods issuance hiring training reimbursement approve reject ticket',
-    text: '• Request One → New Request, choose the type: Repair & Service (link the asset), Goods Issuance (Fresh Dispatch, Inter Transfer, Recall / Pickup), Training, Hiring, Finance One reimbursement, Master One (add a master record) or Other.\n• Fill the fields for that type and Submit.\n• The approver Approves or Rejects with remarks; statuses are Requested, Approved, Rejected, Cancelled and Completed.\nHiring requests raised from Camp One appear here too.',
+    text: '• Request One → New Request, choose the type: Repair & Service (link the asset), Goods Issuance (Fresh Dispatch, Inter Transfer, Recall / Pickup), Training, Hiring, Finance One reimbursement, Master One (add a master record) or Other.\n• Fill the fields for that type and Submit.\n• Your reporting manager is told and Approves or Rejects it with remarks; any manager above them can too. Hiring is assigned by the hiring team instead; statuses are Requested, Approved, Rejected, Cancelled and Completed.\nHiring requests raised from Camp One appear here too.',
   },
 
   // ---- Movement One
@@ -244,7 +244,7 @@ export const ZEN_GUIDES = Object.freeze([
     module: 'Roles & Permissions',
     title: 'Give someone access, or change their role',
     words: 'access control user add user role permission system role admin super admin deactivate inactive shift sign in email cannot see module',
-    text: '• Access Control → Role & Permission Master: enter the person’s email and name, assign roles, and set the System Role (User, Admin or Super Admin) carefully.\n• Set their shift there too (used by Break Monitoring), change their sign-in email, or switch them to inactive when they leave.\n• Roles decide read, write and approve access per module; changes apply without signing out.\nIf someone cannot see a module, their role lacks read access to it.',
+    text: '• Access Control → Role & Permission Master: enter the person’s email and name, assign roles, and set the System Role (User, Admin or Super Admin) carefully.\n• Set their shift there too (used by Break Monitoring), change their sign-in email, or switch them to inactive when they leave.\n• Roles decide read, write and approve access per module; changes apply without signing out.\nEach module has its own levels: nothing ticked means no access, Request lets them ask through Request One without opening the module, View is read only, and Edit adds changing records. Deleting stays with Super Admins.\nIf someone cannot see a module, they do not have View for it.',
   },
   {
     id: 'activity-log',
@@ -279,7 +279,7 @@ export const ZEN_GUIDES = Object.freeze([
     module: 'WhatsApp Centre',
     title: 'WhatsApp Centre',
     words: 'whatsapp messages templates sent received chat reminders',
-    text: 'WhatsApp Centre (admins) is where WhatsApp messages to and from TYLO ONE are set up and tracked. Routine reminders and alerts go by WhatsApp; formal and critical messages go by email.',
+    text: 'WhatsApp Centre (admins) is where WhatsApp messages to and from TYLO ONE are set up and tracked. Routine reminders and alerts go by WhatsApp; formal and critical messages go by email. You see the conversations of programs assigned to you or your team; a Super Admin sees all.',
   },
   {
     id: 'break-monitoring',
@@ -293,7 +293,7 @@ export const ZEN_GUIDES = Object.freeze([
     module: 'Performance',
     title: 'Health Care Worker scores',
     words: 'performance score scorecard kpi rating punctuality backout grooming escalation coaching needs support',
-    text: 'Performance (admins, not Team Leaders) shows a monthly score out of 100 for each Health Care Worker, worked out from their camps: camps kept, punctuality, In Selfie, attire and lab coat, and escalations. Open a name to see each measure and the camps behind it. Each needs 5 camps in the month for a score, and missing details are not counted as a fault. Scores are on trial and are for coaching only.',
+    text: 'Performance (Super Admin only) shows a monthly score out of 100 for each Health Care Worker, worked out from their camps: camps kept, punctuality, In Selfie, attire and lab coat, and escalations. Open a name to see each measure and the camps behind it. Each needs 5 camps in the month for a score, and missing details are not counted as a fault. Scores are on trial and are for coaching only.',
   },
   {
     id: 'client-one',

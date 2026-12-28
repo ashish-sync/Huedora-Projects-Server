@@ -46,7 +46,7 @@ test.before(async () => {
   configurePersistence({ backend: 'file', dataDirectory: tempDir });
   await hydratePersistence();
   admin = await tokenFor('admin@tylo.local', { systemRole: 'Super Admin', grantedPermissions: ['*'] });
-  coordinator = await tokenFor('coord@tylo.local', { systemRole: 'User', designation: 'Healthcare Camp Coordinator' });
+  coordinator = await tokenFor('coord@tylo.local', { systemRole: 'User', designation: 'Healthcare Camp Coordinator', grantedPermissions: ['camps:read'] });
 
   const acme = await CampOpsClient.create({ name: 'Acme', code: 'acm', isDeleted: false });
   const other = await CampOpsClient.create({ name: 'Other Co', code: 'oth', isDeleted: false });

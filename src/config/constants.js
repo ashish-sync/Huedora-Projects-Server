@@ -51,6 +51,18 @@ export const PERMISSIONS = {
   NOTIFICATIONS_READ: 'notifications:read',
   DEVICES_WRITE: 'devices:write',
   MASTERS_READ: 'masters:read',
+  /** Master One, separate from Movement One and Document One */
+  MASTERS_PRODUCTS_READ: 'masters:products:read',
+  MASTERS_PRODUCTS_WRITE: 'masters:products:write',
+  MASTERS_PEOPLE_READ: 'masters:people:read',
+  MASTERS_PEOPLE_WRITE: 'masters:people:write',
+  /** Request level: ask through Request One without opening the module */
+  ASSETS_REQUEST: 'assets:request',
+  AGREEMENTS_REQUEST: 'agreements:request',
+  LOGISTICS_REQUEST: 'logistics:request',
+  FINANCE_REQUEST: 'finance:request',
+  MASTERS_PRODUCTS_REQUEST: 'masters:products:request',
+  MASTERS_PEOPLE_REQUEST: 'masters:people:request',
   /** Camp Management */
   CAMPS_READ: 'camps:read',
   CAMPS_REQUEST: 'camps:request',
@@ -98,6 +110,17 @@ export const PERMISSIONS = {
   WHATSAPP_PII: 'whatsapp:pii',
 };
 
+/** Any one of these lets a person raise at least one kind of request in Request One. */
+export const RAISE_REQUEST_PERMISSIONS = [
+  PERMISSIONS.ASSET_REQUESTS_REQUEST,
+  PERMISSIONS.ASSETS_REQUEST,
+  PERMISSIONS.AGREEMENTS_REQUEST,
+  PERMISSIONS.LOGISTICS_REQUEST,
+  PERMISSIONS.FINANCE_REQUEST,
+  PERMISSIONS.MASTERS_PRODUCTS_REQUEST,
+  PERMISSIONS.MASTERS_PEOPLE_REQUEST,
+];
+
 /** Read-only access across TYLO One modules. */
 export const VIEW_ALL_MODULES = [
   PERMISSIONS.ASSETS_READ,
@@ -112,6 +135,8 @@ export const VIEW_ALL_MODULES = [
   PERMISSIONS.DASHBOARDS_READ,
   PERMISSIONS.NOTIFICATIONS_READ,
   PERMISSIONS.MASTERS_READ,
+  PERMISSIONS.MASTERS_PRODUCTS_READ,
+  PERMISSIONS.MASTERS_PEOPLE_READ,
   PERMISSIONS.DEVICE_SCHEDULE_READ,
 ];
 
@@ -143,6 +168,8 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.MOVEMENTS_REQUEST,
     PERMISSIONS.LOGISTICS_WRITE,
     PERMISSIONS.LOGISTICS_MASTER,
+    PERMISSIONS.MASTERS_PRODUCTS_WRITE,
+    PERMISSIONS.MASTERS_PEOPLE_WRITE,
     PERMISSIONS.FINANCE_WRITE,
     PERMISSIONS.FINANCE_PAY,
     PERMISSIONS.DEVICE_SCHEDULE_BOOK,
@@ -170,6 +197,8 @@ export const ROLE_PERMISSIONS = {
    * camps to Finance One (single + bulk) from Camp One Financial.
    */
   'Camp Coordinator': [
+    PERMISSIONS.MASTERS_PEOPLE_READ,
+    PERMISSIONS.MASTERS_PEOPLE_WRITE,
     PERMISSIONS.AGREEMENTS_READ,
     PERMISSIONS.AGREEMENTS_WRITE,
     PERMISSIONS.DOCUMENTS_WRITE,

@@ -1,11 +1,11 @@
 /**
- * Camp One centralised authorisation — three System Roles only.
+ * Camp One centralised authorisation.
  *
- * Authority (what actions are allowed) comes from systemRole.
- * Visibility (which camps) comes from designation + reporting hierarchy
+ * What someone can do comes from the Camp One ticks in Access Control: View, Edit, Approve.
+ * Admin-only extras (Hold, Unhold, Payment Confirmed edits, patients, consents) also need System Role Admin.
+ * Super Admin can do everything; delete and recovery stay with Super Admin.
+ * Visibility (which camps) comes from assigned programmes + reporting hierarchy
  * via campOps.clientAccess / userTeamScope — not from this module.
- *
- * No camps:* / finance:* permission bypasses for Camp One actions.
  */
 import { AppError } from '../../utils/helpers.js';
 import {
@@ -13,6 +13,8 @@ import {
   resolveSystemRole,
   userIsSuperAdmin,
 } from '../users/systemRole.js';
+import { PERMISSIONS } from '../../config/constants.js';
+import { collectUserPermissions } from '../users/userAccess.js';
 import { isTeamLeaderDesignation } from './campDatePolicy.js';
 
 export const CAMP_SYSTEM_ROLES = Object.freeze(['Super Admin', 'Admin', 'User']);
@@ -38,9 +40,21 @@ export function isCampUser(user = {}) {
   return resolveCampSystemRole(user) === 'User';
 }
 
-/** Any of the three platform tiers may enter Camp One. */
+/** `user` must carry its roles, as signed-in users do (`populate('roleIds')`). */
+function holds(user, ...keys) {
+  if (isCampSuperAdmin(user)) return true;
+  const held = collectUserPermissions(user);
+  return held.has(PERMISSIONS.ALL) || keys.some((key) => held.has(key));
+}
+
+/** Any Camp One tick opens the module: Edit and Approve are no use without seeing the camps. */
 export function canAccessCampModule(user = {}) {
-  return CAMP_SYSTEM_ROLES.includes(resolveCampSystemRole(user));
+  return holds(user, PERMISSIONS.CAMPS_READ, PERMISSIONS.CAMPS_REQUEST, PERMISSIONS.CAMPS_APPROVE);
+}
+
+/** Admin or Super Admin who also has Camp One. */
+export function isCampAdminWithAccess(user = {}) {
+  return isCampAdmin(user) && canAccessCampModule(user);
 }
 
 export function canReadCamps(user = {}) {
@@ -51,51 +65,52 @@ export function canExportCamps(user = {}) {
   return canAccessCampModule(user);
 }
 
+/** Edit: create and change camps. */
 export function canRequestCamps(user = {}) {
-  return canAccessCampModule(user);
+  return holds(user, PERMISSIONS.CAMPS_REQUEST);
 }
 
-/** All three roles may approve (including self-approve). */
+/** Approve covers self-approve too. */
 export function canApproveCamps(user = {}) {
-  return canAccessCampModule(user);
+  return holds(user, PERMISSIONS.CAMPS_APPROVE);
 }
 
 export function canRejectCamps(user = {}) {
-  return canAccessCampModule(user);
+  return canApproveCamps(user);
 }
 
 export function canImportCamps(user = {}) {
-  return canAccessCampModule(user);
+  return canRequestCamps(user);
 }
 
 export function canCreateViaPasteOrEmail(user = {}) {
-  return canAccessCampModule(user);
+  return canRequestCamps(user);
 }
 
 export function canMintExecutorLink(user = {}) {
-  return canAccessCampModule(user);
+  return canRequestCamps(user);
 }
 
 export function canBulkCampAction(user = {}) {
-  return canAccessCampModule(user);
+  return canApproveCamps(user) || canRequestCamps(user) || isCampAdminWithAccess(user);
 }
 
-/** Users may Confirm; Hold / Unhold are Admin+ only. */
+/** Money moves with Approve; Hold / Unhold also need System Role Admin. */
 export function canConfirmPayment(user = {}) {
-  return canAccessCampModule(user);
+  return canApproveCamps(user);
 }
 
-/** All three roles may Submit to Finance One after Confirm Payment. */
+/** Submit to Finance One, after Confirm Payment. */
 export function canSubmitToFinance(user = {}) {
-  return canAccessCampModule(user);
+  return canApproveCamps(user);
 }
 
 export function canHoldPayment(user = {}) {
-  return isCampAdmin(user);
+  return isCampAdmin(user) && canApproveCamps(user);
 }
 
 export function canUnholdPayment(user = {}) {
-  return isCampAdmin(user);
+  return isCampAdmin(user) && canApproveCamps(user);
 }
 
 export function canOverrideCancelled(user = {}) {
@@ -111,7 +126,7 @@ export function canEditPaymentConfirmed(user = {}) {
 }
 
 export function canSaveFinancialChanges(user = {}) {
-  return isCampAdmin(user);
+  return isCampAdmin(user) && canRequestCamps(user);
 }
 
 /** Soft-delete + recovery: Super Admin only. */
@@ -182,13 +197,12 @@ export function canPerformCampAction(user = {}, action = '') {
     case 'delete':
       return canDeleteCamps(user);
     default:
-      return canAccessCampModule(user);
+      return canRequestCamps(user);
   }
 }
 
 /**
- * Express middleware: require Camp One module access (any system role).
- * Does not consult camps:* permissions.
+ * Express middleware: require any Camp One tick.
  */
 export function requireCampModuleAccess(req, _res, next) {
   if (!req.user) return next(new AppError('Authentication required', 401, 'UNAUTHORIZED'));
@@ -218,9 +232,10 @@ export const requireCampApprove = requireCampAuth(canApproveCamps);
 export const requireCampConfirmPayment = requireCampAuth(canConfirmPayment);
 export const requireCampHold = requireCampAuth(canHoldPayment, 'Only Admin or Super Admin can Hold payments');
 export const requireCampUnhold = requireCampAuth(canUnholdPayment, 'Only Admin or Super Admin can Unhold payments');
+export const requireCampSubmitToFinance = requireCampAuth(canSubmitToFinance);
 export const requireCampDelete = requireCampAuth(canDeleteCamps, 'Only Super Admin can delete camps');
 export const requireCampRecover = requireCampAuth(canRecoverCamps, 'Only Super Admin can recover deleted camps');
-export const requireCampAdmin = requireCampAuth(isCampAdmin, 'Only Admin or Super Admin may perform this action');
+export const requireCampAdmin = requireCampAuth(isCampAdminWithAccess, 'Only Admin or Super Admin may perform this action');
 export const requireCampExport = requireCampAuth(canExportCamps);
 export const requireCampImport = requireCampAuth(canImportCamps);
 export const requireCampBulk = requireCampAuth(canBulkCampAction);

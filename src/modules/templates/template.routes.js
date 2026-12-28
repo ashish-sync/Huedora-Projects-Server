@@ -216,7 +216,12 @@ router.get('/preview/:token.docx', asyncHandler(async (req, res) => sendPreviewD
 
 router.use(authenticate);
 
-const canReadTemplates = requirePermission(PERMISSIONS.AGREEMENTS_READ, PERMISSIONS.AGREEMENTS_WRITE);
+const canReadTemplates = requirePermission(
+  PERMISSIONS.AGREEMENTS_READ,
+  PERMISSIONS.AGREEMENTS_WRITE,
+  PERMISSIONS.MASTERS_PEOPLE_READ,
+  PERMISSIONS.MASTERS_PEOPLE_WRITE
+);
 router.use((req, res, next) => {
   if (req.method !== 'GET') return next();
   return canReadTemplates(req, res, next);
@@ -291,7 +296,7 @@ router.get(
 
 router.post(
   '/import',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   importRateLimiter,
   excelUpload.single('file'),
   asyncHandler(async (req, res) => {
@@ -372,7 +377,7 @@ router.get(
 
 router.post(
   '/render-pdf',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.AGREEMENTS_WRITE, PERMISSIONS.MASTERS_PEOPLE_WRITE),
   upload.single('file'),
   asyncHandler(async (req, res) => {
     if (!req.file) throw new AppError('Word file required (.docx)', 400, 'VALIDATION_ERROR');
@@ -476,7 +481,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     if (!req.body.name) throw new AppError('name required', 400, 'VALIDATION_ERROR');
     const bodyHtml = req.body.bodyHtml || '';
@@ -504,7 +509,7 @@ router.post(
 
 router.post(
   '/analyze',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   upload.single('file'),
   asyncHandler(async (req, res) => {
     if (!req.file) throw new AppError('Word file required (.docx)', 400, 'VALIDATION_ERROR');
@@ -537,7 +542,7 @@ router.post(
 
 router.post(
   '/upload',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   upload.single('file'),
   asyncHandler(async (req, res) => {
     await requireWordUpload(req.file);
@@ -574,7 +579,7 @@ router.post(
 
 router.post(
   '/:id/fill-preview',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.AGREEMENTS_WRITE, PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const tpl = await DocumentTemplate.findOne({ _id: req.params.id, isDeleted: false });
     if (!tpl) throw new AppError('Template not found', 404);
@@ -776,7 +781,7 @@ router.post(
 
 router.patch(
   '/:id',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   upload.single('file'), // optional: replaces the Word file
   asyncHandler(async (req, res) => {
     const tpl = await DocumentTemplate.findOne({ _id: req.params.id, isDeleted: false });

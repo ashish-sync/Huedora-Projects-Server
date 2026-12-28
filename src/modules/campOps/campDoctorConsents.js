@@ -19,8 +19,8 @@ function statusOf(row, now) {
   return row.validUntil > now ? 'active' : 'expired';
 }
 
-/** Newest first. */
-export async function doctorConsentList() {
+/** Newest first. `maySee(camp)` limits it to some camps; null means every camp. */
+export async function doctorConsentList(maySee = null) {
   const all = await CampOpsConsent.find({
     role: 'doctor', status: { $in: [CONSENT_STATUS.VERIFIED, CONSENT_STATUS.PAPER, CONSENT_STATUS.ON_RECORD] },
   });
@@ -29,11 +29,12 @@ export async function doctorConsentList() {
   const given = all.filter((row) => !row.reusedFromId);
   // Never show or hand over a list that silently misses doctors.
   if (given.length > MAX_EXPORT_ROWS) throw new AppError(`More than ${MAX_EXPORT_ROWS.toLocaleString('en-IN')} consents. Ask for this list to be split by date.`, 400, 'TOO_MANY');
-  const camps = await CampOpsCamp.find({ _id: { $in: [...new Set(given.map((row) => row.campRefId))] } }).select('_id clientName campaignType campaignName');
+  const camps = await CampOpsCamp.find({ _id: { $in: [...new Set(given.map((row) => row.campRefId))] } }).select('_id clientId clientName campaignType campaignName');
   const campOf = new Map(camps.map((camp) => [String(camp._id), camp]));
   const now = new Date().toISOString();
   const givenAt = (row) => row.agreedAt || row.completedAt || '';
   return given
+    .filter((row) => !maySee || maySee(campOf.get(String(row.campRefId))))
     .sort((a, b) => String(givenAt(b)).localeCompare(String(givenAt(a))))
     .map((row) => ({
       id: String(row._id),
@@ -54,8 +55,8 @@ export async function doctorConsentList() {
 }
 
 /** `ids` keeps only those consents. */
-export async function doctorConsentExport(ids = null) {
-  const rows = (await doctorConsentList()).filter((row) => !ids || ids.includes(row.id));
+export async function doctorConsentExport(ids = null, maySee = null) {
+  const rows = (await doctorConsentList(maySee)).filter((row) => !ids || ids.includes(row.id));
   if (!rows.length) throw new AppError(ids ? 'These consents are no longer in the list. Refresh the page.' : 'No doctor consents yet', 404, 'NOT_FOUND');
   return {
     headers: HEADERS,

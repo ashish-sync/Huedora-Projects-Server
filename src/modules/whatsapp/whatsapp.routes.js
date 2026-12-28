@@ -1,6 +1,6 @@
 /**
  * WhatsApp Centre REST API (authenticated). Mounted at /api/v1/whatsapp.
- * Permission model: ADR-008. Every mutation is gated by requirePermission and audited.
+ * Permission model: ADR-008. Which conversations: conversationAccess.js, on every route that shows or changes one. Every mutation is gated by requirePermission and audited.
  */
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -15,6 +15,7 @@ import { updateSettings } from './whatsapp.model.js';
 import { listTemplates, presentTemplate, syncTemplates } from './templates.service.js';
 import { resumeDispatcher } from './engine/dispatcher.js';
 import { waAudit } from './whatsapp.audit.js';
+import { assertMayMessage, loadAccess, ownContact, ownConversation, ownMessage } from './conversationAccess.js';
 import {
   getContactConsents,
   changeConversationGroup,
@@ -52,7 +53,7 @@ const sendLimiter = rateLimit({
 router.use(authenticate);
 
 function viewer(req) {
-  return { revealPii: Boolean(hasPermission(req, P.WHATSAPP_PII)) };
+  return { revealPii: Boolean(hasPermission(req, P.WHATSAPP_PII)), access: req.waAccess };
 }
 
 function actorOf(req) {
@@ -86,8 +87,8 @@ function wrap(fn) {
   });
 }
 
-router.get('/overview', canRead, wrap(async (_req, res) => {
-  res.json({ data: await getOverview() });
+router.get('/overview', canRead, loadAccess, wrap(async (req, res) => {
+  res.json({ data: await getOverview({ waContactIds: req.waAccess.ids }) });
 }));
 
 router.patch('/settings', canManage, wrap(async (req, res) => {
@@ -145,8 +146,9 @@ router.get('/recipients/search', canSend, wrap(async (req, res) => {
   res.json({ data: await searchRecipients(req.query.q, { limit: Number(req.query.limit) || 20 }) });
 }));
 
-router.post('/recipients/preview', canSend, wrap(async (req, res) => {
+router.post('/recipients/preview', canSend, loadAccess, wrap(async (req, res) => {
   const result = await previewRecipient({ to: req.body?.to, actor: actorOf(req), purpose: req.body?.purpose });
+  assertMayMessage(req.waAccess, result.recipient.waContact._id);
   const v = viewer(req);
   res.json({
     data: {
@@ -167,8 +169,12 @@ router.post('/recipients/preview', canSend, wrap(async (req, res) => {
   });
 }));
 
-router.post('/messages', canSend, sendLimiter, wrap(async (req, res) => {
+router.post('/messages', canSend, sendLimiter, loadAccess, wrap(async (req, res) => {
   const body = req.body || {};
+  if (req.waAccess.ids) {
+    const { recipient } = await previewRecipient({ to: body.to, actor: actorOf(req) });
+    assertMayMessage(req.waAccess, recipient.waContact._id);
+  }
   const result = await sendMessage({
     to: body.to,
     type: body.type,
@@ -193,13 +199,13 @@ router.post('/messages', canSend, sendLimiter, wrap(async (req, res) => {
   return res.status(result.created ? 201 : 200).json({ data, meta: { replayed: !result.created } });
 }));
 
-router.get('/messages/:id', canRead, wrap(async (req, res) => {
+router.get('/messages/:id', canRead, ownMessage, wrap(async (req, res) => {
   const msg = await getMessage(req.params.id);
   if (!msg) throw new AppError('Message not found', 404, 'NOT_FOUND');
   res.json({ data: presentMessage(msg, viewer(req)) });
 }));
 
-router.get('/messages/:id/media', canRead, wrap(async (req, res) => {
+router.get('/messages/:id/media', canRead, ownMessage, wrap(async (req, res) => {
   const { data, mimeType, viewable } = await getMessageMedia(req.params.id, actorOf(req), { requestMeta: requestMeta(req) });
   res.set({
     'Content-Type': mimeType,
@@ -210,12 +216,12 @@ router.get('/messages/:id/media', canRead, wrap(async (req, res) => {
   res.send(data);
 }));
 
-router.post('/messages/:id/retry', canManage, wrap(async (req, res) => {
+router.post('/messages/:id/retry', canManage, ownMessage, wrap(async (req, res) => {
   const msg = await retryMessage(req.params.id, actorOf(req), { reason: req.body?.reason, requestMeta: requestMeta(req) });
   res.json({ data: presentMessage(msg, viewer(req)) });
 }));
 
-router.get('/conversations', canRead, wrap(async (req, res) => {
+router.get('/conversations', canRead, loadAccess, wrap(async (req, res) => {
   const result = await listConversations(
     {
       q: req.query.q,
@@ -234,43 +240,43 @@ router.get('/conversations', canRead, wrap(async (req, res) => {
   });
 }));
 
-router.get('/conversations/:id', canRead, wrap(async (req, res) => {
+router.get('/conversations/:id', canRead, ownConversation, wrap(async (req, res) => {
   res.json({ data: await getConversationDetail(req.params.id, viewer(req)) });
 }));
 
-router.get('/conversations/:id/messages', canRead, wrap(async (req, res) => {
+router.get('/conversations/:id/messages', canRead, ownConversation, wrap(async (req, res) => {
   const result = await listMessages(req.params.id, { before: req.query.before || null, limit: req.query.limit }, viewer(req));
   res.json({ data: result.data, meta: { hasMore: result.hasMore } });
 }));
 
-router.post('/conversations/:id/read', canRead, wrap(async (req, res) => {
+router.post('/conversations/:id/read', canRead, ownConversation, wrap(async (req, res) => {
   res.json({ data: await markConversationRead(req.params.id, actorOf(req)) });
 }));
 
-router.post('/conversations/:id/answered', canSend, wrap(async (req, res) => {
+router.post('/conversations/:id/answered', canSend, ownConversation, wrap(async (req, res) => {
   res.json({ data: await markConversationAnswered(req.params.id, actorOf(req), { requestMeta: requestMeta(req) }) });
 }));
 
-router.post('/conversations/:id/group', canSend, wrap(async (req, res) => {
+router.post('/conversations/:id/group', canSend, ownConversation, wrap(async (req, res) => {
   res.json({ data: await changeConversationGroup(req.params.id, String(req.body?.group || ''), actorOf(req), viewer(req), { requestMeta: requestMeta(req) }) });
 }));
 
-router.post('/conversations/:id/reveal-phone', canSeePii, wrap(async (req, res) => {
+router.post('/conversations/:id/reveal-phone', canSeePii, ownConversation, wrap(async (req, res) => {
   res.json({
     data: await revealConversationPhone(req.params.id, actorOf(req), { reason: req.body?.reason, requestMeta: requestMeta(req) }),
   });
 }));
 
-router.get('/contacts/:id/consents', canRead, wrap(async (req, res) => {
+router.get('/contacts/:id/consents', canRead, ownContact, wrap(async (req, res) => {
   res.json({ data: await getContactConsents(req.params.id, viewer(req)) });
 }));
 
-router.post('/contacts/:id/opt-out', canManage, wrap(async (req, res) => {
+router.post('/contacts/:id/opt-out', canManage, ownContact, wrap(async (req, res) => {
   const saved = await setContactOptOut(req.params.id, actorOf(req), { optedOut: true, reason: req.body?.reason, requestMeta: requestMeta(req) });
   res.json({ data: presentWaContact(saved, viewer(req)) });
 }));
 
-router.post('/contacts/:id/opt-in', canManage, wrap(async (req, res) => {
+router.post('/contacts/:id/opt-in', canManage, ownContact, wrap(async (req, res) => {
   const saved = await setContactOptOut(req.params.id, actorOf(req), { optedOut: false, reason: req.body?.reason, requestMeta: requestMeta(req) });
   res.json({ data: presentWaContact(saved, viewer(req)) });
 }));

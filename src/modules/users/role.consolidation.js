@@ -2,9 +2,6 @@ import { Role } from './role.model.js';
 import { User } from './user.model.js';
 import { normalizeEmail } from '../../utils/identityNormalize.js';
 
-/** Canonical TYLO One roles shown in Roles & Permissions. */
-export const STANDARD_ROLE_NAMES = ['Admin', 'Viewer', 'Requester', 'Editor', 'Approver'];
-
 const ROLE_DESCRIPTIONS = {
   Admin: 'Full access to all modules and settings',
   Viewer: 'Read-only access across modules',
@@ -50,7 +47,8 @@ function normalizeRoleId(id) {
 }
 
 /**
- * One-time-safe migration: remap users off deprecated roles and hide legacy roles.
+ * Move users off retired roles and hide those roles. Runs on every start, so it touches nothing else:
+ * Camp Coordinator, roles made in Access Control and hand-picked permissions stay as they were set.
  */
 export async function consolidateLegacyRoles() {
   const roles = await Role.find({});
@@ -60,10 +58,7 @@ export async function consolidateLegacyRoles() {
   }
 
   const standardIds = new Map();
-  for (const name of STANDARD_ROLE_NAMES) {
-    const role = roleByName.get(name);
-    if (role) standardIds.set(name, String(role._id));
-  }
+  for (const [name, role] of roleByName) standardIds.set(name, String(role._id));
 
   let usersUpdated = 0;
   const users = await User.find({ isDeleted: false });
@@ -87,26 +82,17 @@ export async function consolidateLegacyRoles() {
         }
         continue;
       }
-      if (STANDARD_ROLE_NAMES.includes(role.name)) {
-        nextIds.push(String(role._id));
-      } else {
-        changed = true;
-      }
+      nextIds.push(String(role._id));
     }
 
     const deduped = [...new Set(nextIds)];
-    if (!deduped.length) {
-      const fallback = standardIds.get('Viewer');
-      if (fallback) deduped.push(fallback);
-      changed = true;
-    }
-
     if (changed) {
       const beforeKey = [...currentIds].sort().join('|');
       const afterKey = [...deduped].sort().join('|');
       if (beforeKey !== afterKey) {
         user.roleIds = deduped;
-        await user.save();
+        // Without clearKeys an empty list is ignored on save and the old role would stay.
+        await user.save({ clearKeys: deduped.length ? [] : ['roleIds'] });
         usersUpdated += 1;
       }
     }

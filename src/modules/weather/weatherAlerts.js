@@ -58,7 +58,7 @@ export function buildWeatherAlertText(camp, assessed, location) {
 }
 
 async function alertRecipients(camp) {
-  const { coordinators, managers } = await resolveCoordinatorStakeholders(camp.clientId);
+  const { coordinators, managers } = await resolveCoordinatorStakeholders(camp.clientId, camp);
   const ids = [...coordinators, ...managers].map((u) => String(u._id));
   if (!ids.length && camp.createdById) ids.push(String(camp.createdById));
   return [...new Set(ids)];

@@ -60,7 +60,7 @@ export async function resolveDesignationRoleIds(designation, Role) {
 }
 
 /**
- * Assign designation template roleIds only when the user has none (RBAC-07 / W0.6).
+ * Assign designation template roleIds only when the user has no access set at all (RBAC-07 / W0.6).
  * Never reset custom Access Control role bundles on boot.
  */
 export async function applyDesignationAccessRoles(User, Role) {
@@ -68,7 +68,7 @@ export async function applyDesignationAccessRoles(User, Role) {
   let updated = 0;
   for (const user of users) {
     if (!hasDesignationAccessTemplate(user.designation)) continue;
-    if (!shouldApplyDesignationRoleIds(user.roleIds)) continue;
+    if (!shouldApplyDesignationRoleIds(user.roleIds, user.grantedPermissions)) continue;
     const ids = await resolveDesignationRoleIds(user.designation, Role);
     if (!ids?.length) continue;
     user.roleIds = ids;

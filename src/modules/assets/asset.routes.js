@@ -145,6 +145,17 @@ function stripValue(asset, req) {
   return obj;
 }
 
+/** What Document One needs to link a device. The full register needs Asset One access. */
+const LINK_FIELDS = [
+  '_id', 'assetTag', 'serialNumber', 'deviceNameSnapshot', 'name', 'productType', 'status', 'activeAgreementId',
+];
+function forLinking(asset) {
+  return {
+    ...Object.fromEntries(LINK_FIELDS.map((field) => [field, asset[field]])),
+    deviceMasterId: asset.deviceMasterId?.name ? { _id: asset.deviceMasterId._id, name: asset.deviceMasterId.name } : null,
+  };
+}
+
 router.get(
   '/',
   requirePermission(
@@ -247,7 +258,8 @@ router.get(
         .limit(limit),
       Asset.countDocuments(filter),
     ]);
-    res.json(paginated(rows.map((a) => stripValue(a, req)), total, page, limit));
+    const canSeeRegister = hasPermission(req, PERMISSIONS.ASSETS_READ);
+    res.json(paginated(rows.map((a) => (canSeeRegister ? stripValue(a, req) : forLinking(a))), total, page, limit));
   })
 );
 

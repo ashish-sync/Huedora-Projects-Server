@@ -1,6 +1,6 @@
 import { hasPermission } from '../../middleware/auth.js';
 import { AppError } from '../../utils/helpers.js';
-import { PERMISSIONS } from '../../config/constants.js';
+import { PERMISSIONS, RAISE_REQUEST_PERMISSIONS } from '../../config/constants.js';
 import { Asset } from '../assets/asset.model.js';
 import { Agreement } from '../agreements/agreement.model.js';
 import { Contact } from '../contacts/contact.model.js';
@@ -63,7 +63,7 @@ export const REVIEW_MODULES = [
     linkTo: '/asset-requests',
     permissions: [
       PERMISSIONS.ASSET_REQUESTS_READ,
-      PERMISSIONS.ASSET_REQUESTS_REQUEST,
+      ...RAISE_REQUEST_PERMISSIONS,
       PERMISSIONS.ASSET_REQUESTS_APPROVE,
     ],
   },
@@ -83,7 +83,7 @@ export const REVIEW_MODULES = [
     id: 'master-data',
     label: 'Master One',
     linkTo: '/master-data',
-    permissions: [PERMISSIONS.LOGISTICS_MASTER, PERMISSIONS.LOGISTICS_WRITE, PERMISSIONS.AGREEMENTS_WRITE],
+    permissions: [PERMISSIONS.MASTERS_PRODUCTS_WRITE, PERMISSIONS.MASTERS_PEOPLE_WRITE],
   },
   {
     id: 'movements',

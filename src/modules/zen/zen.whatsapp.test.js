@@ -54,7 +54,7 @@ async function world(backend = 'file') {
   mock.timers.setTime(clock);
   const { provider } = await freshWorld(backend);
   await User.create({ email: 'coord@tylo.test', fullName: 'Coord', isActive: true, isDeleted: false });
-  await User.create({ email: 'desk@tylo.test', fullName: 'Desk', isActive: true, isDeleted: false, grantedPermissions: ['whatsapp:manage'] });
+  await User.create({ email: 'desk@tylo.test', fullName: 'Desk', systemRole: 'Super Admin', isActive: true, isDeleted: false, grantedPermissions: ['whatsapp:manage'] });
   const master = await CampOpsClientMaster.create({
     clientId: 'c1', clientName: 'Demo Pharma', programName: 'Bone Health', campName: 'BMD', isActive: true, isDeleted: false,
     spocName: 'Meera Nair', spocNumber: '+91 98200 00002', assignedUserEmails: ['coord@tylo.test'],

@@ -1,6 +1,6 @@
 # Healthcare worker scorecard
 
-Performance (`/performance`, API `/api/v1/performance/hcw?month=YYYY-MM`). Admin and Super Admin only; Team Leaders are left out because they see only their own programmes. **On trial: for coaching, not pay.**
+Performance (`/performance`, API `/api/v1/performance/hcw?month=YYYY-MM`). Super Admin only: everyone else sees only their own team's programmes. **On trial: for coaching, not pay.**
 
 Scores are worked out from the camps each time the page opens; nothing is stored. The rules are in `src/modules/performance/hcwScore.js`.
 

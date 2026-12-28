@@ -14,7 +14,7 @@ import { NOTIFICATION_PRIORITIES } from '../notifications/notificationCatalog.js
 import { User } from '../users/user.model.js';
 import { whatsapp } from '../whatsapp/index.js';
 import { normalizePhone } from '../whatsapp/phone.js';
-import { isCampAdmin } from './campOps.auth.js';
+import { isCampSuperAdmin } from './campOps.auth.js';
 import { backoutText, isBackoutOpen } from './campHcwBackout.js';
 import { resolveCoordinatorStakeholders } from './campOps.coordinatorNotify.js';
 import { isCampExecutedForPayout, isExecutionClosedOut, resolveInTimeSelfieUrl } from './campOps.lifecycle.js';
@@ -176,14 +176,14 @@ export function dueCoordinatorAlerts(camp, now = new Date()) {
   return out;
 }
 
-/** `toManagers`: only the coordinators' reporting managers; `withManagers`: both. Admins when there is nobody else. */
+/** `toManagers`: only the coordinators' reporting managers; `withManagers`: both. Super Admins when there is nobody else. */
 async function recipientsFor(camp, { toManagers = false, withManagers = false } = {}) {
-  const { coordinators, managers } = await resolveCoordinatorStakeholders(camp.clientId);
+  const { coordinators, managers } = await resolveCoordinatorStakeholders(camp.clientId, camp);
   const people = withManagers
     ? [...new Map([...coordinators, ...managers].map((user) => [String(user._id), user])).values()]
     : (toManagers ? managers : coordinators);
   if (people.length) return people;
-  return (await User.find({ isDeleted: false, isActive: true })).filter((user) => isCampAdmin(user));
+  return (await User.find({ isDeleted: false, isActive: true })).filter((user) => isCampSuperAdmin(user));
 }
 
 /**

@@ -42,7 +42,7 @@ Code: `campOneReplies.js`, and `campHcwBackout.js` for "I can't come". They run 
 
 - The HCW stays on the camp. The coordinator assigns someone else, cancels, or presses "Still coming" on the camp.
 - Until then the contact person gets no HCW messages (2 and 4) and the HCW gets no reminders.
-- Within 3 hours of the start, the coordinator's reporting manager is alerted when nothing is settled after 15 minutes. Admins are alerted when there is no manager.
+- Within 3 hours of the start, the coordinator's reporting manager is alerted when nothing is settled after 15 minutes. Super Admins are alerted when there is no manager.
 - An HCW with several camps is asked which one. The coordinator is told at once that they tapped it.
 - Only clear texts in English, Hindi or Hindi in English letters count. Anything else goes to the coordinator as an ordinary message.
 

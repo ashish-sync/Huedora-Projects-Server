@@ -11,6 +11,7 @@ import {
   applySystemRolesFromDesignation,
   migrateViewerRbacToSystemUser,
 } from './modules/users/systemRole.js';
+import { keepCampOneAccess, separateMasterOneAccess } from './modules/users/accessLevels.migration.js';
 import { planSystemRoleSeed } from './modules/users/seedRoles.js';
 import { DocumentTemplate } from './modules/templates/template.model.js';
 import { Contact } from './modules/contacts/contact.model.js';
@@ -104,6 +105,8 @@ export async function ensureSeed() {
   await applySystemRolesFromDesignation(User);
   await migrateViewerRbacToSystemUser(User);
   await dedupeActiveUsersByEmail();
+  await separateMasterOneAccess();
+  await keepCampOneAccess();
 
   // Repair users that previously saved populated role documents into roleIds
   const allUsers = await User.find({});

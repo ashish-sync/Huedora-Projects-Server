@@ -2,7 +2,8 @@
  * Who at Tylo hears about a WhatsApp reply. Every message Zen does not answer itself reaches:
  *   1. the colleague who wrote in this conversation in the last 24 hours, and
  *   2. the coordinators of the camp or client (Client Master, assigned users), else
- *   3. everyone who can manage WhatsApp Centre, so nothing is left unseen.
+ *   3. everyone who can manage WhatsApp Centre and see this conversation, else every Super Admin, so nothing is left unseen.
+ * Only people who may open the conversation (whatsapp/conversationAccess.js) are alerted.
  * In-app alerts only; unread ones for the same conversation are combined.
  */
 import { PERMISSIONS } from '../../config/constants.js';
@@ -14,6 +15,7 @@ import { User } from '../users/user.model.js';
 import { whatsapp } from '../whatsapp/index.js';
 import { normalizePhone } from '../whatsapp/phone.js';
 import { CampOpsCamp } from './campOps.model.js';
+import { isCampSuperAdmin } from './campOps.auth.js';
 import { resolveCoordinatorStakeholders } from './campOps.coordinatorNotify.js';
 import { istTodayIso } from './istTime.js';
 
@@ -21,7 +23,7 @@ const DAY = 86_400_000;
 /** Camps a reply can still be about. */
 const WINDOW = { back: 7, ahead: 30 };
 const QUOTE_MAX = 160;
-const SELECT = 'campId clientId doctorName city campDate startTime status hcwName hcwContact fieldPersonName fieldPersonPhone contactPersons';
+const SELECT = 'campId clientId campaignType campaignName doctorName city campDate startTime status hcwName hcwContact fieldPersonName fieldPersonPhone contactPersons';
 
 const text = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 const day = (camp) => String(camp.campDate || '').slice(0, 10);
@@ -67,17 +69,29 @@ export function findCamp(id) {
   return id ? CampOpsCamp.findOne({ _id: id, isDeleted: false }).select(SELECT) : null;
 }
 
-async function teamFor({ conversationId, clientIds, now }) {
+async function teamFor({ conversationId, camp, clientIds, now }) {
+  const waContactId = (await whatsapp.getConversation(conversationId))?.waContactId;
+  const maySee = async (user) => (await whatsapp.conversationAccessFor(user)).sees(waContactId);
+  const whoMaySee = async (users) => {
+    const checked = await Promise.all(users.map(maySee));
+    return users.filter((_, i) => checked[i]);
+  };
   const ids = new Set();
   const colleagueId = await whatsapp.lastTeamSender(conversationId, new Date(now.getTime() - DAY).toISOString());
-  if (colleagueId && await User.findOne({ _id: colleagueId, isDeleted: false, isActive: true }).select('_id')) ids.add(String(colleagueId));
-  for (const clientId of clientIds) {
-    const { coordinators } = await resolveCoordinatorStakeholders(clientId);
+  const colleague = colleagueId && await User.findOne({ _id: colleagueId, isDeleted: false, isActive: true });
+  if (colleague && await maySee(colleague)) ids.add(String(colleague._id));
+  if (camp) {
+    const { coordinators } = await resolveCoordinatorStakeholders(camp.clientId, camp);
     for (const user of coordinators) ids.add(String(user._id));
+  }
+  for (const clientId of camp ? [] : clientIds) {
+    const { coordinators } = await resolveCoordinatorStakeholders(clientId);
+    for (const user of await whoMaySee(coordinators)) ids.add(String(user._id));
   }
   if (ids.size) return [...ids];
   const users = await User.find({ isDeleted: false, isActive: true }).populate('roleIds');
-  return users.filter((user) => userHasAnyPermission(user, PERMISSIONS.WHATSAPP_MANAGE)).map((user) => String(user._id));
+  const managing = await whoMaySee(users.filter((user) => userHasAnyPermission(user, PERMISSIONS.WHATSAPP_MANAGE)));
+  return (managing.length ? managing : users.filter((user) => isCampSuperAdmin(user))).map((user) => String(user._id));
 }
 
 /**
@@ -85,7 +99,9 @@ async function teamFor({ conversationId, clientIds, now }) {
  * @param {{ conversationId, name?, role?, phone?, message?, camp?, clientIds?, now? }} input
  */
 export async function alertTeam({ conversationId, name, role = '', phone = '', message = '', camp = null, clientIds = [], now = new Date() }) {
-  const team = await teamFor({ conversationId, clientIds: camp ? [camp.clientId] : clientIds, now });
+  // A number that is on no camp or client record: the camp they answered says whose conversation it is.
+  if (camp?.clientId && !phone) await whatsapp.saveProgramme(conversationId, camp);
+  const team = await teamFor({ conversationId, camp, clientIds, now });
   if (!team.length) console.error('[whatsapp] nobody to alert about a reply: give someone WhatsApp Centre "manage" access');
   await whatsapp.markWaiting(conversationId, now.toISOString());
   const said = text(message);

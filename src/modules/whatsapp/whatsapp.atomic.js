@@ -244,6 +244,14 @@ export async function findMany(name, filter = {}, { sort = null, skip = 0, limit
   return { data: page, total: withTotal ? total : null };
 }
 
+/** Every different value of one field among the matching documents, blanks left out. */
+export async function distinctValues(name, field, filter = {}) {
+  const values = isMongo()
+    ? await col(name).distinct(field, filter)
+    : (await loadCollection(name)).filter((r) => matchDocument(r, filter)).map((r) => r[field]);
+  return [...new Set(values)].filter(Boolean);
+}
+
 export async function countWhere(name, filter = {}) {
   if (isMongo()) return col(name).countDocuments(filter);
   return (await loadCollection(name)).filter((r) => matchDocument(r, filter)).length;

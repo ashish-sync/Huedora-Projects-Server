@@ -4,7 +4,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { authenticate, requirePermission, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
-import { PERMISSIONS } from '../../config/constants.js';
+import { PERMISSIONS, RAISE_REQUEST_PERMISSIONS } from '../../config/constants.js';
 import { Contact, normalizeContactPayload } from './contact.model.js';
 import {
   CONTACT_CATEGORIES,
@@ -88,15 +88,18 @@ const router = Router();
 router.use(authenticate);
 
 const canReadContacts = requirePermission(
+  PERMISSIONS.MASTERS_PEOPLE_READ,
+  PERMISSIONS.MASTERS_PEOPLE_WRITE,
   PERMISSIONS.AGREEMENTS_READ,
   PERMISSIONS.AGREEMENTS_WRITE,
+  PERMISSIONS.ASSETS_READ,
   PERMISSIONS.CAMPS_READ,
   PERMISSIONS.CAMPS_REQUEST,
   PERMISSIONS.CAMPS_APPROVE,
   PERMISSIONS.FINANCE_READ,
   PERMISSIONS.FINANCE_WRITE,
   PERMISSIONS.ASSET_REQUESTS_READ,
-  PERMISSIONS.ASSET_REQUESTS_REQUEST,
+  ...RAISE_REQUEST_PERMISSIONS,
   PERMISSIONS.ASSET_REQUESTS_APPROVE
 );
 // Super Admin-only safeguard views (deleted list, deletion check) are gated by
@@ -688,7 +691,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const payload = normalizeContactPayload(req.body, { validate: true });
     if (payload.contactCategory === 'Vendor') {
@@ -724,7 +727,7 @@ router.post(
 
 router.patch(
   '/:id',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const contact = await Contact.findOne({ _id: req.params.id, isDeleted: false });
     if (!contact) throw new AppError('Contact not found', 404);
@@ -946,7 +949,7 @@ function auditWorker(req, action, providerId, before, after, reason) {
 /** Add, correct or remove one person who works through a provider; the others are untouched. */
 router.post(
   '/:id/workers',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const { worker, restored } = await addWorker(req.params.id, req.body || {}, req.user._id);
     await auditWorker(req, 'CONTACT.WORKER_ADD', req.params.id, null, worker);
@@ -956,7 +959,7 @@ router.post(
 
 router.patch(
   '/:id/workers/:workerId',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const { worker, before } = await updateWorker(req.params.id, req.params.workerId, req.body || {}, req.user._id);
     await auditWorker(req, 'CONTACT.WORKER_UPDATE', req.params.id, before, worker);
@@ -987,7 +990,7 @@ router.post(
 
 router.post(
   '/:id/kyc-document',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   kycUpload.single('file'),
   ensureUploadCommit(),
   requireSafeUploads({ allowedExt: CONTACT_KYC_ACCEPT_EXTENSIONS }),
@@ -1085,7 +1088,7 @@ router.post(
 
 router.post(
   '/import',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   importRateLimiter,
   excelUpload.single('file'),
   asyncHandler(async (req, res) => {

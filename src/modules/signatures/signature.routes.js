@@ -24,7 +24,12 @@ import { optimizeImageDataUrl } from '../../storage/media/optimizeImage.js';
 const router = Router();
 router.use(authenticate);
 
-const canReadSignatures = requirePermission(PERMISSIONS.AGREEMENTS_READ, PERMISSIONS.AGREEMENTS_WRITE);
+const canReadSignatures = requirePermission(
+  PERMISSIONS.AGREEMENTS_READ,
+  PERMISSIONS.AGREEMENTS_WRITE,
+  PERMISSIONS.MASTERS_PEOPLE_READ,
+  PERMISSIONS.MASTERS_PEOPLE_WRITE
+);
 router.use((req, res, next) => {
   if (req.method !== 'GET') return next();
   return canReadSignatures(req, res, next);
@@ -108,7 +113,7 @@ router.get(
 
 router.post(
   '/import',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   importRateLimiter,
   excelUpload.single('file'),
   requireSafeUploads(UPLOAD_RULES.spreadsheet),
@@ -175,7 +180,7 @@ router.get(
 
 router.post(
   '/',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const payload = normalizeSignaturePayload(req.body);
     if (!payload.name) throw new AppError('Name is required', 400, 'VALIDATION_ERROR');
@@ -228,7 +233,7 @@ router.post(
 
 router.patch(
   '/:id',
-  requirePermission(PERMISSIONS.AGREEMENTS_WRITE),
+  requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE),
   asyncHandler(async (req, res) => {
     const row = await SignatureMaster.findOne({ _id: req.params.id, isDeleted: false });
     if (!row) throw new AppError('Signature not found', 404);

@@ -31,13 +31,14 @@ import { resolveRenamedDesignation } from './designationRename.js';
 import {
   assertReportingManager,
   buildHierarchyTree,
-  clearReportingManagerForUser,
+  moveReportsUp,
 } from './user.hierarchy.js';
 import {
   assertActorMayManageTeamMember,
   requiresTeamDataScope,
   userListFilterForActor,
 } from './userTeamScope.js';
+import { findAccessGaps } from './accessGaps.js';
 import { DESIGNATION_ACCESS_TEMPLATES } from './designationAccess.js';
 import {
   SYSTEM_ROLES,
@@ -423,6 +424,15 @@ router.get(
         people,
       },
     });
+  })
+);
+
+/** Missing links that leave work visible only to Super Admins. */
+router.get(
+  '/access-gaps',
+  requireSuperAdmin,
+  asyncHandler(async (_req, res) => {
+    res.json({ data: await findAccessGaps() });
   })
 );
 
@@ -931,6 +941,7 @@ router.patch(
         userId: user._id,
         reportingManagerId: req.body.reportingManagerId,
       });
+      if (!user.reportingManagerId) user.__clearKeys = [...(Array.isArray(user.__clearKeys) ? user.__clearKeys : []), 'reportingManagerId'];
     }
     const oldShift = user.shift || '';
     if (!teamScoped && req.body.shift !== undefined) {
@@ -970,7 +981,7 @@ router.patch(
         { userId: user._id, revokedAt: null },
         { $set: { revokedAt: new Date() } }
       );
-      await clearReportingManagerForUser(user._id);
+      await moveReportsUp(user);
     }
     await user.populate('roleIds');
     await user.populate('reportingManagerId', 'fullName email designation');
@@ -1014,7 +1025,7 @@ router.delete(
     });
     const { invalidateAuthCache } = await import('../../middleware/auth.js');
     invalidateAuthCache(user._id);
-    await clearReportingManagerForUser(user._id);
+    await moveReportsUp(user);
     res.json({ data: { ok: true } });
   })
 );

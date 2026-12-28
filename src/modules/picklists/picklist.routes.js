@@ -13,15 +13,15 @@ import { notifyEvent, notifyUser } from '../notifications/notifyEvent.js';
 import { markMatchingNotificationsActioned } from '../notifications/notificationActioned.js';
 import { User } from '../users/user.model.js';
 import { Role } from '../users/role.model.js';
+import { collectUserPermissions } from '../users/userAccess.js';
 import { writeAudit } from '../../utils/audit.js';
 
 const router = Router();
 router.use(authenticate);
 
 const canApprove = requirePermission(
-  PERMISSIONS.LOGISTICS_MASTER,
-  PERMISSIONS.LOGISTICS_WRITE,
-  PERMISSIONS.AGREEMENTS_WRITE,
+  PERMISSIONS.MASTERS_PRODUCTS_WRITE,
+  PERMISSIONS.MASTERS_PEOPLE_WRITE,
   PERMISSIONS.ALL
 );
 
@@ -76,18 +76,9 @@ async function findMasterWriters(excludeUserId) {
   const users = await User.find({ isDeleted: false, isActive: true });
   return users.filter((u) => {
     if (excludeUserId && String(u._id) === String(excludeUserId)) return false;
-    const roleIds = (u.roleIds || []).map((id) => String(id?._id || id));
-    return roleIds.some((rid) => {
-      const role = roleById.get(rid);
-      if (!role) return false;
-      const perms = role.permissions || [];
-      return (
-        perms.includes(PERMISSIONS.ALL) ||
-        perms.includes(PERMISSIONS.LOGISTICS_MASTER) ||
-        perms.includes(PERMISSIONS.LOGISTICS_WRITE) ||
-        perms.includes(PERMISSIONS.AGREEMENTS_WRITE)
-      );
-    });
+    const userRoles = (u.roleIds || []).map((id) => roleById.get(String(id?._id || id))).filter(Boolean);
+    const perms = collectUserPermissions({ roleIds: userRoles, grantedPermissions: u.grantedPermissions });
+    return [PERMISSIONS.ALL, PERMISSIONS.MASTERS_PRODUCTS_WRITE, PERMISSIONS.MASTERS_PEOPLE_WRITE].some((p) => perms.has(p));
   });
 }
 

@@ -14,7 +14,7 @@ import {
 } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
 import { applyLinkedSearch, applyTextSearch, linkedTo, searchWords } from '../../utils/textSearch.js';
-import { PERMISSIONS } from '../../config/constants.js';
+import { PERMISSIONS, RAISE_REQUEST_PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
 import { env } from '../../config/env.js';
 import { throwIfIdentityClash, assertValidEmail, assertValidPhone } from '../../utils/identityNormalize.js';
@@ -307,12 +307,21 @@ let logisticsMetaCache = { at: 0, data: null };
 
 const canRead = requirePermission(PERMISSIONS.LOGISTICS_READ, PERMISSIONS.LOGISTICS_WRITE);
 const canWrite = requirePermission(PERMISSIONS.LOGISTICS_WRITE, PERMISSIONS.LOGISTICS_MASTER);
-const canMaster = requirePermission(PERMISSIONS.LOGISTICS_MASTER, PERMISSIONS.LOGISTICS_WRITE);
+/** Master One: Products & Finance. Movement One still reads these lists to fill its own forms. */
+const canReadMasters = requirePermission(
+  PERMISSIONS.MASTERS_PRODUCTS_READ,
+  PERMISSIONS.MASTERS_PRODUCTS_WRITE,
+  PERMISSIONS.LOGISTICS_READ,
+  PERMISSIONS.LOGISTICS_WRITE
+);
+const canMaster = requirePermission(PERMISSIONS.MASTERS_PRODUCTS_WRITE);
 const canReadExpenseMaster = requirePermission(
   PERMISSIONS.LOGISTICS_READ,
   PERMISSIONS.LOGISTICS_WRITE,
   PERMISSIONS.ASSET_REQUESTS_READ,
-  PERMISSIONS.ASSET_REQUESTS_REQUEST,
+  PERMISSIONS.MASTERS_PRODUCTS_READ,
+  PERMISSIONS.MASTERS_PRODUCTS_WRITE,
+  ...RAISE_REQUEST_PERMISSIONS,
   PERMISSIONS.ASSET_REQUESTS_APPROVE,
   PERMISSIONS.FINANCE_READ,
   PERMISSIONS.FINANCE_WRITE
@@ -354,7 +363,7 @@ function registerMasterCrud({
   skuPrefix,
   uniqueFields = [],
   excel = null,
-  canRead: readGuard = canRead,
+  canRead: readGuard = canReadMasters,
   /** Optional mapper for API responses (e.g. sign /uploads file URLs). */
   serializeRow = null,
   /** Master-rename kind (masterRename.targets.js): a name correction also updates linked copies. */
@@ -889,6 +898,14 @@ registerMasterCrud({
 
 registerMasterCrud({
   path: 'products',
+  // Asset One picks the product when a device is added.
+  canRead: requirePermission(
+    PERMISSIONS.MASTERS_PRODUCTS_READ,
+    PERMISSIONS.MASTERS_PRODUCTS_WRITE,
+    PERMISSIONS.LOGISTICS_READ,
+    PERMISSIONS.LOGISTICS_WRITE,
+    PERMISSIONS.ASSETS_READ
+  ),
   renameKind: 'product',
   Model: LogisticsProduct,
   entityType: 'LogisticsProduct',
@@ -1549,7 +1566,7 @@ router.get(
 
 router.get(
   '/meta',
-  canRead,
+  canReadMasters,
   asyncHandler(async (_req, res) => {
     const now = Date.now();
     if (logisticsMetaCache.data && now - logisticsMetaCache.at < LOGISTICS_META_TTL_MS) {

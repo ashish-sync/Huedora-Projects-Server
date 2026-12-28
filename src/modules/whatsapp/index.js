@@ -12,7 +12,8 @@ import { CONSENT_STATUS, PURPOSE, MESSAGE_STATUS, WA_ERROR } from './whatsapp.co
 import {
   countOutbound, findMessageByWamid, getMessage, lastTeamSender, listDeliverableMessages, listUnsettledMessages, outboundMessageId, settleMessage,
 } from './messages.service.js';
-import { markWaiting, saveAssistantState, saveKnownAs } from './conversations.service.js';
+import { conversationAccessFor } from './conversationAccess.js';
+import { getConversation, markWaiting, saveAssistantState, saveKnownAs, saveProgramme } from './conversations.service.js';
 import { getSettings } from './whatsapp.model.js';
 import { recordConsent, recordOptOut, resolveWaContact } from './contacts.service.js';
 import { registerReplyHandler } from './webhook/replyHandlers.js';
@@ -79,6 +80,9 @@ export const whatsapp = Object.freeze({
   saveAssistantState,
   markWaiting,
   saveKnownAs,
+  saveProgramme,
+  getConversation,
+  conversationAccessFor,
 });
 
 export { PolicyViolation, PURPOSE, MESSAGE_STATUS, WA_ERROR };

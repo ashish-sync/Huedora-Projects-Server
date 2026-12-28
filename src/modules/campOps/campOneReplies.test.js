@@ -52,7 +52,7 @@ async function world(backend = 'file') {
   settings = await getSettings();
   const boss = await User.create({ fullName: 'Boss', email: 'boss@t.test', phone: '9000000001', systemRole: 'User' });
   await User.create({ fullName: 'Priya', email: 'priya@t.test', phone: '9000000003', systemRole: 'User', reportingManagerId: boss._id });
-  await User.create({ fullName: 'Ad Min', email: 'admin@t.test', phone: '9000000002', systemRole: 'Admin' });
+  await User.create({ fullName: 'Ad Min', email: 'admin@t.test', phone: '9000000002', systemRole: 'Super Admin' });
   await CampOpsClientMaster.create({ clientId: 'c1', clientName: 'Intas', assignedUserEmails: ['priya@t.test'] });
 }
 
@@ -176,7 +176,7 @@ test('settled within 15 minutes, or far from the start: the manager hears nothin
   assert.ok(row);
 });
 
-test('backing out just before the start still reaches the manager, and no manager means Admins', async () => {
+test('backing out just before the start still reaches the manager, and no manager means Super Admins', async () => {
   await world();
   await User.findOneAndUpdate({ email: 'boss@t.test' }, { $set: { isActive: false } });
   await camp();

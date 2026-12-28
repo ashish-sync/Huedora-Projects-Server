@@ -129,9 +129,9 @@ export function assertMasterWritePermission(userPermissions, entityId) {
   const perms = userPermissions instanceof Set ? userPermissions : new Set(userPermissions || []);
   if (perms.has(PERMISSIONS.ALL) || perms.has('*')) return;
   if (module === 'document') {
-    if (!perms.has(PERMISSIONS.AGREEMENTS_WRITE)) {
+    if (!perms.has(PERMISSIONS.MASTERS_PEOPLE_WRITE)) {
       throw new AppError(
-        'Approving a Master One Request for Document One requires agreements:write',
+        'Adding this record needs Edit access to Master One: People & Documents',
         403,
         'FORBIDDEN'
       );
@@ -142,7 +142,7 @@ export function assertMasterWritePermission(userPermissions, entityId) {
     if (
       !perms.has(PERMISSIONS.CAMPS_REQUEST) &&
       !perms.has(PERMISSIONS.CAMPS_APPROVE) &&
-      !perms.has(PERMISSIONS.LOGISTICS_MASTER)
+      !perms.has(PERMISSIONS.MASTERS_PRODUCTS_WRITE)
     ) {
       throw new AppError(
         'Approving a Master One Request for Camp One requires camps write access',
@@ -152,9 +152,9 @@ export function assertMasterWritePermission(userPermissions, entityId) {
     }
     return;
   }
-  if (!perms.has(PERMISSIONS.LOGISTICS_MASTER) && !perms.has(PERMISSIONS.LOGISTICS_WRITE)) {
+  if (!perms.has(PERMISSIONS.MASTERS_PRODUCTS_WRITE)) {
     throw new AppError(
-      'Approving a Master One Request for Products or Expense Master requires Master One write access',
+      'Adding this record needs Edit access to Master One: Products & Finance',
       403,
       'FORBIDDEN'
     );

@@ -31,8 +31,10 @@ const canRead = requirePermission(
   PERMISSIONS.AGREEMENTS_READ,
   PERMISSIONS.AGREEMENTS_WRITE,
   PERMISSIONS.MASTERS_READ,
+  PERMISSIONS.MASTERS_PEOPLE_READ,
+  PERMISSIONS.MASTERS_PEOPLE_WRITE,
 );
-const canWrite = requirePermission(PERMISSIONS.AGREEMENTS_WRITE);
+const canWrite = requirePermission(PERMISSIONS.MASTERS_PEOPLE_WRITE);
 
 function actorMeta(req) {
   return {

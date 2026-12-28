@@ -4,12 +4,16 @@
  * Standard: creator/requestor/submitter cannot approve their own item — only their
  * designated Reporting Manager may approve.
  *
+ * Request One also accepts any manager above them (`includeManagersAbove`), so a request
+ * is not stuck while the direct manager is away. Finance One keeps the direct manager only.
+ *
  * Exempt: Director, Business Head, and platform Admin may create and approve
  * their own submissions. Other Manager titles use their direct RM.
  */
 
 import { AppError } from '../../utils/helpers.js';
 import { User } from './user.model.js';
+import { isInManagerChain } from './user.hierarchy.js';
 import { PERMISSIONS } from '../../config/constants.js';
 
 export function normalizeDesignationKey(designation) {
@@ -74,13 +78,14 @@ export async function isDirectReportingManager(actorUserId, subjectUserId) {
 
 /**
  * Enforce Option A approval authority.
- * @param {{ actor: object, subjectUserId: string, permissions?: Set|string[], action?: string }} args
+ * @param {{ actor: object, subjectUserId: string, permissions?: Set|string[], action?: string, includeManagersAbove?: boolean }} args
  */
 export async function assertApprovalAuthority({
   actor,
   subjectUserId,
   permissions,
   action = 'approve',
+  includeManagersAbove = false,
 } = {}) {
   const actorId = actorIdOf(actor);
   const subjectId = String(subjectUserId || '').trim();
@@ -111,9 +116,12 @@ export async function assertApprovalAuthority({
 
   const isRm = await isDirectReportingManager(actorId, subjectId);
   if (isRm) return { mode: 'reporting_manager' };
+  if (includeManagersAbove && (await isInManagerChain(actorId, subjectId))) {
+    return { mode: 'manager_above' };
+  }
 
   throw new AppError(
-    `Only the submitter's current Reporting Manager (or Director / Business Head / Admin) can ${action} this item`,
+    `Only the submitter's current Reporting Manager${includeManagersAbove ? ', a manager above them' : ''} (or Director / Business Head / Admin) can ${action} this item`,
     403,
     'FORBIDDEN',
   );

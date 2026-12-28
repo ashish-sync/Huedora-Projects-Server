@@ -5,7 +5,7 @@
  *  - access helpers are the same permission / client-scope checks the app's routes apply
  * Skills must import from here, never from models directly (zen.skills.test.js enforces this).
  */
-import { PERMISSIONS } from '../../../config/constants.js';
+import { PERMISSIONS, RAISE_REQUEST_PERMISSIONS } from '../../../config/constants.js';
 import { CampOpsCamp, CampOpsClient, CampOpsClientMaster } from '../../campOps/campOps.model.js';
 import { FinanceCommercialDocument, FinanceInvoice } from '../../finance/finance.model.js';
 import { normalizeVendorBillStatus } from '../../finance/vendorBill.constants.js';
@@ -226,13 +226,14 @@ export function hasPermission(permissions, permission) {
 
 export const zenAccess = Object.freeze({
   PERMISSIONS,
+  RAISE_REQUEST_PERMISSIONS,
   hasPermission,
   canAccessCampModule,
   /** Mirrors canRead in assetRequest.routes.js; keep the two in step. */
   canReadRequests: (permissions) =>
     [
       PERMISSIONS.ASSET_REQUESTS_READ,
-      PERMISSIONS.ASSET_REQUESTS_REQUEST,
+      ...RAISE_REQUEST_PERMISSIONS,
       PERMISSIONS.ASSET_REQUESTS_APPROVE,
       PERMISSIONS.REPAIRS_READ,
       PERMISSIONS.MOVEMENTS_READ,

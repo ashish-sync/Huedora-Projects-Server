@@ -4,13 +4,13 @@
  */
 
 import { User } from '../users/user.model.js';
-import { requiresTeamDataScope, resolveTeamMemberEmails } from '../users/userTeamScope.js';
+import { resolveTeamMemberEmails } from '../users/userTeamScope.js';
 import {
   collectAssignmentsForEmails,
   filterRowsByCampClientScope,
   parseAssignedUserEmails,
 } from './campOps.clientAccess.js';
-import { isCampAdmin } from './campOps.auth.js';
+import { isCampSuperAdmin } from './campOps.auth.js';
 import { CampOpsCamp, CampOpsClient, CampOpsClientMaster } from './campOps.model.js';
 import {
   MONITORING_EXCEPTION,
@@ -406,9 +406,9 @@ export async function resolveDigestAudience(camps = []) {
   return {
     recipients,
     unassigned: camps.filter((camp) => !covered.has(camp)),
-    // Team Leaders are Admins too, but the app limits them to their own team's camps.
+    // Only Super Admins can open a camp that nobody is assigned to.
     admins: users
-      .filter((user) => emailOf(user) && isCampAdmin(user) && !requiresTeamDataScope(user))
+      .filter((user) => emailOf(user) && isCampSuperAdmin(user))
       .map((user) => ({ email: emailOf(user), name: trim(user.name || user.fullName) || emailOf(user) })),
   };
 }
