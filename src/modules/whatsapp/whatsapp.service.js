@@ -4,6 +4,7 @@
  */
 import { env } from '../../config/env.js';
 import { Contact } from '../contacts/contact.model.js';
+import { User } from '../users/user.model.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
 import { CONVERSATION_GROUPS, MESSAGE_STATUS, WA_COLLECTIONS, WA_ERROR } from './whatsapp.constants.js';
 import { countWhere, findMany } from './whatsapp.atomic.js';
@@ -76,20 +77,46 @@ async function contactsById(ids) {
   return new Map(data.map((c) => [c._id, c]));
 }
 
-async function waContactIdsForSearch(q, settings) {
-  const query = String(q || '').trim();
+/** People in the Contact Directory and Tylo's own team whose saved name or organisation has this word. */
+async function waContactIdsFromRecords(rx, settings) {
+  const [contacts, users] = await Promise.all([
+    Contact.find({ isDeleted: false, $or: [{ name: rx }, { organization: rx }] }).select('contact mobile'),
+    User.find({ isDeleted: false, fullName: rx }).select('phone whatsappPhone'),
+  ]);
+  return [...contacts.flatMap((c) => [c.contact, c.mobile]), ...users.flatMap((u) => [u.phone, u.whatsappPhone])]
+    .map((phone) => normalizePhone(phone, { defaultCountryCode: settings.defaultCountryCode }))
+    .filter(Boolean)
+    .map((e164) => waContactIdForHash(phoneHash(e164)));
+}
+
+/** Whose name, role, organisation or latest message has this word. */
+async function waContactIdsForWord(word, settings) {
+  const rx = { $regex: escapeRegex(word), $options: 'i' };
+  const all = { limit: null, withTotal: false };
+  const [contacts, conversations, recorded] = await Promise.all([
+    findMany(WA_COLLECTIONS.CONTACTS, { $or: [{ displayName: rx }, { profileName: rx }] }, all),
+    findMany(WA_COLLECTIONS.CONVERSATIONS, { $or: [{ 'knownAs.name': rx }, { 'knownAs.role': rx }, { lastMessagePreview: rx }] }, all),
+    word.length > 1 ? waContactIdsFromRecords(rx, settings) : [],
+  ]);
+  return new Set([...contacts.data.map((c) => c._id), ...conversations.data.map((c) => c.waContactId), ...recorded]);
+}
+
+/** Everyone the search fits: by number, or with every word found, in any order. Null = no search. */
+async function waContactIdsForSearch(q, settings, { revealPii = false } = {}) {
+  const query = String(q || '').trim().slice(0, 100);
   if (!query) return null;
   const digits = query.replace(/\D/g, '');
-  if (digits.length >= 10) {
+  if (digits.length >= 3 && /^[\d\s+().-]+$/.test(query)) {
     const e164 = normalizePhone(query, { defaultCountryCode: settings.defaultCountryCode });
-    return e164 ? [waContactIdForHash(phoneHash(e164))] : [];
+    const ids = e164 ? [waContactIdForHash(phoneHash(e164))] : [];
+    // Part of a number only for those who may see numbers: others could work a hidden one out.
+    if (!revealPii) return ids;
+    const { data } = await findMany(WA_COLLECTIONS.CONTACTS, { phoneE164: { $regex: digits.replace(/^0+(?=\d{10}$)/, '') } }, { limit: null, withTotal: false });
+    return [...new Set([...ids, ...data.map((c) => c._id)])];
   }
-  const rx = { $regex: escapeRegex(query), $options: 'i' };
-  const [contacts, known] = await Promise.all([
-    findMany(WA_COLLECTIONS.CONTACTS, { $or: [{ displayName: rx }, { profileName: rx }] }, { limit: 200, withTotal: false }),
-    findMany(WA_COLLECTIONS.CONVERSATIONS, { $or: [{ 'knownAs.name': rx }, { 'knownAs.role': rx }] }, { limit: 200, withTotal: false }),
-  ]);
-  return [...new Set([...contacts.data.map((c) => c._id), ...known.data.map((c) => c.waContactId)])];
+  const words = [...new Set(query.toLowerCase().split(/\s+/))].slice(0, 6);
+  const [first, ...rest] = await Promise.all(words.map((word) => waContactIdsForWord(word, settings)));
+  return [...first].filter((id) => rest.every((found) => found.has(id)));
 }
 
 function presentConversation(c, contact, { revealPii }) {
@@ -115,7 +142,7 @@ function presentConversation(c, contact, { revealPii }) {
 
 export async function listConversations({ q = '', unreadOnly = false, waitingOnly = false, group = '', page = 1, limit = 30, updatedSince = null }, viewer) {
   const settings = await getSettings();
-  const ids = await waContactIdsForSearch(q, settings);
+  const ids = await waContactIdsForSearch(q, settings, viewer);
   if (Array.isArray(ids) && !ids.length) return { data: [], total: 0, page, limit };
   const safeLimit = Math.min(100, Math.max(1, Number(limit) || 30));
   const safePage = Math.max(1, Number(page) || 1);
