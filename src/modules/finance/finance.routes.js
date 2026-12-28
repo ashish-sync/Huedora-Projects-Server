@@ -49,6 +49,7 @@ import { assertPayoutsFitOneFile, campPayoutExportHeaders, campPayoutExportRows,
 import {
   applyReturnCampFromPayoutQueue,
   assertCanReturnCampFromPayoutQueue,
+  canCorrectPaidCamp,
   CAMP_PAYOUT_RETURN_CLEAR_KEYS,
 } from './campPayoutReturn.js';
 
@@ -457,6 +458,7 @@ async function campPayoutSummaryWithPayeeBank(camp) {
   return enriched;
 }
 
+/** `options.correctPaid`: an Admin is changing a payment already marked Paid in Full. */
 function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
   const derivedBefore = computeLifecycleDerived(camp, { pricing: campSnapshotPricing(camp) });
   const paidAmount = body.paidAmount !== undefined
@@ -475,7 +477,8 @@ function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
 
   const alreadyPaid = normalizeFinancePaymentStatus(camp.financePaymentStatus) === 'paid';
   const idempotencyKey = trimStr(options.idempotencyKey);
-  if (status === 'paid' && alreadyPaid) {
+  const correcting = alreadyPaid && options.correctPaid === true;
+  if (status === 'paid' && alreadyPaid && !correcting) {
     const transactionId = trimStr(body.transactionId ?? camp.transactionId);
     if (transactionId && camp.transactionId && transactionId !== camp.transactionId) {
       throw new AppError('Payment Done already recorded with a different UTR', 409, 'CONFLICT');
@@ -490,12 +493,12 @@ function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
     return { camp, changed: false };
   }
 
-  if (alreadyPaid && status !== 'paid') {
-    throw new AppError('Payment Done cannot be reversed from Finance One', 400, 'INVALID_TRANSITION');
+  if (alreadyPaid && status !== 'paid' && !correcting) {
+    throw new AppError('Only an Admin or Super Admin can change a completed payment', 403, 'FORBIDDEN');
   }
 
   const submit = normalizePaymentSubmitStatus(camp.paymentSubmitStatus) || 'payment_not_checked';
-  if (status === 'paid' || status === 'under_review') {
+  if (!correcting && (status === 'paid' || status === 'under_review')) {
     if (submit === 'payment_hold') {
       throw new AppError('Release Hold before recording payment', 400, 'INVALID_TRANSITION');
     }
@@ -532,7 +535,9 @@ function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
   } else {
     camp.paidAmount = 0;
     camp.financePaymentStatus = 'not_paid';
-    if (body.transactionId !== undefined) camp.transactionId = transactionId;
+    // Money that was never paid has no UTR
+    if (correcting) camp.transactionId = '';
+    else if (body.transactionId !== undefined) camp.transactionId = transactionId;
     if (body.paymentRemark !== undefined) camp.paymentRemark = paymentRemark;
     camp.financeProcessedAt = paymentDate || new Date().toISOString();
   }
@@ -619,11 +624,11 @@ const CAMP_GROUP_FIELDS = {
   division: 'campaignType',
 };
 
-/** Client and payee groups use the names on the live records, like the rows do. */
-async function campPayoutTotals(camps, groupBy) {
+/** Client and payee groups, and the search (`named`), use the names on the live records, like the rows do. */
+async function campPayoutTotals(camps, groupBy, named = false) {
   const rows = camps.map((camp) => ({ ...camp, ...campPayoutAmounts(camp), payoutTypeLabel: 'Camp' }));
-  if (groupBy === 'client') await useLiveClientNames(rows);
-  return groupBy === 'hcw' ? enrichCampPayoutsWithPayee(rows, { bank: false }) : rows;
+  if (named || groupBy === 'client') await useLiveClientNames(rows);
+  return named || groupBy === 'hcw' ? enrichCampPayoutsWithPayee(rows, { bank: false }) : rows;
 }
 
 /** Payout Queue rows for the filters picked. Without `limit` it returns all of them (the download), or refuses if one file cannot hold them. */
@@ -632,22 +637,30 @@ async function loadPayoutQueue(req, { page, limit, groupBy } = {}) {
   if (type && !PAYOUT_TYPES.includes(type)) throw new AppError('Select a valid payout type', 400, 'VALIDATION_ERROR');
   const status = req.query.status ? normalizeFinancePaymentStatus(req.query.status) : '';
   const range = payoutDateRange(req.query);
-  const query = { q: req.query.q, status, range };
+  const q = trimStr(req.query.q);
+  const query = { status, range };
   const actor = { user: req.user, permissions: req.permissions };
   const canPayCamps = hasPermission(req, PERMISSIONS.FINANCE_WRITE);
+  const canCorrect = canCorrectPaidCamp(req.user, req.permissions);
+  const campPayAccess = (row) => {
+    let blocked = '';
+    if (!canPayCamps) blocked = 'You have read-only access to camp payouts.';
+    else if (row.financePaymentStatus === 'paid' && !canCorrect) blocked = 'This payment is complete. Only an Admin or Super Admin can change it.';
+    return { canPay: !blocked, payBlockedReason: blocked };
+  };
 
   const sources = {
     camp: {
       model: CampOpsCamp,
-      filter: { ...buildCampPayoutFilter(req.query), ...(range ? { campDate: range } : {}) },
+      filter: { ...buildCampPayoutFilter({ status: req.query.status }), ...(range ? { campDate: range } : {}) },
       fields: CAMP_PAYOUT_FIELDS,
       toRows: async (docs) => (await campPayoutsForExport(docs)).map((row) => ({
         ...row,
         payoutType: 'camp',
         payoutTypeLabel: 'Camp',
-        canPay: canPayCamps,
-        payBlockedReason: canPayCamps ? '' : 'You have read-only access to camp payouts.',
+        ...campPayAccess(row),
       })),
+      searchFields: `${CAMP_SUMMARY_FIELDS} campId clientId clientName campaignType campaignName hcwCategory hcwContactId hcwName hcwContact transactionId`,
       summaryFields: (group) => [CAMP_SUMMARY_FIELDS, CAMP_GROUP_FIELDS[group]].filter(Boolean).join(' '),
       toSummaries: campPayoutTotals,
     },
@@ -655,11 +668,11 @@ async function loadPayoutQueue(req, { page, limit, groupBy } = {}) {
     reimbursement: reimbursementSource(query, actor),
   };
   const picked = (type ? [type] : PAYOUT_TYPES).map((key) => sources[key]);
-  if (!limit) {
+  if (!limit && !q) {
     const counts = await Promise.all(picked.map(({ model, filter }) => model.countDocuments(filter)));
     assertPayoutsFitOneFile(counts.reduce((sum, count) => sum + count, 0));
   }
-  return payoutQueuePage(picked, { page, limit, groupBy });
+  return payoutQueuePage(picked, { page, limit, groupBy, q, checkTotal: limit ? undefined : assertPayoutsFitOneFile });
 }
 
 router.get('/payout-queue', canRead, asyncHandler(async (req, res) => {
@@ -832,12 +845,16 @@ const updateCampPayoutById = asyncHandler(async (req, res) => {
 
     const a = req.user;
   const before = camp.toObject ? camp.toObject() : { ...camp };
+  const correcting = normalizeFinancePaymentStatus(camp.financePaymentStatus) === 'paid'
+    && canCorrectPaidCamp(a, req.permissions);
   const { changed } = applyCampPayoutFields(camp, req.body, a, {
     idempotencyKey: financeIdempotencyKey(req),
+    correctPaid: correcting,
   });
   if (changed) {
-    await camp.save();
-    await recordSourcePayment({ sourceType: 'camp', before, after: camp, actor: a });
+    // Without clearKeys a remark that was emptied would keep its old text
+    await camp.save(correcting ? { clearKeys: ['paymentRemark', 'transactionId'] } : undefined);
+    await recordSourcePayment({ sourceType: 'camp', before, after: camp, actor: a, correcting });
     await writeAudit({
       actorId: a?._id || null,
       actorEmail: a?.email || null,

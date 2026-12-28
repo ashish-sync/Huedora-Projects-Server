@@ -115,6 +115,42 @@ export function runPaymentLedgerSuite({ connect }) {
     assert.equal(payee.payments.length, 4);
   });
 
+  test('only an Admin or Super Admin can correct or reverse a finished camp payment', async () => {
+    for (const [name, systemRole] of [['admin', 'Admin'], ['superadmin', 'Super Admin']]) {
+      const user = await token(name, ['finance:read', 'finance:write']);
+      user.systemRole = systemRole;
+      await user.save();
+    }
+    const edit = (camp, body, as) => call('PATCH', `/finance/camp-payouts/${camp._id}`, body, as);
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    const camp = await makeCamp('C-1', worker._id, 1000);
+    await payCamp(camp, 1000, 'UTR-1', { paymentRemark: 'Wrong note' });
+
+    const refused = await edit(camp, { paidAmount: 800, transactionId: 'UTR-1', paymentDate: TODAY });
+    assert.equal(refused.status, 403);
+    const access = async (as) => (await call('GET', '/finance/payout-queue?type=camp', null, as)).data.map((row) => row.canPay);
+    assert.deepEqual([await access('accounts'), await access('admin'), await access('superadmin')], [[false], [true], [true]]);
+
+    // Narration, UTR and date, with the amount unchanged
+    let saved = await edit(camp, { paidAmount: 1000, transactionId: 'UTR-2', paymentRemark: '', paymentDate: '2026-04-05' }, 'admin');
+    assert.equal(saved.status, 200);
+    let stored = await CampOpsCamp.findOne({ _id: camp._id });
+    assert.deepEqual([stored.transactionId, stored.paymentRemark, stored.financeProcessedAt], ['UTR-2', '', '2026-04-05']);
+    assert.deepEqual((await entriesFor(camp)).map((r) => [r.amount, r.transactionId, r.remark, r.paidOn]), [[1000, 'UTR-2', '', '2026-04-05']]);
+
+    assert.equal((await edit(camp, { paidAmount: 800, transactionId: 'UTR-2', paymentDate: '' }, 'admin')).status, 400);
+    saved = await edit(camp, { paidAmount: 800, transactionId: 'UTR-3', paymentDate: '2026-04-06' }, 'superadmin');
+    assert.equal(saved.data.financePaymentStatus, 'under_review');
+    assert.deepEqual((await entriesFor(camp)).map((r) => [r.amount, r.transactionId, r.paidOn]), [[1000, 'UTR-3', '2026-04-06'], [-200, 'UTR-3', '2026-04-06']]);
+
+    await edit(camp, { paidAmount: 1000, transactionId: 'UTR-4', paymentDate: '2026-04-07' });
+    saved = await edit(camp, { paidAmount: 0, transactionId: 'UTR-4' }, 'admin');
+    assert.equal(saved.data.financePaymentStatus, 'not_paid');
+    stored = await CampOpsCamp.findOne({ _id: camp._id });
+    assert.deepEqual([stored.paidAmount, stored.transactionId], [0, '']);
+    assert.equal((await entriesFor(camp)).reduce((sum, r) => sum + r.amount, 0), 0);
+  });
+
   test('bulk payment writes one row per camp', async () => {
     const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
     const camps = [await makeCamp('C-1', worker._id, 1000), await makeCamp('C-2', worker._id, 500)];
@@ -382,6 +418,43 @@ export function runPaymentLedgerSuite({ connect }) {
     const december = await excelRows('dateFrom=2026-12-01&dateTo=2026-12-15');
     assert.equal(december.length, 47);
     assert.ok(december.every((row) => /-12-2026$/.test(row.Date)));
+  });
+
+  test('the search finds every row by the names the list shows', async () => {
+    const contact = (name, extra = {}) => Contact.create({ name, contactCategory: 'Healthcare Worker', isDeleted: false, ...extra });
+    const agency = await contact('Sunrise Care', { resourceType: 'Service Provider', bankName: 'Agency Bank' });
+    // 15 camps paid to one agency; only one was saved with the agency's name
+    for (let n = 1; n <= 15; n += 1) {
+      const worker = await contact(`Staff ${n}`, { serviceProviderContactId: String(agency._id) });
+      await makeCamp(`S-${n}`, worker._id, 100, { hcwName: n === 1 ? 'Sunrise Care' : `Staff ${n}` });
+    }
+    const renamed = await contact('Asha Patil');
+    await makeCamp('R-1', renamed._id, 100, { hcwName: 'Asha Old', campaignName: 'ECG', transactionId: 'UTR77' });
+    await FinanceInvoice.create({ billNumber: 'B-1', invoiceNumber: 'INV-9', vendorName: 'A Traders', totalAmount: 10, status: 'approved', isDeleted: false });
+    await AssetRequest.create({
+      requestType: 'REIMBURSEMENT', requestNumber: 'F-1', status: 'APPROVED', amount: 50, raisedFor: 'OTHER', raisedForContactId: String(renamed._id), isDeleted: false,
+    });
+    const search = (q, more = '') => call('GET', `/finance/payout-queue?q=${encodeURIComponent(q)}${more}`);
+    const refs = async (q, more) => (await search(q, more)).data.map((row) => row.campId).sort();
+
+    const agencyRows = await search('sunrise');
+    assert.equal(agencyRows.meta.total, 15);
+    assert.deepEqual([agencyRows.meta.totals.campCount, agencyRows.meta.totals.totalPayout], [15, 1500]);
+    assert.ok(agencyRows.data.every((row) => row.payeeName === 'Sunrise Care' && row.bankName === 'Agency Bank'));
+    const second = await search('care  SUNRISE', '&limit=10&page=2&groupBy=hcw');
+    assert.deepEqual([second.meta.total, second.data.length, second.meta.groups['Sunrise Care'].campCount], [15, 5, 15]);
+
+    assert.deepEqual(await refs('asha patil'), ['F-1', 'R-1'], 'the live name, on camps and reimbursements');
+    assert.deepEqual(await refs('asha old'), ['R-1'], 'the name saved on the camp still works');
+    assert.deepEqual(await refs('patil ecg'), ['R-1'], 'words from different columns');
+    assert.deepEqual(await refs('utr77'), ['R-1']);
+    assert.deepEqual(await refs('inv-9'), ['B-1']);
+    assert.deepEqual(await refs('asha', '&type=reimbursement'), ['F-1']);
+    assert.deepEqual(await refs('sunrise (x'), []);
+
+    const res = await fetch(`${base}/finance/payout-queue/export?q=sunrise`, { headers: { authorization: `Bearer ${tokens.accounts}` } });
+    const sheet = XLSX.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' }).Sheets['Payout Queue'];
+    assert.equal(XLSX.utils.sheet_to_json(sheet).length, 15, 'the download matches the search');
   });
 
   test('the download shows who each payee is and their PAN, masked for view-only users', async () => {

@@ -7,7 +7,6 @@ import { ObjectId } from 'mongodb';
 import { PERMISSIONS } from '../../config/constants.js';
 import { readFields } from '../../store/readFields.js';
 import { AppError } from '../../utils/helpers.js';
-import { escapeRegex } from '../../utils/escapeRegex.js';
 import { AssetRequest } from '../assetRequests/assetRequest.model.js';
 import { canProcessRequestType } from '../assetRequests/requestAccess.js';
 import { payeeBankFieldsFromContact } from '../contacts/campPayoutPayee.js';
@@ -46,10 +45,17 @@ function statusFilter(map, status) {
   return { $in: map[status] || Object.values(map).flat() };
 }
 
-function searchFilter(q, fields) {
-  if (!str(q)) return {};
-  const re = new RegExp(escapeRegex(str(q)), 'i');
-  return { $or: fields.map((field) => ({ [field]: re })) };
+/** What the search looks in. Rows carry the live names shown in the list; the record adds older names and numbers it was saved with. */
+const SEARCH_ROW_KEYS = ['campId', 'clientName', 'campaignName', 'campaignType', 'hcwCategory', 'hcwName', 'hcwContact', 'payeeName', 'description', 'transactionId'];
+const SEARCH_RECORD_KEYS = ['clientName', 'hcwName', 'payeeName', 'vendorName', 'invoiceNumber', 'invoiceKey'];
+
+/** True when every word typed is somewhere on the row, in any order. */
+function searchMatcher(q) {
+  const words = str(q).toLowerCase().split(/\s+/).filter(Boolean);
+  return (row, record) => {
+    const text = [...SEARCH_ROW_KEYS.map((key) => row[key]), ...SEARCH_RECORD_KEYS.map((key) => record[key])].map(str).join('\n').toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
 }
 
 /** The From / To picked on the page. They compare with the date shown in the list. */
@@ -91,19 +97,17 @@ function billPayBlock(bill, actor) {
   }
 }
 
-export function vendorBillSource({ q, status, range }, actor) {
+export function vendorBillSource({ status, range }, actor) {
   return {
     model: FinanceInvoice,
     filter: {
       isDeleted: false,
       status: statusFilter(BILL_STATUSES, status),
-      $and: [
-        searchFilter(q, ['billNumber', 'invoiceNumber', 'invoiceKey', 'vendorName', 'transactionId', 'expenseCategory']),
-        billDateFilter(range),
-      ],
+      ...billDateFilter(range),
     },
     fields: BILL_FIELDS,
     toRows: (docs) => vendorBillPayouts(docs, { actor }),
+    searchFields: BILL_FIELDS,
     summaryFields: () => BILL_SUMMARY_FIELDS,
     toSummaries: (docs) => vendorBillPayouts(docs, { actor, details: false }),
   };
@@ -149,7 +153,7 @@ async function vendorBillPayouts(bills, { actor, details = true }) {
   });
 }
 
-export function reimbursementSource({ q, status, range }, actor) {
+export function reimbursementSource({ status, range }, actor) {
   return {
     model: AssetRequest,
     filter: {
@@ -157,13 +161,13 @@ export function reimbursementSource({ q, status, range }, actor) {
       requestType: 'REIMBURSEMENT',
       status: statusFilter(REQUEST_STATUSES, status),
       ...(range ? { expenseDate: range } : {}),
-      ...searchFilter(q, ['requestNumber', 'payeeName', 'clientName', 'divisionTherapy', 'processReference', 'expenseCategory']),
     },
     fields: REIMBURSEMENT_FIELDS,
     toRows: (docs) => reimbursementPayouts(docs, { actor }),
+    searchFields: REIMBURSEMENT_FIELDS,
     summaryFields: () => REIMBURSEMENT_SUMMARY_FIELDS,
     // The payee's name comes from their live record
-    toSummaries: (docs, groupBy) => reimbursementPayouts(docs, { actor, details: groupBy === 'hcw' }),
+    toSummaries: (docs, groupBy, named = false) => reimbursementPayouts(docs, { actor, details: named || groupBy === 'hcw' }),
   };
 }
 
@@ -275,14 +279,25 @@ async function loadPageRows(source, ids) {
  * Without `limit` (the download) every row is loaded in full.
  *
  * `sources`, one per payout type: `filter` on `model`; `fields` and `toRows(docs)` make the rows sent;
- * `summaryFields(groupBy)` and `toSummaries(docs, groupBy)` give the amounts, date and group name.
+ * `summaryFields(groupBy)` and `toSummaries(docs, groupBy, named)` give the amounts, date and group name.
+ * `q` searches what the list shows, such as the agency paid for a worker, so names are looked up first:
+ * it reads `searchFields` and asks for `named` summaries. `checkTotal` can refuse a download that is too long.
  */
-export async function payoutQueuePage(sources, { page = 1, limit = 0, groupBy = '' } = {}) {
+export async function payoutQueuePage(sources, { page = 1, limit = 0, groupBy = '', q = '', checkTotal = () => {} } = {}) {
   if (groupBy && !Object.hasOwn(GROUP_KEYS, groupBy)) throw new AppError('Select a valid group', 400, 'VALIDATION_ERROR');
+  const searching = Boolean(str(q));
+  const matches = searchMatcher(q);
+  const readRows = async (source) => {
+    if (searching) {
+      const docs = await readFields(source.model, source.filter, source.searchFields);
+      return (await source.toSummaries(docs, groupBy, true)).filter((row, i) => matches(row, docs[i]));
+    }
+    return limit
+      ? source.toSummaries(await readFields(source.model, source.filter, source.summaryFields(groupBy)), groupBy)
+      : source.toRows(await readFields(source.model, source.filter, source.fields));
+  };
   const entries = (await Promise.all(sources.map(async (source) => {
-    const rows = limit
-      ? await source.toSummaries(await readFields(source.model, source.filter, source.summaryFields(groupBy)), groupBy)
-      : await source.toRows(await readFields(source.model, source.filter, source.fields));
+    const rows = await readRows(source);
     return rows.map((row) => ({
       row, source, id: str(row._id), sentAt: str(row.submittedToFinanceAt), key: str(GROUP_KEYS[groupBy]?.(row)) || '—',
     }));
@@ -294,11 +309,12 @@ export async function payoutQueuePage(sources, { page = 1, limit = 0, groupBy = 
     || a.id.localeCompare(b.id));
 
   const total = entries.length;
+  checkTotal(total);
   const pages = limit ? Math.ceil(total / limit) : Math.min(1, total);
   const current = Math.min(Math.max(1, page), pages || 1);
   const shown = limit ? entries.slice((current - 1) * limit, current * limit) : entries;
   let rows = shown.map((entry) => entry.row);
-  if (limit) {
+  if (limit || searching) {
     const loaded = new Map(await Promise.all(sources.map(async (source) =>
       [source, await loadPageRows(source, shown.filter((entry) => entry.source === source).map((entry) => entry.id))])));
     // A record deleted, returned or paid between the two reads may no longer match, so it is left out

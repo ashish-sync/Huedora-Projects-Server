@@ -273,6 +273,7 @@ import {
   enrichRowsWithLiveClientNames,
   normalizeClientId,
 } from './clientMaster.liveResolve.js';
+import { applyTextSearch } from '../../utils/textSearch.js';
 import {
   assertClientNameFree,
   assertProgramMayChangeClient,
@@ -5059,8 +5060,7 @@ router.get(
     if (req.query.clientId) filter.clientId = String(req.query.clientId);
     const search = trimStr(req.query.search || req.query.q);
     if (search) {
-      const regex = new RegExp(escapeRegex(search), 'i');
-      filter.$or = [{ clientName: regex }, { programName: regex }, { campName: regex }];
+      applyTextSearch(filter, search, ['clientName', 'programName', 'campName']);
     }
     const billerOrgProfileId = trimStr(req.query.billerOrgProfileId);
     if (billerOrgProfileId) filter.billerOrgProfileId = billerOrgProfileId;

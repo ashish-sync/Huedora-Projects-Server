@@ -2,6 +2,7 @@ import { Router } from 'express';
 import XLSX from 'xlsx';
 import { authenticate, requirePermission, requireAdmin, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
+import { applyTextSearch } from '../../utils/textSearch.js';
 import { importAppError } from '../../utils/importErrors.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { DeviceMaster } from './device.model.js';
@@ -368,23 +369,10 @@ async function createDeviceRecord(input, user, requestId) {
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const { page, limit, skip, sort } = parsePagination(req.query);
+    const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 2000 });
     const filter = { isDeleted: false };
     if (req.query.q) {
-      const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-      filter.$or = [
-        { name: re },
-        { description: re },
-        { purchaseMonth: re },
-        { serialNumber: re },
-        { agreementStatus: re },
-        { custody: re },
-        { assetType: re },
-        { custodianName: re },
-        { custodianContact: re },
-        { custodianCity: re },
-        { custodianState: re },
-      ];
+      applyTextSearch(filter, req.query.q, ['name', 'description', 'purchaseMonth', 'serialNumber', 'agreementStatus', 'custody', 'assetType', 'custodianName', 'custodianContact', 'custodianCity', 'custodianState']);
     }
     const [data, total] = await Promise.all([
       DeviceMaster.find(filter).sort(sort).skip(skip).limit(limit),

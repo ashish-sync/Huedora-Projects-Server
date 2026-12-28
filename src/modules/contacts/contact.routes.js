@@ -411,7 +411,8 @@ router.get(
         ? assignMax
         : isHcwDirectory
           ? (allowFullDirectory ? 2000 : 100)
-          : 100,
+          // Vendor and other pickers load the list once and search it on the page
+          : 500,
     });
     const filter = { isDeleted: false };
     if (req.query.q) {

@@ -13,6 +13,7 @@ import {
   userCanDeleteRecords,
 } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
+import { applyLinkedSearch, applyTextSearch, linkedTo, searchWords } from '../../utils/textSearch.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
 import { env } from '../../config/env.js';
@@ -395,7 +396,8 @@ function registerMasterCrud({
     `/${path}`,
     readGuard,
     asyncHandler(async (req, res) => {
-      const { page, limit, skip, sort } = parsePagination(req.query);
+      // Master screens and pickers load the whole list and search it on the page.
+      const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 2000 });
       const filter = { isDeleted: false, ...(listFilter || {}) };
       if (req.query.warehouseId) filter.warehouseId = req.query.warehouseId;
       if (req.query.parentId === 'null') filter.parentId = null;
@@ -414,8 +416,7 @@ function registerMasterCrud({
       if (req.query.isActive === 'false') filter.isActive = false;
       if (req.query.categoryId) filter.categoryId = req.query.categoryId;
       if (req.query.q) {
-        const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-        filter.$or = searchFields.map((f) => ({ [f]: re }));
+        applyTextSearch(filter, req.query.q, searchFields);
       }
       // Batch lookup by id (e.g. resolve associatedProductIds missing from catalog page).
       const idsRaw = req.query.ids;
@@ -3263,23 +3264,7 @@ router.get(
       }
     }
     if (req.query.q) {
-      const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-      filter.$or = [
-        { uniqueKey: re },
-        { employeeName: re },
-        { name: re },
-        { empId: re },
-        { deviceName: re },
-        { itemName: re },
-        { partName: re },
-        { accessoryName: re },
-        { serialNumber: re },
-        { sku: re },
-        { awbNumber: re },
-        { remark: re },
-        { productType: re },
-        { inventoryType: re },
-      ];
+      applyTextSearch(filter, req.query.q, ['uniqueKey', 'productName', 'recipientName', 'vendor', 'city', 'toCity', 'dispatchStatus', 'employeeName', 'name', 'empId', 'deviceName', 'itemName', 'partName', 'accessoryName', 'serialNumber', 'sku', 'awbNumber', 'remark', 'productType', 'inventoryType']);
     }
     const [data, total] = await Promise.all([
       LogisticsInOutEntry.find(filter)
@@ -3453,7 +3438,7 @@ async function listPodBookings({ dateFrom, dateTo, q }) {
     isDeleted: false,
     entryType: { $in: ['Outward', 'Return'] },
   });
-  const needle = String(q || '').trim().toLowerCase();
+  const words = searchWords(q).map((word) => word.toLowerCase());
   return rows
     .map((row) => {
       const obj = row.toObject ? row.toObject() : { ...row };
@@ -3469,7 +3454,7 @@ async function listPodBookings({ dateFrom, dateTo, q }) {
       if ((dateFrom || dateTo) && !inPodDateRange(stamp || row.transactionDate, dateFrom, dateTo)) {
         return false;
       }
-      if (!needle) return true;
+      if (!words.length) return true;
       const hay = [
         row.uniqueKey,
         row.awbNumber,
@@ -3479,13 +3464,14 @@ async function listPodBookings({ dateFrom, dateTo, q }) {
         row.employeeName,
         row.name,
         row.city,
+        row.toCity,
         row.state,
         row.remark,
         row.dispatchStatus,
       ]
         .map((v) => String(v || '').toLowerCase())
         .join(' ');
-      return hay.includes(needle);
+      return words.every((word) => hay.includes(word));
     })
     .sort((a, b) => String(b.podBookedAt || '').localeCompare(String(a.podBookedAt || '')));
 }
@@ -4042,7 +4028,7 @@ router.get(
   canRead,
   asyncHandler(async (req, res) => {
     await syncUsageFromCamps();
-    const { page, limit, skip, sort } = parsePagination(req.query);
+    const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 500 });
     const filter = { isDeleted: false };
     const andParts = [];
     if (req.query.hcw) {
@@ -4231,8 +4217,7 @@ router.get(
     if (req.query.movementTypeCode) filter.movementTypeCode = String(req.query.movementTypeCode);
     if (req.query.warehouseId) filter.warehouseId = req.query.warehouseId;
     if (req.query.q) {
-      const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-      filter.$or = [{ remarks: re }, { movementTypeCode: re }, { actorEmail: re }, { referenceType: re }];
+      applyTextSearch(filter, req.query.q, ['remarks', 'movementTypeCode', 'actorEmail', 'referenceType']);
     }
     const [data, total] = await Promise.all([
       LogisticsLedgerEntry.find(filter)
@@ -4263,14 +4248,12 @@ router.get(
       filter.productType = { $in: [...new Set([want, String(req.query.productType), ...aliases])] };
     }
     if (req.query.q) {
-      const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-      filter.$or = [
-        { name: re },
-        { sku: re },
-        { serialNumber: re },
-        { imei: re },
-        { batchNumber: re },
-      ];
+      await applyLinkedSearch(
+        filter,
+        req.query.q,
+        ['name', 'sku', 'serialNumber', 'imei', 'batchNumber', 'status'],
+        async (re) => linkedTo('warehouseId', await LogisticsWarehouse.find({ isDeleted: false, name: re })),
+      );
     }
     const [data, total, kpiRows] = await Promise.all([
       LogisticsStockItem.find(filter).sort(sort || '-updatedAt').skip(skip).limit(limit),

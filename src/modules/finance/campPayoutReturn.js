@@ -30,6 +30,12 @@ export const CAMP_PAYOUT_RETURN_DESIGNATIONS = new Set([
   'lead - process & tech',
 ]);
 
+/** Who may correct or reverse a camp payment already marked Paid in Full: Admin and Super Admin. */
+export function canCorrectPaidCamp(user, permissions) {
+  return Boolean(permissions?.has?.(PERMISSIONS.ALL))
+    || CAMP_PAYOUT_RETURN_SYSTEM_ROLES.has(normalizePayoutReturnKey(user?.systemRole));
+}
+
 export function normalizePayoutReturnKey(value) {
   return String(value || '')
     .trim()

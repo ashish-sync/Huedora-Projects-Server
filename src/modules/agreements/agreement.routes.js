@@ -12,6 +12,7 @@ import {
   hasPermission,
 } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
+import { applyTextSearch } from '../../utils/textSearch.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { env } from '../../config/env.js';
 import {
@@ -49,7 +50,6 @@ import { sendExcel } from '../../utils/excelExport.js';
 import { uploadDir } from '../../config/paths.js';
 import { redactAgreement, redactAgreementList } from '../../utils/redactAgreement.js';
 import { sanitizeHtml } from '../../utils/sanitizeHtml.js';
-import { escapeRegex } from '../../utils/escapeRegex.js';
 import { applyArchiveListFilter } from '../retention/archivePolicy.js';
 import { requireSafeUploads, UPLOAD_RULES } from '../../utils/rejectUnsafeUpload.js';
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
@@ -234,13 +234,7 @@ router.get(
     }
     if (req.query.type) filter.type = req.query.type;
     if (req.query.q) {
-      const q = escapeRegex(String(req.query.q));
-      filter.$or = [
-        { agreementNumber: new RegExp(q, 'i') },
-        { partyName: new RegExp(q, 'i') },
-        { title: new RegExp(q, 'i') },
-        { partyEmail: new RegExp(q, 'i') },
-      ];
+      applyTextSearch(filter, req.query.q, ['agreementNumber', 'partyName', 'title', 'partyEmail']);
     }
     const [data, total] = await Promise.all([
       Agreement.find(filter).sort(sort || '-updatedAt').skip(skip).limit(limit),
@@ -264,13 +258,7 @@ router.get(
     }
     if (req.query.type) filter.type = req.query.type;
     if (req.query.q) {
-      const q = escapeRegex(String(req.query.q));
-      filter.$or = [
-        { agreementNumber: new RegExp(q, 'i') },
-        { partyName: new RegExp(q, 'i') },
-        { title: new RegExp(q, 'i') },
-        { partyEmail: new RegExp(q, 'i') },
-      ];
+      applyTextSearch(filter, req.query.q, ['agreementNumber', 'partyName', 'title', 'partyEmail']);
     }
     const rows = await Agreement.find(filter).sort('-updatedAt');
     sendExcel(

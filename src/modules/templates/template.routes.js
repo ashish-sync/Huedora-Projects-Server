@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
 import { authenticate, requirePermission, requirePermissionOrSuperAdmin, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
+import { applyTextSearch } from '../../utils/textSearch.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { env } from '../../config/env.js';
 import { DocumentTemplate } from './template.model.js';
@@ -230,11 +231,7 @@ router.get(
     if (req.query.category) filter.category = req.query.category;
     if (req.query.agreementType) filter.agreementType = req.query.agreementType;
     if (req.query.q) {
-      const q = String(req.query.q);
-      filter.$or = [
-        { name: new RegExp(q, 'i') },
-        { description: new RegExp(q, 'i') },
-      ];
+      applyTextSearch(filter, req.query.q, ['name', 'description']);
     }
     const [data, total] = await Promise.all([
       DocumentTemplate.find(filter).sort(sort || 'name').skip(skip).limit(limit),

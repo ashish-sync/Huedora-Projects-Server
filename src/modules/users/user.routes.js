@@ -643,7 +643,8 @@ router.get(
   '/',
   requireSuperAdminOrTeamLeader,
   asyncHandler(async (req, res) => {
-    const { page, limit, skip, sort } = parsePagination(req.query);
+    // The people screens load everyone and search on the page.
+    const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 2000 });
     const filter = { isDeleted: false };
     const teamFilter = await userListFilterForActor(req.user);
     if (teamFilter) Object.assign(filter, teamFilter);

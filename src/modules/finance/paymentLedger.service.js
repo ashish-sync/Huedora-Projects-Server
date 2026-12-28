@@ -202,7 +202,7 @@ function serialized(fn) {
   return run;
 }
 
-async function writeSourcePayment({ sourceType, before, after, actor }) {
+async function writeSourcePayment({ sourceType, before, after, actor, correcting = false }) {
   const beforeDoc = { ...plain(before), _id: after._id };
   const afterDoc = plain(after);
   const entries = (await FinancePayment.find({ sourceType, sourceId: String(after._id) })).sort(newestFirst);
@@ -212,17 +212,18 @@ async function writeSourcePayment({ sourceType, before, after, actor }) {
   const catchUp = round2(paidBefore - recorded);
   const change = round2(paidAfter - paidBefore);
 
-  if (!catchUp && !change) {
+  // An Admin correcting a finished payment also fixes the date, UTR and remark of the row it corrects
+  if (paidAfter > 0 && !catchUp && (!change || correcting)) {
     const latest = entries.find((row) => row.kind === 'payment');
     const details = paymentDetails(sourceType, afterDoc);
-    const edited = latest && paidAfter > 0
-      && ['paidOn', 'transactionId', 'remark'].some((key) => details[key] && details[key] !== latest[key]);
+    const edited = latest && ['paidOn', 'transactionId', 'remark']
+      .some((key) => (details[key] || correcting) && details[key] !== str(latest[key]));
     if (edited) {
       Object.assign(latest, details);
-      await latest.save();
+      await latest.save(correcting ? { clearKeys: ['remark'] } : undefined);
     }
-    return [];
   }
+  if (!catchUp && !change) return [];
 
   const [payee] = await resolvePayees([{ sourceType, doc: afterDoc }]);
   const rows = [];

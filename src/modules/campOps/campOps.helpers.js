@@ -15,6 +15,7 @@ import { formatDurationHhMm, normalizeTimeOfDay } from '../../utils/dateFormat.j
 import { resolveZoneNameForState } from '../geo/geo.zones.js';
 import { normalizeImportSource } from './import/importRowEnrichment.js';
 import { applyArchiveListFilter } from '../retention/archivePolicy.js';
+import { applyTextSearch } from '../../utils/textSearch.js';
 import { istDateTimeParts } from './istTime.js';
 
 export function trimStr(v) {
@@ -569,23 +570,13 @@ export function buildCampFilter(query = {}) {
   }
 
   if (search) {
-    const regex = new RegExp(escapeRegex(search), 'i');
-    filter.$or = [
-      { campId: regex },
+    applyTextSearch(filter, search, [
+      'campId',
       // Deleted copies that were renumbered are still found by the Camp ID they used to share
-      { campIdDedupedFrom: regex },
-      { clientName: regex },
-      { campaignType: regex },
-      { campaignName: regex },
-      { doctorName: regex },
-      { doctorCode: regex },
-      { state: regex },
-      { city: regex },
-      { district: regex },
-      { hospitalName: regex },
-      { clinicName: regex },
-      { pincode: regex },
-    ];
+      'campIdDedupedFrom',
+      'clientName', 'campaignType', 'campaignName', 'doctorName', 'doctorCode',
+      'state', 'city', 'district', 'hospitalName', 'clinicName', 'pincode',
+    ]);
   }
 
   return filter;

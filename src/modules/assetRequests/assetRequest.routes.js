@@ -7,6 +7,7 @@ import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/
 import { PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
 import { applyArchiveListFilter } from '../retention/archivePolicy.js';
+import { applyLinkedSearch, linkedTo } from '../../utils/textSearch.js';
 import {
   AssetRequest,
   AssetRequestUploadInvite,
@@ -138,12 +139,14 @@ function hasAnyPermission(req, permissions) {
   );
 }
 
-function escapeRegex(value) {
-  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const REQUEST_SEARCH_FIELDS = [
+  'requestNumber', 'reason', 'assetName', 'hireeName', 'hiringName', 'trainingTopic', 'trainingName',
+  'traineeName', 'awbNumber', 'processReference', 'payeeName', 'clientName', 'clientCode', 'toName', 'toCity',
+  'logisticsProducts.productName',
+];
 
 /** Shared list/export filters: type, status, text search, created date range. */
-function applyRequestListQueryFilters(filter, query = {}) {
+async function applyRequestListQueryFilters(filter, query = {}) {
   if (query.status) {
     filter.status = String(query.status).trim().toUpperCase();
   }
@@ -160,21 +163,18 @@ function applyRequestListQueryFilters(filter, query = {}) {
       }
     }
   }
-  const q = String(query.q || '').trim();
-  if (q) {
-    const re = escapeRegex(q);
-    filter.$or = [
-      { requestNumber: { $regex: re, $options: 'i' } },
-      { reason: { $regex: re, $options: 'i' } },
-      { assetName: { $regex: re, $options: 'i' } },
-      { hireeName: { $regex: re, $options: 'i' } },
-      { hiringName: { $regex: re, $options: 'i' } },
-      { trainingTopic: { $regex: re, $options: 'i' } },
-      { trainingName: { $regex: re, $options: 'i' } },
-      { awbNumber: { $regex: re, $options: 'i' } },
-      { processReference: { $regex: re, $options: 'i' } },
+  await applyLinkedSearch(filter, query.q, REQUEST_SEARCH_FIELDS, async (regex) => {
+    const [people, contacts] = await Promise.all([
+      User.find({ isDeleted: false, $or: [{ fullName: regex }, { email: regex }] }),
+      Contact.find({ isDeleted: false, $or: [{ name: regex }, { city: regex }] }),
+    ]);
+    const types = ALL_REQUEST_TYPES.filter((type) => regex.test(typeLabel(type).replace(/ Requests?$/, '')));
+    return [
+      ...linkedTo('requestorId', people),
+      ...['contactId', 'fromContactId', 'toContactId'].flatMap((field) => linkedTo(field, contacts)),
+      ...(types.length ? [{ requestType: { $in: types } }] : []),
     ];
-  }
+  });
   const dateFrom = String(query.dateFrom || query.from || '').trim();
   const dateTo = String(query.dateTo || query.to || '').trim();
   if (dateFrom || dateTo) {
@@ -999,11 +999,11 @@ router.get(
   '/',
   canRead,
   asyncHandler(async (req, res) => {
-    const { page, limit, skip, sort } = parsePagination(req.query);
+    const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 500 });
     const filter = { isDeleted: false };
     applyArchiveListFilter(filter, req.query);
     await applyActorListScope(filter, req.user, req.permissions);
-    applyRequestListQueryFilters(filter, req.query);
+    await applyRequestListQueryFilters(filter, req.query);
     const [data, total] = await Promise.all([
       AssetRequest.find(filter)
         .populate('requestorId', 'fullName email designation reportingManagerId')
@@ -1028,7 +1028,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const exportFilter = { isDeleted: false };
     await applyActorListScope(exportFilter, req.user, req.permissions);
-    applyRequestListQueryFilters(exportFilter, req.query);
+    await applyRequestListQueryFilters(exportFilter, req.query);
     const rows = await AssetRequest.find(exportFilter)
       .populate('requestorId', 'fullName email designation reportingManagerId')
       .populate('approverId', 'fullName email')

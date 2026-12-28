@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
 import { authenticate, requirePermission, hasPermission } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
+import { applyLinkedSearch, linkedTo } from '../../utils/textSearch.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { env } from '../../config/env.js';
 import { Asset } from './asset.model.js';
@@ -185,27 +186,27 @@ router.get(
       }
     }
     if (req.query.q) {
-      const q = String(req.query.q);
-      const regex = new RegExp(q, 'i');
-      const contactMatches = await Contact.find({
-        isDeleted: false,
-        $or: [{ name: regex }, { city: regex }, { email: regex }, { contact: regex }],
-      });
-      const contactIds = contactMatches.map((c) => c._id);
-      const productMatches = await LogisticsProduct.find({
-        isDeleted: false,
-        $or: [{ model: regex }, { brand: regex }, { manufacturer: regex }, { name: regex }],
-      });
-      const productIds = productMatches.map((p) => p._id);
-      filter.$or = [
-        { serialNumber: regex },
-        { assetTag: regex },
-        { deviceNameSnapshot: regex },
-        { hcwBusinessId: regex },
-        { 'location.city': regex },
-        ...(contactIds.length ? [{ contactId: { $in: contactIds } }] : []),
-        ...(productIds.length ? [{ productId: { $in: productIds } }] : []),
-      ];
+      await applyLinkedSearch(
+        filter,
+        req.query.q,
+        [
+          'serialNumber', 'assetTag', 'deviceNameSnapshot', 'hcwBusinessId', 'location.city',
+          'custody', 'agreementStatus', 'custodianName', 'custodianCity',
+        ],
+        async (regex) => {
+          const [contacts, products] = await Promise.all([
+            Contact.find({
+              isDeleted: false,
+              $or: [{ name: regex }, { city: regex }, { email: regex }, { contact: regex }],
+            }),
+            LogisticsProduct.find({
+              isDeleted: false,
+              $or: [{ model: regex }, { brand: regex }, { manufacturer: regex }, { name: regex }],
+            }),
+          ]);
+          return [...linkedTo('contactId', contacts), ...linkedTo('productId', products)];
+        },
+      );
     }
 
     // Document One pickers: hide assets locked by a signed agreement until terminated.

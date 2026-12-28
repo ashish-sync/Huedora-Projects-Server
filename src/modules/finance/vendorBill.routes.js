@@ -2,11 +2,11 @@ import { Router } from 'express';
 import multer from 'multer';
 import { requirePermission, requireAdmin, requireDeleteAccess, hasPermission, authenticate } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
+import { applyTextSearch } from '../../utils/textSearch.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { writeAudit } from '../../utils/audit.js';
 import { nextSequence } from '../../utils/counters.js';
 import { sendExcel } from '../../utils/excelExport.js';
-import { escapeRegex } from '../../utils/escapeRegex.js';
 import { uploadDir } from '../../config/paths.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 import { Contact } from '../contacts/contact.model.js';
@@ -290,22 +290,10 @@ async function buildVendorBillFilter(query = {}) {
   if (query.expenseCategory) filter.expenseCategory = String(query.expenseCategory);
   if (query.contactId) filter.contactId = String(query.contactId);
   if (query.q) {
-    const re = new RegExp(escapeRegex(String(query.q)), 'i');
-    filter.$and = [
-      ...(filter.$and || []),
-      {
-        $or: [
-          { invoiceKey: re },
-          { invoiceNumber: re },
-          { billNumber: re },
-          { vendorName: re },
-          { expenseCategory: re },
-          { expenseSubCategory: re },
-          { transactionId: re },
-          { remarks: re },
-        ],
-      },
-    ];
+    applyTextSearch(filter, query.q, [
+      'invoiceKey', 'invoiceNumber', 'billNumber', 'vendorName',
+      'expenseCategory', 'expenseSubCategory', 'transactionId', 'remarks',
+    ]);
   }
   return filter;
 }

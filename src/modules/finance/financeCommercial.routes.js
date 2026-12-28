@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { v4 as uuid } from 'uuid';
 import { authenticate, requirePermission, requireAdmin, requireDeleteAccess } from '../../middleware/auth.js';
 import { asyncHandler, parsePagination, paginated, AppError } from '../../utils/helpers.js';
+import { applyTextSearch } from '../../utils/textSearch.js';
 import { assignPreservingExisting } from '../../store/dataIntegrity.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import {
@@ -94,7 +95,6 @@ import { uploadDir } from '../../config/paths.js';
 import { createUploadStorage } from '../../storage/createUploadStorage.js';
 import { ensureUploadCommit } from '../../storage/uploadLifecycle.js';
 import { pipeUploadToResponse } from '../../storage/serveUpload.js';
-import { escapeRegex } from '../../utils/escapeRegex.js';
 import {
   assertCommercialDocWithinPoBalance,
   computeClientMasterPoUtilization,
@@ -194,14 +194,7 @@ function commercialListFilter(req, orgProfileIds = null) {
     }
   }
   if (req.query.q) {
-    const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-    filter.$or = [
-      { docKey: re },
-      { documentNumber: re },
-      { recipientName: re },
-      { projectName: re },
-      { servicePeriod: re },
-    ];
+    applyTextSearch(filter, req.query.q, ['docKey', 'documentNumber', 'recipientName', 'projectName', 'servicePeriod']);
   }
   if (Array.isArray(orgProfileIds) && orgProfileIds.length) {
     const orgClause = {
@@ -211,7 +204,7 @@ function commercialListFilter(req, orgProfileIds = null) {
       ],
     };
     if (filter.$or) {
-      filter.$and = [{ $or: filter.$or }, orgClause];
+      filter.$and = [...(filter.$and || []), { $or: filter.$or }, orgClause];
       delete filter.$or;
     } else {
       Object.assign(filter, orgClause);
@@ -732,14 +725,7 @@ router.get(
     const filter = { isDeleted: false, documentType: 'proforma' };
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.q) {
-      const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-      filter.$or = [
-        { docKey: re },
-        { documentNumber: re },
-        { recipientName: re },
-        { projectName: re },
-        { servicePeriod: re },
-      ];
+      applyTextSearch(filter, req.query.q, ['docKey', 'documentNumber', 'recipientName', 'projectName', 'servicePeriod']);
     }
     const [data, total] = await Promise.all([
       FinanceCommercialDocument.find(filter)
@@ -978,13 +964,7 @@ function poListFilter(req) {
   const filter = { isDeleted: false, documentType: 'purchase_order' };
   if (req.query.status) filter.status = String(req.query.status);
   if (req.query.q) {
-    const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-    filter.$or = [
-      { docKey: re },
-      { documentNumber: re },
-      { recipientName: re },
-      { placeOfSupply: re },
-    ];
+    applyTextSearch(filter, req.query.q, ['docKey', 'documentNumber', 'recipientName', 'placeOfSupply']);
   }
   return filter;
 }
@@ -1232,14 +1212,7 @@ function clientInvoiceListFilter(req) {
   const filter = { isDeleted: false, documentType: 'client_invoice' };
   if (req.query.status) filter.status = String(req.query.status);
   if (req.query.q) {
-    const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-    filter.$or = [
-      { docKey: re },
-      { documentNumber: re },
-      { recipientName: re },
-      { projectName: re },
-      { servicePeriod: re },
-    ];
+    applyTextSearch(filter, req.query.q, ['docKey', 'documentNumber', 'recipientName', 'projectName', 'servicePeriod']);
   }
   return filter;
 }
@@ -1415,14 +1388,7 @@ router.get(
     const filter = { isDeleted: false, documentType: 'credit_note' };
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.q) {
-      const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-      filter.$or = [
-        { docKey: re },
-        { documentNumber: re },
-        { recipientName: re },
-        { projectName: re },
-        { servicePeriod: re },
-      ];
+      applyTextSearch(filter, req.query.q, ['docKey', 'documentNumber', 'recipientName', 'projectName', 'servicePeriod']);
     }
     const [data, total] = await Promise.all([
       FinanceCommercialDocument.find(filter)
@@ -1599,14 +1565,7 @@ function registerInvoiceLikeDocRoutes({
       const filter = { isDeleted: false, documentType };
       if (req.query.status) filter.status = String(req.query.status);
       if (req.query.q) {
-        const re = new RegExp(escapeRegex(String(req.query.q)), 'i');
-        filter.$or = [
-          { docKey: re },
-          { documentNumber: re },
-          { recipientName: re },
-          { projectName: re },
-          { servicePeriod: re },
-        ];
+        applyTextSearch(filter, req.query.q, ['docKey', 'documentNumber', 'recipientName', 'projectName', 'servicePeriod']);
       }
       const [data, total] = await Promise.all([
         FinanceCommercialDocument.find(filter)

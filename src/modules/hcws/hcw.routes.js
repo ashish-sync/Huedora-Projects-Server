@@ -44,7 +44,7 @@ async function assertHcwIdentityAvailable({ hcwId, contact, excludeId } = {}) {
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const { page, limit, skip, sort } = parsePagination(req.query);
+    const { page, limit, skip, sort } = parsePagination(req.query, { maxLimit: 2000 });
     const filter = { isDeleted: false };
     if (req.query.status) filter.status = req.query.status;
     if (req.query.city) filter.city = req.query.city;
