@@ -5,6 +5,7 @@
 import { SERVICE_WINDOW_MS, WA_COLLECTIONS } from './whatsapp.constants.js';
 import { findById, findMany, insertIfAbsent, transition, updateById } from './whatsapp.atomic.js';
 import { sha256Hex } from './phone.js';
+import { groupFilter } from './conversationGroups.js';
 
 export function conversationIdFor(phoneNumberId, waContactId) {
   return `wcv_${sha256Hex(`${phoneNumberId || 'default'}|${waContactId}`).slice(0, 32)}`;
@@ -98,8 +99,8 @@ export function markConversationReadState(conversationId, actorId) {
   });
 }
 
-export function listConversationRows({ updatedSince = null, unreadOnly = false, waitingOnly = false, skip = 0, limit = 30, waContactIds = null } = {}) {
-  const filter = { lastMessageAt: { $ne: null } }; // a recipient only looked up in "New message" has no messages yet
+export function listConversationRows({ updatedSince = null, unreadOnly = false, waitingOnly = false, group = '', skip = 0, limit = 30, waContactIds = null } = {}) {
+  const filter = { lastMessageAt: { $ne: null }, ...groupFilter(group) }; // a recipient only looked up in "New message" has no messages yet
   if (updatedSince) filter.updatedAt = { $gt: updatedSince };
   if (unreadOnly) filter.unreadCount = { $gte: 1 }; // not $gt:0 — file-mode matcher treats 0 as falsy
   if (waitingOnly) filter.waitingSince = { $ne: null };

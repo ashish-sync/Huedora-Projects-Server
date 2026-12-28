@@ -5,6 +5,9 @@
 
 export const WA_MODULE_ID = 'whatsapp';
 
+/** Who a conversation is with, as the inbox tabs show it. */
+export const CONVERSATION_GROUPS = Object.freeze(['hcw', 'client', 'internal', 'unknown']);
+
 /** Collection names (ADR-006). */
 export const WA_COLLECTIONS = Object.freeze({
   SETTINGS: 'whatsapp_settings',

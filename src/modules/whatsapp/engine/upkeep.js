@@ -1,5 +1,6 @@
 /**
  * Background upkeep run by the pump:
+ *  - sorts conversations into HCW, client, internal and unknown,
  *  - keeps our copy of the templates in step with Meta (approvals, rejections, category changes), and
  *  - deletes message text once the retention period in Settings has passed.
  */
@@ -8,6 +9,7 @@ import { getWhatsAppConfig } from '../whatsapp.config.js';
 import { getSettings } from '../whatsapp.model.js';
 import { updateWhere } from '../whatsapp.atomic.js';
 import { syncTemplates } from '../templates.service.js';
+import { sortConversations } from '../conversationGroups.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -41,6 +43,7 @@ export async function deleteExpiredText(now = Date.now()) {
 }
 
 export async function runUpkeep(now = Date.now()) {
+  await sortConversations(now).catch((err) => console.warn('[whatsapp] conversations not sorted (will retry):', err?.message || err));
   const cfg = getWhatsAppConfig();
   if (cfg.provider === 'meta' && cfg.accessToken && cfg.wabaId && now >= nextSyncAt) {
     nextSyncAt = now + RETRY_MS;

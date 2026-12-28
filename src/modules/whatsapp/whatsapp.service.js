@@ -5,7 +5,7 @@
 import { env } from '../../config/env.js';
 import { Contact } from '../contacts/contact.model.js';
 import { escapeRegex } from '../../utils/escapeRegex.js';
-import { MESSAGE_STATUS, WA_COLLECTIONS, WA_ERROR } from './whatsapp.constants.js';
+import { CONVERSATION_GROUPS, MESSAGE_STATUS, WA_COLLECTIONS, WA_ERROR } from './whatsapp.constants.js';
 import { countWhere, findMany } from './whatsapp.atomic.js';
 import { describeWhatsAppConfig, getWhatsAppConfig, isMetaConfigured } from './whatsapp.config.js';
 import { getSettings } from './whatsapp.model.js';
@@ -25,6 +25,7 @@ import {
   listConversationRows,
   markConversationReadState,
 } from './conversations.service.js';
+import { groupFilter, setConversationGroup } from './conversationGroups.js';
 import { getMessage, listThreadMessages, presentMessage } from './messages.service.js';
 import { countByStatus, dispatcherStats, kickDispatcher, requeueMessage } from './engine/dispatcher.js';
 import { webhookStats } from './webhook/webhook.service.js';
@@ -37,7 +38,7 @@ function notFound(what) {
 }
 
 export async function getOverview() {
-  const [settings, outbound, webhooks, templates, approved, conversations, waiting] = await Promise.all([
+  const [settings, outbound, webhooks, templates, approved, conversations, waiting, ...waitingByGroup] = await Promise.all([
     getSettings(),
     countByStatus(),
     webhookStats(),
@@ -45,6 +46,7 @@ export async function getOverview() {
     countWhere(WA_COLLECTIONS.TEMPLATES, { status: 'APPROVED', remoteMissingAt: null }),
     countWhere(WA_COLLECTIONS.CONVERSATIONS, { lastMessageAt: { $ne: null } }),
     countWhere(WA_COLLECTIONS.CONVERSATIONS, { waitingSince: { $ne: null } }),
+    ...CONVERSATION_GROUPS.map((group) => countWhere(WA_COLLECTIONS.CONVERSATIONS, { waitingSince: { $ne: null }, ...groupFilter(group) })),
   ]);
   const cfg = getWhatsAppConfig();
   return {
@@ -61,7 +63,10 @@ export async function getOverview() {
     /** Switched on in the server settings, separately from sending. */
     features: { zen: Boolean(env.zenWhatsAppEnabled), campMessages: Boolean(env.campWhatsAppEnabled) },
     dispatcher: dispatcherStats(),
-    counts: { outbound, webhooks, templates, approvedTemplates: approved, conversations, waitingConversations: waiting },
+    counts: {
+      outbound, webhooks, templates, approvedTemplates: approved, conversations, waitingConversations: waiting,
+      waitingByGroup: Object.fromEntries(CONVERSATION_GROUPS.map((group, i) => [group, waitingByGroup[i]])),
+    },
   };
 }
 
@@ -97,6 +102,9 @@ function presentConversation(c, contact, { revealPii }) {
     lastSentBy: c.lastSentBy || null,
     waitingSince: c.waitingSince || null,
     knownAs: c.knownAs || null,
+    group: c.group || 'unknown',
+    /** Chosen by a colleague, so it is not sorted automatically. */
+    groupChosen: Boolean(c.groupSetBy),
     unreadCount: c.unreadCount || 0,
     serviceWindowExpiresAt: c.serviceWindowExpiresAt || null,
     windowOpen: isServiceWindowOpen(c),
@@ -105,7 +113,7 @@ function presentConversation(c, contact, { revealPii }) {
   };
 }
 
-export async function listConversations({ q = '', unreadOnly = false, waitingOnly = false, page = 1, limit = 30, updatedSince = null }, viewer) {
+export async function listConversations({ q = '', unreadOnly = false, waitingOnly = false, group = '', page = 1, limit = 30, updatedSince = null }, viewer) {
   const settings = await getSettings();
   const ids = await waContactIdsForSearch(q, settings);
   if (Array.isArray(ids) && !ids.length) return { data: [], total: 0, page, limit };
@@ -115,6 +123,7 @@ export async function listConversations({ q = '', unreadOnly = false, waitingOnl
     updatedSince,
     unreadOnly,
     waitingOnly,
+    group,
     skip: (safePage - 1) * safeLimit,
     limit: safeLimit,
     waContactIds: ids,
@@ -169,6 +178,19 @@ export async function markConversationAnswered(conversationId, actor, { requestM
     });
   }
   return { ok: true };
+}
+
+/** Move someone to another group; an empty group sorts them automatically again. */
+export async function changeConversationGroup(conversationId, group, actor, viewer, { requestMeta = {} } = {}) {
+  const c = await getConversation(conversationId);
+  if (!c) throw notFound('Conversation');
+  if (group && !CONVERSATION_GROUPS.includes(group)) throw new PolicyViolation(WA_ERROR.VALIDATION, 'Choose HCW, Client, Internal or Unknown', { status: 400, field: 'group' });
+  await setConversationGroup(conversationId, group, actor?.id);
+  await waAudit({
+    action: 'WHATSAPP.CONVERSATION.GROUP', actor, entityType: 'whatsapp_conversation', entityId: conversationId,
+    message: group ? `Moved from ${c.group || 'unknown'} to ${group}` : 'Set to sort automatically', requestMeta,
+  });
+  return getConversationDetail(conversationId, viewer);
 }
 
 /** Safe to show in the browser; anything else is offered as a download. */

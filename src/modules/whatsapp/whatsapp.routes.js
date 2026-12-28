@@ -17,6 +17,7 @@ import { resumeDispatcher } from './engine/dispatcher.js';
 import { waAudit } from './whatsapp.audit.js';
 import {
   getContactConsents,
+  changeConversationGroup,
   getConversationDetail,
   getMessageMedia,
   getOverview,
@@ -220,6 +221,7 @@ router.get('/conversations', canRead, wrap(async (req, res) => {
       q: req.query.q,
       unreadOnly: req.query.unread === 'true',
       waitingOnly: req.query.waiting === 'true',
+      group: String(req.query.group || ''),
       page: req.query.page,
       limit: req.query.limit,
       updatedSince: req.query.updatedSince || null,
@@ -247,6 +249,10 @@ router.post('/conversations/:id/read', canRead, wrap(async (req, res) => {
 
 router.post('/conversations/:id/answered', canSend, wrap(async (req, res) => {
   res.json({ data: await markConversationAnswered(req.params.id, actorOf(req), { requestMeta: requestMeta(req) }) });
+}));
+
+router.post('/conversations/:id/group', canSend, wrap(async (req, res) => {
+  res.json({ data: await changeConversationGroup(req.params.id, String(req.body?.group || ''), actorOf(req), viewer(req), { requestMeta: requestMeta(req) }) });
 }));
 
 router.post('/conversations/:id/reveal-phone', canSeePii, wrap(async (req, res) => {
