@@ -178,7 +178,9 @@ test('follow-ups are planned with the earlier turns, also masked', async () => {
       { role: 'assistant', content: 'I found 8 camps for “Sunrise Pharma”, 01-12-2026 to 31-12-2026.' },
     ],
   });
-  assert.match(a.text, /^I found 5 camps for Sunrise Pharma Limited in Pune/);
+  // Mid-conversation the answer is worded, with the exact result kept in case the AI is busy
+  assert.equal(a.kind, 'ai');
+  assert.match(a.plain.text, /^I found 5 camps for Sunrise Pharma Limited in Pune/);
 });
 
 test('a wrong option is reported back so the AI can correct it, never silently dropped', async () => {

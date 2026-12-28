@@ -4,7 +4,8 @@ import { env } from '../../config/env.js';
 import { CampOpsCamp, CampOpsClientMaster } from '../campOps/campOps.model.js';
 import { ClientOneAccess, ClientOneMember } from '../clientOne/clientOne.model.js';
 import { Notification } from '../notifications/notification.model.js';
-import { searchCamps } from './zen.whatsapp.js';
+import { searchCamps, selfieAnswerText } from './zen.whatsapp.js';
+import { readerSystem } from './zen.whatsapp.read.js';
 import { User } from '../users/user.model.js';
 import { bothBackends, freshWorld, inboundText, metaPayload, stopBackends, userActor } from '../whatsapp/testing/harness.js';
 import { sendMessage } from '../whatsapp/engine/messagingEngine.js';
@@ -83,7 +84,7 @@ test('a field person says Hi, picks a camp and asks about others', (t) => bothBa
   const rao = await say(TERRITORY, '1');
   assert.match(rao, /^\*Dr\. Rao\*\n\*Status:\* Health Care Worker has reached\n\*Clinic Date:\* .+\n\*Clinic Timing:\* 10:00 AM\n\*Clinic Address:\* 12 MG Road\n\*HCW Name:\* Asha Patil\n\*HCW Number:\* 9876543210\n\*GPS Selfie:\* Received at 10:02 AM\n\*In Time:\* 10:02 AM\n\*Camp ID:\* BMD-0101$/);
   assert.match(await say(TERRITORY, '2'), /being arranged[\s\S]*\*HCW Name:\* Not assigned yet\n/);
-  assert.match(await say(TERRITORY, 'has selfie come?'), /BMD-0102/, 'the camp just viewed');
+  assert.match(await say(TERRITORY, 'has selfie come?'), /^\*Dr\. Mehta\*, .+\n\nThis camp has not taken place yet\./, 'the camp just viewed');
   assert.match(await say(TERRITORY, 'What is the status for Dr Iyer?'), /GPS Selfie:\* Not received yet[\s\S]*BMD-0103/);
   assert.match(await say(TERRITORY, 'bmd 0101'), /BMD-0101/);
   assert.match(await say(TERRITORY, '20-02'), /BMD-0103/);
@@ -93,6 +94,16 @@ test('a field person says Hi, picks a camp and asks about others', (t) => bothBa
   assert.equal(await say(TERRITORY, 'Thanks!'), null);
   assert.match(await say(TERRITORY, '9'), /number from 1 to 2/);
 }));
+
+test('"has the selfie come?" gets one clear sentence for every state of a camp', () => {
+  const now = new Date(START);
+  const answer = (over) => selfieAnswerText({ doctorName: 'Rao', campDate: '2027-01-12', status: 'approved', hcwName: 'Asha', ...over }, now).split('\n\n')[1];
+  assert.match(answer({}), /has not been received yet\. For an update, please tap \*Ask coordinator\*/);
+  assert.equal(answer({ inTimeSelfieUrl: '/x' }), 'The Health Care Worker\'s GPS selfie was received.');
+  assert.match(answer({ hcwName: '' }), /still being arranged/);
+  assert.match(answer({ status: 'cancelled' }), /This camp is cancelled/);
+  assert.match(answer({ campDate: '2027-01-13' }), /has not taken place yet/);
+});
 
 test('finds camps the way people type', () => {
   const now = new Date(START);
@@ -108,7 +119,7 @@ test('finds camps the way people type', () => {
 
 test('greetings, thanks, questions and change requests in everyday words', async () => {
   await world();
-  assert.match(await say(TERRITORY, 'selfie aaya kya'), /BMD-0101/, 'the only camp today');
+  assert.equal(await say(TERRITORY, 'selfie aaya kya'), '*Dr. Rao*, Tuesday, 12-01-2027\n\nThe Health Care Worker\'s GPS selfie was received at 10:02 AM.', 'the only camp today');
   for (const hello of ['Hello sir', 'Good morning', 'hii zen', 'नमस्ते']) assert.match(await say(TERRITORY, hello), /How can I help/, hello);
   // Written quickly, so not to reach the limit of replies in an hour.
   const openings = ['Hiiii', 'Heyyy', 'Hellooo!!', 'Hlo', 'Helo ji', 'Namaste ji', 'Namaskaram', 'Vanakkam', 'Kem cho', 'Ram Ram', 'Sat Sri Akal', 'Assalamualaikum', 'Salaam',
@@ -368,4 +379,75 @@ test('a camp with no coordinator falls back to WhatsApp managers, and button rep
   const [note] = await alerts();
   assert.equal(String(note.userId), await userId('desk@tylo.test'));
   assert.match(note.body, /About Dr\. Desai/, 'the camp they replied to, not the nearest one');
+});
+
+/** A stand-in AI: returns the given form and remembers what it was sent. */
+function withReader(form) {
+  const real = globalThis.fetch;
+  const saved = { key: env.geminiApiKey, provider: env.zenProvider, on: env.zenAiEnabled };
+  const sent = [];
+  let next = form;
+  Object.assign(env, { zenWhatsAppAiEnabled: true, geminiApiKey: 'test-key', zenProvider: 'gemini', zenAiEnabled: true });
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).includes('generativelanguage')) return real(url, init);
+    sent.push(JSON.parse(init.body).contents[0].parts[0].text);
+    if (next === 'busy') return new Response('{}', { status: 503 });
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(next) }] } }] }), { status: 200 });
+  };
+  return {
+    sent,
+    form: (value) => { next = value; },
+    stop: () => {
+      globalThis.fetch = real;
+      Object.assign(env, { zenWhatsAppAiEnabled: false, geminiApiKey: saved.key, zenProvider: saved.provider, zenAiEnabled: saved.on });
+    },
+  };
+}
+
+test('AI reads what the rules cannot, and the fixed reply shows only camps they may see', async () => {
+  await world();
+  const ai = withReader({ wants: 'camps', city: 'Pune', startDate: '2027-01-13', endDate: '2027-01-13' });
+  try {
+    assert.match(await say(TERRITORY, 'next day pune mein aayegi koi?'), /^\*Dr\. Mehta\*[\s\S]*Not assigned yet/);
+    ai.form({ wants: 'camps', doctor: 'Kulkarni' });
+    assert.match(await say(TERRITORY, 'please tell about kulkarni sir visit'), /could not find that camp/, 'another city');
+    ai.form({ wants: 'camps' });
+    assert.match(await say(TERRITORY, 'did she come there, my number is 9876543210'), /BMD-0102/, 'the camp just viewed');
+    assert.equal(ai.sent.length, 3);
+    assert.doesNotMatch(ai.sent.join(), /kulkarni|98765/i, 'names and numbers never leave');
+    assert.ok(readerSystem(new Date(START)).length < 700, 'the instruction stays short');
+  } finally {
+    ai.stop();
+  }
+});
+
+test('nothing the free rules understand uses AI, and nor do Health Care Workers or strangers', async () => {
+  await world();
+  const ai = withReader({ wants: 'camps' });
+  try {
+    for (const text of ['Hi', 'my camps', '1', 'dr iyer', 'BMD-0101', 'selfie aaya kya', 'send me the selfie of dr rao please', 'kal pune wale camp mein kaun aa raha hai', 'last month total', 'ok']) await say(TERRITORY, text);
+    await say(STRANGER, 'what do you have for me tomorrow');
+    await say('9876543210', 'bike kharab ho gayi');
+    assert.match(await say(TERRITORY, 'Dr Mehta is on leave tomorrow so nobody should come'), /I have told your Tylo coordinator/);
+    assert.equal(ai.sent.length, 0);
+  } finally {
+    ai.stop();
+  }
+});
+
+test('problems the rules miss reach the coordinator; busy, odd or unclear answers fall back to the menu', async () => {
+  await world();
+  const ai = withReader('busy');
+  try {
+    assert.match(await say(TERRITORY, 'do you sell glucose machines'), /did not understand/);
+    ai.form({ wants: 'delete everything' });
+    assert.match(await say(TERRITORY, 'do you sell glucose machines'), /did not understand/);
+    ai.form({ wants: 'unclear' });
+    assert.match(await say(TERRITORY, 'do you sell glucose machines'), /did not understand/);
+    ai.form({ wants: 'coordinator' });
+    assert.match(await say(TERRITORY, 'nobody is picking up and people are standing outside'), /I have told your Tylo coordinator/);
+    assert.ok((await alerts()).length > 0);
+  } finally {
+    ai.stop();
+  }
 });

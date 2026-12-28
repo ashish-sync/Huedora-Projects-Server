@@ -204,10 +204,16 @@ router.post(
     } catch (err) {
       result = err?.cancelled ? 'CANCELLED' : 'FAILURE';
       errorCode = err?.code || 'INTERNAL_ERROR';
+      // The figures are already known; only the wording is missing
+      const plain = !headersSent && AI_OUTAGE.has(errorCode) ? answer.plain : null;
       const guide = !headersSent && !answer.liveData && AI_OUTAGE.has(errorCode)
         ? guideFallback(messages[messages.length - 1].content, context.module)
         : null;
-      if (guide) {
+      if (plain) {
+        result = 'SUCCESS';
+        writeLine({ type: 'done', id: replyId, text: plain.text, card: plain.card, source: 'data', createdAt: new Date().toISOString() });
+        res.end();
+      } else if (guide) {
         result = 'SUCCESS';
         writeLine({ type: 'done', id: replyId, text: guide, source: 'guide', createdAt: new Date().toISOString() });
         res.end();

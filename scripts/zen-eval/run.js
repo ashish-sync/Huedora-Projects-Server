@@ -12,7 +12,7 @@ import path from 'path';
 import { env } from '../../src/config/env.js';
 import { clearPersistenceCache, configurePersistence, hydratePersistence } from '../../src/store/persistence.js';
 import { prepareZenAnswer } from '../../src/modules/zen/zen.answer.js';
-import { streamZenReply, zenModel, zenPlannerModel } from '../../src/modules/zen/zen.service.js';
+import { ZEN_FIRST_TOKEN_TIMEOUT_MS, ZEN_PLAN_TIMEOUT_MS, streamZenReply, zenModel, zenPlannerModel } from '../../src/modules/zen/zen.service.js';
 import { NOW, seedZenEval } from './seed.js';
 import { QUESTIONS, grade } from './questions.js';
 
@@ -44,8 +44,11 @@ const spy = async (url, init) => {
   const { signal, ...rest } = init; // waiting must not count as a slow answer
   void signal;
   const started = Date.now();
-  const res = await globalThis.fetch(url, rest);
-  aiMs.push({ kind: String(url).includes('stream') ? 'answer' : 'plan', ms: Date.now() - started });
+  // The app's own time limits, counted from when the request really goes out
+  const answering = String(url).includes('stream');
+  const res = await globalThis.fetch(url, { ...rest, signal: AbortSignal.timeout(answering ? ZEN_FIRST_TOKEN_TIMEOUT_MS : ZEN_PLAN_TIMEOUT_MS) });
+  if (!res.ok) console.log(`  AI said ${res.status} (${model})`);
+  aiMs.push({ kind: answering ? 'answer' : 'plan', ms: Date.now() - started });
   return res;
 };
 const aiMs = [];

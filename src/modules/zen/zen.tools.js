@@ -201,7 +201,7 @@ export const ZEN_TOOLS = Object.freeze({
   },
   movement_totals: {
     skill: movementSummary,
-    about: 'Goods receipts, goods issues and open dispatches for a period (default this month), and total stock now. Options: startDate, endDate.',
+    about: 'Goods receipts, goods issues and open dispatches for a period (default this month), and total stock now, for all products together: if the question is about one product’s receipts or issues, also say so in cannotAnswer. Options: startDate, endDate.',
     build: (a) => question((q) => ({ question: q }), datesOf(a)),
   },
   stock_search: {
@@ -249,6 +249,7 @@ export function resultForAi(toolName, run, masker) {
   if (run.status === 'forbidden') return 'This user does not have access to that module, so no figures are available.';
   if (run.status !== 'ok') return 'This could not be loaded right now.';
   if (run.noMatch) return 'No client matches that name among those this user can see.';
+  if (toolName === 'movement_totals') return `${run.context}\nThese movement figures are for all products together. If one product was asked about, give the total and say it covers all products.`;
   if (skill.privacy === 'ai_context') return run.context;
   const lines = [run.text, ...figuresInCard(toolName, run.card)];
   return masker.mask(lines.join('\n'), namesInCard(run.card));

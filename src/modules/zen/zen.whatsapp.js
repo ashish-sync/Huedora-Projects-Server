@@ -4,7 +4,8 @@
  * A greeting never shows camp details, and never tells anyone whether a number is registered.
  *
  * Who may ask: numbers in the Client One User Base or the Client Master SPOC list. They see exactly
- * the camps their Client One login shows. Fixed replies only, no AI; anything else goes to a person.
+ * the camps their Client One login shows. Every reply is fixed wording; anything else goes to a person.
+ * AI may read a typed sentence to work out which of these replies it asks for (zen.whatsapp.read.js, off by default).
  */
 import { formatTime, formatWeekdayDate } from '../../utils/dateFormat.js';
 import { formatDoctorName, toProperTitleCase } from '../../utils/textFormat.js';
@@ -23,7 +24,8 @@ import { istTodayIso } from '../campOps/istTime.js';
 import { CAMP_LIST_FIELDS, CAMP_PERIOD_FIELDS, listAttention } from '../campOps/campIntelligence.js';
 import { insightLines, insightPeriods } from './skills/campAnswers.js';
 import { rangeLabel } from './skills/askShared.js';
-import { FILE_KINDS, askedFiles, campFiles } from './zen.campFiles.js';
+import { isReaderOn, readMessage } from './zen.whatsapp.read.js';
+import { FILE_KINDS, askedFiles, asksIfSelfieCame, campFiles } from './zen.campFiles.js';
 
 const SOURCE_MODULE = 'zen';
 const MINUTE = 60_000;
@@ -54,7 +56,7 @@ const ACKS = words('ok okay k thanks thank you thankyou thx noted yes no done su
 /** Needs no answer from anyone. "yes" and "no" are not here: they may answer a question from the team. */
 const THANKS = words('ok okay k thanks thank you thankyou thx noted done sure theek thik hai dhanyavaad shukriya great welcome ठीक है धन्यवाद');
 /** Zen changes nothing, so these go to the coordinator. "cancelled" is not here: it asks for a status. */
-const HUMAN_WORDS = words('0 coordinator human agent call callback cancel reschedule postpone prepone change changes shift complaint complain problem issue urgent badal badalna badlo कॉल कैंसल शिकायत');
+const HUMAN_WORDS = words('0 coordinator human agent call callback cancel reschedule postpone prepone leave chutti absent unavailable late delay delayed change changes shift complaint complain problem issue urgent badal badalna badlo कॉल कैंसल शिकायत');
 /** Asks for the camp list without naming a camp. */
 const CAMP_WORDS = words('camp camps clinic clinics list schedule कैंप कैम्प');
 /** Short questions about the camp just viewed. */
@@ -239,6 +241,20 @@ export function campDetailsText(camp) {
   }
   if (text(camp.campId)) lines.push(line('Camp ID', text(camp.campId)));
   return lines.join('\n');
+}
+
+/** A direct answer to "has the selfie come?". */
+export function selfieAnswerText(camp, now) {
+  if (camp.status === 'rejected') return campDetailsText(camp);
+  const selfie = selfieTime(camp);
+  const answer = () => {
+    if (selfie) return `The Health Care Worker's GPS selfie was received${selfie === 'yes' ? '' : ` at ${formatTime(selfie)}`}.`;
+    if (isCancelled(camp)) return 'This camp is cancelled, so there is no GPS selfie.';
+    if (campDay(camp) > istTodayIso(now)) return 'This camp has not taken place yet. The GPS selfie is sent when the Health Care Worker reaches the clinic.';
+    if (!hasWorker(camp)) return 'A Health Care Worker is still being arranged for this camp, so there is no GPS selfie yet.';
+    return 'The Health Care Worker\'s GPS selfie has not been received yet. For an update, please tap *Ask coordinator*.';
+  };
+  return `*${doctorOf(camp)}*, ${formatWeekdayDate(campDay(camp))}\n\n${answer()}`;
 }
 
 function listText(heading, camps, now, purpose = 'to see its status, HCW and GPS selfie') {
@@ -484,6 +500,15 @@ export function searchCamps(camps, rawInput, now) {
   return saysDoctor ? [] : null;
 }
 
+/** Camps matching what the AI read from the message; null when it names no camp, place or day. */
+export function campsRead(camps, { doctor, city, startDate, endDate }, now) {
+  if (!doctor && !city && !startDate) return null;
+  const place = plain(city);
+  const pool = camps.filter((c) => (!startDate || (campDay(c) >= startDate && campDay(c) <= endDate))
+    && (!place || [c.city, c.campAddress].some((v) => plain(v).includes(place))));
+  return doctor ? searchCamps(pool, `dr ${doctor.replace(/^\s*(?:dr|doctor)\b\.?/i, '')}`, now) || [] : pool;
+}
+
 // ── the conversation ────────────────────────────────────────────────────────
 
 /** Someone from Tylo wrote after Zen's last reply, so this message is for them. */
@@ -551,7 +576,7 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   const hasFiles = (camp, kinds = []) => person.fileFilters.length > 0 && !isCancelled(camp)
     && campFiles(camp, kinds.length ? kinds : undefined).some((file) => file.kind !== 'pf' || patientFormsAllowed);
   const showCamp = (camp) => ({
-    reply: campDetailsText(camp),
+    reply: !pressed && asksIfSelfieCame(word) ? selfieAnswerText(camp, now) : campDetailsText(camp),
     choices: { buttons: [...(hasFiles(camp) ? [{ id: fileTap(camp), title: 'Photos and forms' }] : []), MY_CAMPS, askCoordinator(camp)] },
     state: { ...kept, campId: String(camp._id), at },
   });
@@ -577,13 +602,21 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   if (choice === TAP.today) return showDays('*Today\'s Camps*', 'You have no camps today.', 0, 0);
   if (choice === TAP.coming) return showDays('*Coming Camps*', `You have no camps in the next ${LIST_DAYS.ahead} days.`, 1, LIST_DAYS.ahead);
 
-  if (person.summaryFilters?.length && (tappedSummary || (!wantsPerson && wantsSummary(list)))) {
-    return { reply: await summaryText(person, input, now), choices: BOTH, state: { ...active, at } };
+  // AI costs credits, so it reads only what these free rules cannot.
+  const known = wantsPerson || (/^\d{1,2}$/.test(word) || searchCamps(all, input, now)?.length > 0 || askedFiles(word) || wantsSummary(list) || list.some((w) => FOLLOW_UPS.has(w) || CAMP_WORDS.has(w)));
+  const read = pressed || choice || known || !isReaderOn() ? null : await readMessage({ input, camps: all, now });
+  const readCamps = read && campsRead(all, read, now);
+  /** The camps a message names: as read by AI, or by the rules when that finds none. */
+  const campsNamed = (words) => (readCamps?.length ? readCamps : (!readCamps && read ? null : searchCamps(all, words, now) || readCamps));
+
+  if (person.summaryFilters?.length && (tappedSummary || (read ? read.wants === 'summary' : !wantsPerson && wantsSummary(list)))) {
+    const month = read ? (read.startDate && read.startDate < `${istTodayIso(now).slice(0, 7)}-01` ? 'last month' : 'this month') : input;
+    return { reply: await summaryText(person, month, now), choices: BOTH, state: { ...active, at } };
   }
 
-  if (wantsPerson) {
+  if (wantsPerson || read?.wants === 'coordinator') {
     const about = choice.startsWith(`${TAP.person}:`) ? byId.get(choice.slice(TAP.person.length + 1)) : null;
-    const named = pressed ? null : searchCamps(all, input, now);
+    const named = pressed ? null : campsNamed(input);
     const camp = about || (named?.length === 1 ? named[0] : (quoted && byId.get(String(quoted._id))) || byId.get(active.campId));
     // Asked again about the same thing. A different camp is a new request.
     if (waiting && (!camp || String(camp._id) === state.askedCampId)) {
@@ -609,9 +642,10 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
 
   // From the menu, always ask which camp.
   const fromMenu = choice === TAP.photos;
-  const asked = fromMenu ? { kinds: [], menu: true, rest: '' } : askedFiles(word);
+  const asked = fromMenu ? { kinds: [], menu: true, rest: '' }
+    : read ? read.wants === 'files' && { kinds: [], menu: true, rest: '' } : askedFiles(word);
   if (asked) {
-    const found = searchCamps(all, asked.rest, now);
+    const found = read ? campsNamed(input) : searchCamps(all, asked.rest, now);
     if (found && !found.length) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.`, choices: BOTH, state: { ...active, at } };
     const today = all.filter((c) => campDay(c) === istTodayIso(now));
     const about = found ? found.length === 1 && found[0]
@@ -630,16 +664,16 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
 
   const myCamps = choice === TAP.menu;
   if (!myCamps) {
-    const found = searchCamps(all, input, now);
+    const found = campsNamed(input);
     if (found?.length === 1) return showCamp(found[0]);
     if (found?.length) return showList(['*Camps Found*'], found);
     if (found) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.`, choices: BOTH, state: { ...active, at } };
     // "Has the selfie come?" means the camp just viewed, or else today's only camp.
-    if (list.some((w) => FOLLOW_UPS.has(w))) {
+    if (read ? !readCamps : list.some((w) => FOLLOW_UPS.has(w))) {
       const todays = all.filter((c) => campDay(c) === istTodayIso(now));
-      const camp = byId.get(active.campId) || (todays.length === 1 && todays[0]);
+      const camp = (quoted && read && byId.get(String(quoted._id))) || byId.get(active.campId) || (todays.length === 1 && todays[0]);
       if (camp) return showCamp(camp);
-    } else if (!list.some((w) => CAMP_WORDS.has(w))) {
+    } else if (!read && !list.some((w) => CAMP_WORDS.has(w))) {
       return { reply: `Sorry, I did not understand that. Please choose an option, or ${HOW_TO_FIND}.`, choices: clientMenu(person), state: { ...active, at } };
     }
   }

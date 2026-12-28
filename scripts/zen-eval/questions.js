@@ -62,6 +62,14 @@ export const QUESTIONS = [
   { before: ['How many camps were cancelled last month?', '5 camps were cancelled in November.'], q: 'What about executed?', want: [n(6)], group: 'follow-up' },
   { before: ['Which requests are pending approval?', 'I found 3 requests you can see (Requested).'], q: 'just the repair ones', want: [n(2)], group: 'follow-up' },
 
+  // Longer conversations, corrections, short replies and Hinglish
+  { before: ['How many camps for Sunrise Pharma this month?', '8 camps this month.', 'Only the Pune ones', '5 of them are in Pune.'], q: 'And last month?', want: [n(3)], group: 'context' },
+  { before: ['Outstanding for Sunrise Pharma', 'Sunrise Pharma still has ₹70,000 to pay.'], q: 'No, I meant Meridian', want: [rs(30000)], group: 'context' },
+  { before: ['How do I approve a camp request?', 'Open Manage Camps in Camp One and confirm the request.'], q: 'And how do I bring it back if I delete it?', want: [/Recovery/i], group: 'context' },
+  { before: ['How many devices are under repair?', '3 devices are under repair.'], q: 'thanks a lot', want: [/^(?![\s\S]*\d)/], group: 'context' },
+  { q: 'Sunrise ke kitne camps cancel hue is mahine?', want: [n(4)], group: 'context' },
+  { q: 'Is anything overdue from Meridian?', want: [rs(30000), /^\s*yes/i], group: 'context' },
+
   // How to use TYLO ONE: the steps and screen names must be right
   { q: 'How do I approve a camp request?', want: [/Manage Camps/i, /Confirm|Approve/i], group: 'how-to' },
   { q: 'How do I assign an HCW to a camp?', want: [/Assign/i, /Contact Directory/i], group: 'how-to' },

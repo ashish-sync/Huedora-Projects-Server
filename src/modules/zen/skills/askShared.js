@@ -135,8 +135,54 @@ export function inRange(value, range) {
 
 /** Asking how something works, not for data: leave these to Zen's guidance. */
 const HOW_TO_RE =
-  /^\s*(?:please\s+|zen[,\s]+)?(?:how\s+(?:do|does|can|could|to|should|would)\b|explain\b|what\s+does\b|where\s+(?:do|can)\b|can\s+i\s+(?:add|create|raise|edit|change|update|delete|remove|approve|reject|cancel|undo|export|download|upload|import)\b|who\s+can\b|what\s+is\s+the\s+difference)|\bhow\s+to\b|\bsteps\s+to\b|\bwhat\s+(?:do|should)\s+(?:i|we)\s+do\b|\bhow\s+(?:do|can)\s+(?:i|we)\s+fix\b|\bwhy\s+can(?:no|['’])?t\s+(?:i|we)\b/i;
+  /^\s*(?:(?:please|zen|and|but|so|ok(?:ay)?|then|also)[,\s]+)*(?:how\s+(?:do|does|can|could|to|should|would)\b|explain\b|what\s+does\b|where\s+(?:do|can)\b|can\s+i\s+(?:add|create|raise|edit|change|update|delete|remove|approve|reject|cancel|undo|export|download|upload|import)\b|who\s+can\b|what\s+is\s+the\s+difference)|\bhow\s+to\b|\bsteps\s+to\b|\bwhat\s+(?:do|should)\s+(?:i|we)\s+do\b|\bhow\s+(?:do|can)\s+(?:i|we)\s+fix\b|\bwhy\s+can(?:no|['’])?t\s+(?:i|we)\b|\bkaise\s+(?:kar|ban|daal|dal|bhej|le|de|ho(?:ga|ti|ta))\w*/i;
 export const isHowTo = (text) => HOW_TO_RE.test(String(text || ''));
+
+/** Greetings and thanks with nothing else in them. */
+const CHAT_HEAD_RE = /^\s*(?:(?:hi+|hey|hello|namaste|thanks?(?: you)?|ok(?:ay)?|great|perfect|nice|cool|got it|good (?:morning|afternoon|evening)|bye)\b[\s,.!-]*)+/i;
+const CHAT_REST_RE = /^(?:(?:zen|there|a lot|so much|very much|team|all|sir|ma['’]?am|dear|job|work|for (?:the|your) help)[\s,.!]*)*$/i;
+/** "Ok, only the Pune ones" → "only the Pune ones"; plain chat ("Thanks a lot") → ''. */
+export function withoutGreeting(text) {
+  const rest = String(text || '').replace(CHAT_HEAD_RE, '').trim();
+  return CHAT_REST_RE.test(rest) ? '' : rest;
+}
+
+/** Hindi in Roman letters ("aaj kitne camps hai"): the keywords below are English only. */
+const HINGLISH_RE =
+  /\b(?:kitn[aei]|kaun(?:s[aei])?|kab|kahan|kaise|kyu+n?|kyon|kya|aaj|kal|parso|abhi|baa?ki|hai|hain|hua|hue|hui|mein|wal[aei]|batao|bata|dikhao|nahi+|chahiye)\b|[\u0900-\u097F]/i;
+export const isHinglish = (text) => HINGLISH_RE.test(String(text || ''));
+
+/** Subjects a question can be about. A short message without one leans on what was said before. */
+export const TOPICS = [
+  /\bcamps?\b(?!\s+(?:payouts?|payments?))/i,
+  /\b(?:payouts?|camp payments?)\b/i,
+  /\b(?:client )?(?:invoices?|billing|outstanding|receivables?)\b/i,
+  /\bvendors?\b/i,
+  /\b(?:devices?|assets?|machines?)\b/i,
+  /\brequests?\b/i,
+  /\b(?:agreements?|mous?|certificates?|documents?)\b/i,
+  /\b(?:stock|goods|dispatch(?:es)?|shipments?)\b/i,
+  /\bselfies?\b/i,
+  /\bpo\b/i,
+];
+const POINTS_BACK_RE =
+  /^\s*(?:and|only|just|what about|how about|then|also|but|now|same)\b|\b(?:those|these|them|they|that(?!\s+(?:are|is|were|was|have|has|had|need|needs|did|do)\b)|this one|it|its|the same|the rest|the others?|this client)\b/i;
+export const pointsBack = (text) => POINTS_BACK_RE.test(withoutGreeting(text));
+const MAX_SHORT_WORDS = 6;
+/** Does this only make sense with the earlier messages? ("Only Pune", "cancelled ones?", "Why?") */
+export function isFollowUp(text) {
+  const t = withoutGreeting(text);
+  if (!t || t.length > 400) return false;
+  return POINTS_BACK_RE.test(t) || (t.split(/\s+/).length <= MAX_SHORT_WORDS && !TOPICS.some((re) => re.test(t)));
+}
+
+/** Yes/no, "why" and "how did we do" questions read badly as "I found 3 …": these get a worded answer. */
+const WORDED_RE =
+  /^\s*(?:so\s+|and\s+|but\s+)?(?:is|are|was|were|do|does|did|has|have|will|should|any|anything|anyone|why|how (?:did|are|is|was|were|has|have) (?!many|much))\b|\b(?:enough|on track|worried|normal|good|bad)\b/i;
+export const wantsWords = (text) => {
+  const t = withoutGreeting(text);
+  return !isHowTo(t) && (WORDED_RE.test(t) || isHinglish(t));
+};
 
 const COUNT_RE = /\b(how many|how much|count|number of|total|summary|summari[sz]e|breakdown)\b/i;
 export const wantsCount = (text) => COUNT_RE.test(String(text || ''));

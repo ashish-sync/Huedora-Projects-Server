@@ -338,6 +338,32 @@ test('routes: streams NDJSON deltas then a done line', async () => {
   assert.match(done.id, /^zen-/);
 });
 
+test('routes: if the AI is busy while wording a lookup, the plain result is shown instead of an error', async () => {
+  env.openaiApiKey = 'test-key';
+  env.zenAiEnabled = true;
+  // Only this request is made as someone who may see camps
+  const own = token;
+  const email = `zen-camps-${Date.now()}@tylo.local`;
+  const user = await User.create({ email, username: email, fullName: 'Camp Tester', passwordHash: 'x', isActive: true, systemRole: 'Super Admin', tokenVersion: 0, roleIds: [], grantedPermissions: ['dashboards:read'] });
+  token = jwt.sign({ sub: user._id.toString(), email, tv: 0 }, env.jwtAccessSecret, { expiresIn: '5m' });
+  let asked = 0;
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).startsWith('https://api.openai.com/')) return realFetch(url, init);
+    asked += 1;
+    return new Response('{}', { status: 503 });
+  };
+  const res = await request(makeApp(), 'POST', '/api/v1/zen/chat', {
+    body: { messages: [{ role: 'user', content: 'Are there any camps in Pune this month?' }], context: { module: 'Home', pageId: '' } },
+  });
+  token = own;
+  assert.equal(res.status, 200);
+  const done = JSON.parse(res.body.trim().split('\n').pop());
+  assert.equal(done.type, 'done');
+  assert.equal(done.source, 'data');
+  assert.match(done.text, /camps? in Pune/);
+  assert.ok(asked >= 1);
+});
+
 function geminiSse(events) {
   const encoder = new TextEncoder();
   const body = events.map((e) => `data: ${JSON.stringify(e)}\r\n\r\n`).join('');

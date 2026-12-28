@@ -109,7 +109,7 @@ export const ZEN_GUIDES = Object.freeze([
     id: 'camp-export-recovery',
     module: 'Camp One',
     title: 'Export, download and restore camps',
-    words: 'export download camp excel report deleted restore recovery soft deleted duplicate camp id',
+    words: 'bring back undo delete undelete recover export download camp excel report deleted restore recovery soft deleted duplicate camp id',
     text: 'Create Camps → Camp Download exports camps for a date range as Excel or CSV, with quick or advanced export. Camp Recovery searches, exports and restores camps that were deleted. Each Camp ID belongs to one camp only; a duplicate warning means the same doctor, date, PIN and method already exist.',
   },
   {

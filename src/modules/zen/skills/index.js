@@ -39,7 +39,7 @@ import { campAttention, campInsights, campLive } from './campIntelligence.js';
 import financeList from './financeList.js';
 import clientSummary from './clientSummary.js';
 import { createWorkspaceSummary } from './workspaceSummary.js';
-import { isHowTo, parseDateRange, stripDatePhrases } from './askShared.js';
+import { isFollowUp, isHowTo, parseDateRange, stripDatePhrases } from './askShared.js';
 
 const workspaceSummary = createWorkspaceSummary([
   campPipeline,
@@ -101,6 +101,15 @@ export function resolveQuestion(messages) {
   if (!range || stripDatePhrases(question).replace(FOLLOW_UP_WORDS_RE, ' ').replace(/[^a-z0-9]/gi, '')) return question;
   const base = users.slice(0, -1).reverse().map(stripDatePhrases).find((t) => t.replace(FOLLOW_UP_WORDS_RE, ' ').trim().length > 3);
   return base ? `${base.replace(/[?.!\s]+$/, '')} ${range.phrase}` : question;
+}
+
+/**
+ * "Camps for Demo Pharma?", "Only Pune", "And last month?": joining the dates to "Only Pune" would lose
+ * the client, so only the AI, reading the whole conversation, can follow it.
+ */
+export function followsAFollowUp(messages) {
+  const earlier = messages.filter((m) => m.role === 'user').slice(0, -1);
+  return earlier.length > 1 && isFollowUp(earlier[earlier.length - 1].content);
 }
 
 /**

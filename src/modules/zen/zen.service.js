@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { AppError } from '../../utils/helpers.js';
 import { buildZenSystemPrompt } from './zen.prompt.js';
+import { isFollowUp } from './skills/askShared.js';
 
 export const ZEN_MAX_MESSAGE_CHARS = 2000;
 export const ZEN_MAX_HISTORY_MESSAGES = 12;
@@ -10,15 +11,17 @@ export const ZEN_MAX_OUTPUT_TOKENS = 600;
 export const ZEN_GEMINI_MAX_OUTPUT_TOKENS = 2048;
 /** Lite models don't reason first, so a tight cap is safe and bounds credit use per answer. */
 export const ZEN_GEMINI_LITE_MAX_OUTPUT_TOKENS = 512;
-/** Only the most recent turns are sent to the AI (three exchanges plus the new question). */
-export const ZEN_CONTEXT_MESSAGES = 7;
+/** Only the most recent turns are sent to the AI (five exchanges plus the new question). */
+export const ZEN_CONTEXT_MESSAGES = 11;
+/** The last exchange goes in full; older turns are cut to this, enough to know what they were about. */
+export const ZEN_OLDER_TURN_CHARS = 400;
 /** Give up if the model hasn't started answering by then (Google sends nothing until the first word). */
 export const ZEN_FIRST_TOKEN_TIMEOUT_MS = 15000;
 /** Hard ceiling for one whole answer, however steadily it streams. */
 export const ZEN_TOTAL_TIMEOUT_MS = 45000;
 
-/** Planning must be quick; past this, Zen answers without a plan. */
-export const ZEN_PLAN_TIMEOUT_MS = 12000;
+/** Planning takes 1 to 2 seconds; past this the model is stuck, so the second model is tried once. */
+export const ZEN_PLAN_TIMEOUT_MS = 6000;
 
 /** Fastest model in benchmarks with this key (about 0.8 s to the first word, no reasoning tokens). */
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.1-flash-lite';
@@ -136,20 +139,36 @@ export function describePage(pageId = '') {
 
 /** Older turns cost input tokens on every question; keep only the recent ones. */
 export function recentMessages(messages) {
-  return messages.slice(-ZEN_CONTEXT_MESSAGES);
+  return messages
+    .slice(-ZEN_CONTEXT_MESSAGES)
+    .map((m, i, all) => ({ ...m, content: shortenOlder(m.content, i, all.length) }));
 }
 
-/** The latest question, for picking guides (it already has names replaced by stand-ins). */
-const lastQuestion = (messages) => [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+/** Text of turn `index` of `count`, cut when it is not part of the last exchange. */
+export function shortenOlder(text, index, count) {
+  if (index >= count - 3 || text.length <= ZEN_OLDER_TURN_CHARS) return text;
+  // Never leave half a stand-in such as "[Client"
+  return `${text.slice(0, ZEN_OLDER_TURN_CHARS).replace(/\[[^\]]*$/, '').trimEnd()}…`;
+}
+
+/** The latest question, for picking guides (names are already stand-ins). */
+const lastQuestion = (messages) => messages.filter((m) => m.role === 'user').at(-1)?.content || '';
+
+/** "How do I do that?" says nothing on its own: the question before it, or '' when the last one stands alone. */
+export function questionBefore(messages) {
+  const asked = messages.filter((m) => m.role === 'user').map((m) => m.content);
+  return asked.length > 1 && isFollowUp(asked.at(-1)) ? asked.at(-2) : '';
+}
 
 /** The staff prompt, or a caller's own (the help-only Zen on outside pages has its own). */
 function systemPromptFor({ messages, context, liveData = '', systemPrompt }) {
-  if (typeof systemPrompt === 'function') return systemPrompt(redactPii(lastQuestion(messages)));
+  if (typeof systemPrompt === 'function') return systemPrompt(redactPii([questionBefore(messages), lastQuestion(messages)].filter(Boolean).join(' ')));
   return buildZenSystemPrompt({
     module: context?.module || 'Workspace',
     page: describePage(context?.pageId),
     liveData,
     question: redactPii(lastQuestion(messages)),
+    earlier: redactPii(questionBefore(messages)),
   });
 }
 
@@ -309,12 +328,12 @@ async function requestJsonOnce({ system, prompt, schema, signal, model, fetchImp
   }
 }
 
-/** A dropped connection is worth one more try too; a cancel or timeout is not. */
+/** A dropped or stuck connection is worth one more try; the user pressing Stop is not. */
 async function fetchPlan(fetchImpl, url, init) {
   try {
     return await fetchImpl(url, init);
   } catch (err) {
-    if (err?.name === 'AbortError' || err?.name === 'TimeoutError') throw err;
+    if (err?.name === 'AbortError') throw err;
     const error = new AppError('Zen could not plan this answer.', 502, 'AI_REQUEST_FAILED');
     error.retryable = true;
     throw error;

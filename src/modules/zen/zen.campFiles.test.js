@@ -148,7 +148,7 @@ test('missing files, other clients and switched-off programmes', async () => {
     const sent = await say(text, choice);
     assert.ok(sent.every((m) => m.type !== 'image' && !/Secret/.test(m.text)), text);
   }
-  assert.deepEqual((await say('is the selfie of Dr Rao received'))[0].text.split('\n')[0], '*Dr. Rao*');
+  assert.match((await say('is the selfie of Dr Rao received'))[0].text, /^\*Dr\. Rao\*, [\s\S]*GPS selfie was received/);
 
   const off = await world('file', { features: { clinicInsights: false } });
   assert.ok(!(await off.say('Dr Rao'))[0].options.some((o) => o.title === 'Photos and forms'));

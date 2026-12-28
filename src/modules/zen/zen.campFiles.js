@@ -45,6 +45,10 @@ const SEND = /\b(?:send|share|show|give|get|fetch|download|forward|need|want|bhe
 /** "Has it come?" is answered in words. */
 const QUESTION = /\b(?:aaya|aayi|aaye|aya|ayi|received|arrived|come|came|uploaded|status|kya|kab|when|has|have|is|hai|kaun|who|why|kyu|kyun)\b/;
 
+const MORE_THAN_SELFIE = /\b(?:hcw|worker|nurse|technician|status|reach(?:ed)?|who|kaun|name|naam|cancelled|patients?)\b/;
+/** Asks only whether the selfie has come ("selfie aaya kya", "is the selfie received"). */
+export const asksIfSelfieCame = (input) => SELFIE.test(input) && QUESTION.test(input) && !MORE_THAN_SELFIE.test(input);
+
 /**
  * What someone typed, read as a request for files.
  * @param {string} input lower case, without punctuation

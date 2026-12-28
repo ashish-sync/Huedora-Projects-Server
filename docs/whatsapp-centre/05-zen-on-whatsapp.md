@@ -43,7 +43,18 @@ Health Care Workers and field persons are recognised by their number on a camp f
 
 Every answer ends with buttons (**My camps**, **Ask coordinator**), so nobody has to remember what to type. Typing always works too.
 
-Zen only reads. It uses fixed replies in English, not AI, and understands common Hindi and Hinglish words.
+Zen only reads. Every reply is fixed wording in English, never written by AI. It understands common Hindi and Hinglish words.
+
+## Understanding full sentences (AI, off by default)
+
+With `ZEN_WHATSAPP_AI_ENABLED=true` and Zen's AI key set, a client's typed message that the free word rules cannot understand, such as "parso kaun aayegi", is read by AI. The AI returns only a few words: what is wanted, and any doctor, city or dates. Zen then finds the camp among those the person may see and sends the usual fixed reply.
+
+- Free rules always come first, so most messages use no AI credits. The AI is never used to write a reply, nor for Health Care Workers,  greetings, taps, numbers, short messages the rules already understand, unknown or hidden numbers, or while a colleague is replying.
+- Words such as "cancel", "reschedule", "leave", "late" or "call" go to the coordinator without AI.
+- Names of doctors, Health Care Workers and clients are replaced by stand-ins and phone numbers removed before the message leaves. No camp details are sent.
+- If the AI is busy, unsure or takes over 8 seconds, the rules answer as before.
+
+Code: `src/modules/zen/zen.whatsapp.read.js`. Try it with sample messages: `node scripts/zen-eval/whatsapp.js`.
 
 ## Camp photos and forms
 
@@ -55,7 +66,7 @@ Zen only reads. It uses fixed replies in English, not AI, and understands common
 | Anything uploaded as "Other" | Never |
 
 - Only for camps the person can already see, and only when the programme has **Clinic Insights** in Client One.
-- "Selfie aaya kya" is answered with the camp details. "Selfie bhejo" sends the photo. If no camp is named, it is the camp just viewed, or today's only camp; otherwise Zen asks which one.
+- "Selfie aaya kya" gets one sentence: received at what time, not received yet, camp not taken place yet, HCW being arranged, or camp cancelled. "Selfie bhejo" sends the photo. If no camp is named, it is the camp just viewed, or today's only camp; otherwise Zen asks which one.
 - A file that has not come yet is listed as "Not received yet".
 - At most 10 files per request. Each file counts as one reply, both for the 40 an hour and for the free replies from Meta.
 - Photos are changed from WebP to JPEG, because WhatsApp does not show WebP, and any hidden location data is removed.
