@@ -26,6 +26,8 @@ import {
 import { CampOpsCamp } from '../campOps/campOps.model.js';
 import {
   campPayoutAmounts,
+  campPayoutStatus,
+  isCampPaymentComplete,
   campSnapshotPricing,
   computeLifecycleDerived,
   deriveFinanceSettlementStatus,
@@ -428,8 +430,11 @@ function campPayoutSummary(camp) {
     totalPayout: derived.totalPayout,
     balance: derived.balance,
     paymentSubmitStatus: row.paymentSubmitStatus,
-    financePaymentStatus: row.financePaymentStatus,
+    financePaymentStatus: campPayoutStatus(row),
+    paymentComplete: isCampPaymentComplete(row),
     paidAmount: row.paidAmount,
+    payoutTdsRate: row.payoutTdsRate ?? null,
+    payoutTdsAmount: row.payoutTdsAmount ?? null,
     transactionId: row.transactionId,
     paymentRemark: row.paymentRemark,
     expenseCategory: row.expenseCategory || CAMP_FINANCE_EXPENSE_CATEGORY,
@@ -458,6 +463,19 @@ async function campPayoutSummaryWithPayeeBank(camp) {
   return enriched;
 }
 
+const PAYOUT_TDS_RATES = [0, 1, 2, 10, 20];
+/** Blanks need naming, or the store keeps the old value. */
+const CAMP_TDS_KEYS = ['payoutTdsRate', 'payoutTdsAmount'];
+
+/** The TDS % to save. null: not entered, which is not the same as 0%. */
+function campTdsRate(body, camp) {
+  if (body.tdsRate === undefined) return camp.payoutTdsRate ?? null;
+  if (body.tdsRate === null || trimStr(body.tdsRate) === '') return null;
+  const rate = Number(body.tdsRate);
+  if (!PAYOUT_TDS_RATES.includes(rate)) throw new AppError('Select a valid TDS rate', 400, 'VALIDATION_ERROR');
+  return rate;
+}
+
 /** `options.correctPaid`: an Admin is changing a payment already marked Paid in Full. */
 function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
   const derivedBefore = computeLifecycleDerived(camp, { pricing: campSnapshotPricing(camp) });
@@ -475,10 +493,13 @@ function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
     );
   }
 
-  const alreadyPaid = normalizeFinancePaymentStatus(camp.financePaymentStatus) === 'paid';
+  const alreadyPaid = isCampPaymentComplete(camp);
   const idempotencyKey = trimStr(options.idempotencyKey);
   const correcting = alreadyPaid && options.correctPaid === true;
   if (status === 'paid' && alreadyPaid && !correcting) {
+    if (body.tdsRate !== undefined && campTdsRate(body, camp) !== (camp.payoutTdsRate ?? null)) {
+      throw new AppError('Only an Admin or Super Admin can change a completed payment', 403, 'FORBIDDEN');
+    }
     const transactionId = trimStr(body.transactionId ?? camp.transactionId);
     if (transactionId && camp.transactionId && transactionId !== camp.transactionId) {
       throw new AppError('Payment Done already recorded with a different UTR', 409, 'CONFLICT');
@@ -493,7 +514,10 @@ function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
     return { camp, changed: false };
   }
 
-  if (alreadyPaid && status !== 'paid' && !correcting) {
+  // Charges raised after a camp was paid leave a balance: Finance can pay it, but not take back what was paid
+  const tdsRate = campTdsRate(body, camp);
+  const lowersPaid = normalizeFinancePaymentStatus(camp.financePaymentStatus) === 'paid' && paidAmount < toAmount(camp.paidAmount);
+  if (((alreadyPaid && status !== 'paid') || lowersPaid) && !options.correctPaid) {
     throw new AppError('Only an Admin or Super Admin can change a completed payment', 403, 'FORBIDDEN');
   }
 
@@ -528,12 +552,16 @@ function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
       throw new AppError('Payment Date is required when Paid Amount is greater than zero', 400, 'VALIDATION_ERROR');
     }
     camp.paidAmount = paidAmount;
+    camp.payoutTdsRate = tdsRate;
+    camp.payoutTdsAmount = tdsRate == null ? null : toAmount((paidAmount * tdsRate) / 100);
     camp.transactionId = transactionId;
     camp.paymentRemark = paymentRemark;
     camp.financePaymentStatus = status;
     camp.financeProcessedAt = paymentDate;
   } else {
     camp.paidAmount = 0;
+    camp.payoutTdsRate = null;
+    camp.payoutTdsAmount = null;
     camp.financePaymentStatus = 'not_paid';
     // Money that was never paid has no UTR
     if (correcting) camp.transactionId = '';
@@ -552,11 +580,14 @@ function applyCampPayoutFields(camp, body = {}, actor = {}, options = {}) {
   return { camp, changed: true };
 }
 
+/** Which camps the picked status keeps. It depends on the amounts, so the database cannot filter on it. */
+function campStatusMatcher(raw) {
+  const status = raw ? normalizeFinancePaymentStatus(raw) : '';
+  return status ? (row) => campPayoutStatus(row) === status : null;
+}
+
 function buildCampPayoutFilter(query = {}) {
   const filter = { isDeleted: false, submittedToFinanceAt: { $ne: null } };
-  if (query.status) {
-    filter.financePaymentStatus = normalizeFinancePaymentStatus(query.status);
-  }
   if (query.q) {
     const re = new RegExp(escapeRegex(String(query.q)), 'i');
       filter.$or = [
@@ -577,7 +608,9 @@ const listCampPayouts = asyncHandler(async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
   const skip = (page - 1) * limit;
   const filter = buildCampPayoutFilter(req.query);
-  const [rows, total] = await Promise.all([
+  const keep = campStatusMatcher(req.query.status);
+  const all = keep ? (await CampOpsCamp.find(filter).sort('-submittedToFinanceAt')).filter(keep) : null;
+  const [rows, total] = all ? [all.slice(skip, skip + limit), all.length] : await Promise.all([
     CampOpsCamp.find(filter).sort('-submittedToFinanceAt').skip(skip).limit(limit),
     CampOpsCamp.countDocuments(filter),
   ]);
@@ -611,7 +644,7 @@ async function campPayoutsForExport(camps = []) {
 const PAYOUT_TYPES = ['camp', 'vendor_bill', 'reimbursement'];
 /** What campPayoutSummary and the payment rules read. Camp photos and forms stay in the database. */
 const CAMP_PAYOUT_FIELDS = 'campId clientId clientName campaignType campaignName campDate hcwCategory hcwName hcwContact '
-  + 'hcwContactId campAmount travelling overtimeExpense otherExpenses paidAmount paymentSubmitStatus financePaymentStatus '
+  + 'hcwContactId campAmount travelling overtimeExpense otherExpenses paidAmount payoutTdsRate payoutTdsAmount paymentSubmitStatus financePaymentStatus '
   + 'transactionId paymentRemark expenseCategory expenseSubCategory expenseSubCategoryId submittedToFinanceAt '
   + 'submittedToFinanceByEmail financeProcessedAt financeProcessedByEmail lifecycleStage status';
 /** Enough to order the queue and add up its totals, plus what each group is named from. */
@@ -626,7 +659,9 @@ const CAMP_GROUP_FIELDS = {
 
 /** Client and payee groups, and the search (`named`), use the names on the live records, like the rows do. */
 async function campPayoutTotals(camps, groupBy, named = false) {
-  const rows = camps.map((camp) => ({ ...camp, ...campPayoutAmounts(camp), payoutTypeLabel: 'Camp' }));
+  const rows = camps.map((camp) => ({
+    ...camp, ...campPayoutAmounts(camp), financePaymentStatus: campPayoutStatus(camp), payoutTypeLabel: 'Camp',
+  }));
   if (named || groupBy === 'client') await useLiveClientNames(rows);
   return named || groupBy === 'hcw' ? enrichCampPayoutsWithPayee(rows, { bank: false }) : rows;
 }
@@ -645,14 +680,16 @@ async function loadPayoutQueue(req, { page, limit, groupBy } = {}) {
   const campPayAccess = (row) => {
     let blocked = '';
     if (!canPayCamps) blocked = 'You have read-only access to camp payouts.';
-    else if (row.financePaymentStatus === 'paid' && !canCorrect) blocked = 'This payment is complete. Only an Admin or Super Admin can change it.';
+    else if (row.paymentComplete && !canCorrect) blocked = 'This payment is complete. Only an Admin or Super Admin can change it.';
     return { canPay: !blocked, payBlockedReason: blocked };
   };
 
   const sources = {
     camp: {
       model: CampOpsCamp,
-      filter: { ...buildCampPayoutFilter({ status: req.query.status }), ...(range ? { campDate: range } : {}) },
+      filter: { ...buildCampPayoutFilter(), ...(range ? { campDate: range } : {}) },
+      // Rows already carry the worked-out status
+      keep: status ? (row) => row.financePaymentStatus === status : null,
       fields: CAMP_PAYOUT_FIELDS,
       toRows: async (docs) => (await campPayoutsForExport(docs)).map((row) => ({
         ...row,
@@ -668,7 +705,8 @@ async function loadPayoutQueue(req, { page, limit, groupBy } = {}) {
     reimbursement: reimbursementSource(query, actor),
   };
   const picked = (type ? [type] : PAYOUT_TYPES).map((key) => sources[key]);
-  if (!limit && !q) {
+  // With a status picked, the size is checked once the camps are sorted out
+  if (!limit && !q && !status) {
     const counts = await Promise.all(picked.map(({ model, filter }) => model.countDocuments(filter)));
     assertPayoutsFitOneFile(counts.reduce((sum, count) => sum + count, 0));
   }
@@ -690,7 +728,7 @@ router.get('/payout-queue/export', canRead, asyncHandler(async (req, res) => {
 const exportCampPayouts = asyncHandler(async (req, res) => {
   const filter = buildCampPayoutFilter(req.query);
   assertPayoutsFitOneFile(await CampOpsCamp.countDocuments(filter));
-  const camps = await CampOpsCamp.find(filter).sort('-submittedToFinanceAt');
+  const camps = (await CampOpsCamp.find(filter).sort('-submittedToFinanceAt')).filter(campStatusMatcher(req.query.status) || Boolean);
   const payouts = await withPayeeTaxDetails(await campPayoutsForExport(camps), panOptions(req));
   sendExcel(
     res,
@@ -772,9 +810,10 @@ const bulkUpdateCampPayouts = asyncHandler(async (req, res) => {
       paymentRemark: paymentRemark || camp.paymentRemark,
       paymentDate: req.body?.paymentDate,
       financeProcessedAt: req.body?.financeProcessedAt,
+      tdsRate: req.body?.tdsRate,
     }, a, { idempotencyKey });
     if (changed) {
-      await camp.save();
+      await camp.save({ clearKeys: CAMP_TDS_KEYS });
       await recordSourcePayment({ sourceType: 'camp', before, after: camp, actor: a });
       await writeAudit({
         actorId: a?._id || null,
@@ -845,15 +884,15 @@ const updateCampPayoutById = asyncHandler(async (req, res) => {
 
     const a = req.user;
   const before = camp.toObject ? camp.toObject() : { ...camp };
-  const correcting = normalizeFinancePaymentStatus(camp.financePaymentStatus) === 'paid'
-    && canCorrectPaidCamp(a, req.permissions);
+  const canCorrect = canCorrectPaidCamp(a, req.permissions);
+  const correcting = canCorrect && isCampPaymentComplete(camp);
   const { changed } = applyCampPayoutFields(camp, req.body, a, {
     idempotencyKey: financeIdempotencyKey(req),
-    correctPaid: correcting,
+    correctPaid: canCorrect,
   });
   if (changed) {
     // Without clearKeys a remark that was emptied would keep its old text
-    await camp.save(correcting ? { clearKeys: ['paymentRemark', 'transactionId'] } : undefined);
+    await camp.save({ clearKeys: correcting ? ['paymentRemark', 'transactionId', ...CAMP_TDS_KEYS] : CAMP_TDS_KEYS });
     await recordSourcePayment({ sourceType: 'camp', before, after: camp, actor: a, correcting });
     await writeAudit({
       actorId: a?._id || null,

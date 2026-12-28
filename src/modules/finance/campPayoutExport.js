@@ -15,8 +15,7 @@ export function assertPayoutsFitOneFile(count) {
 
 /**
  * Finance One > Payout queue download. Order here is the order in the file.
- * Camp payouts do not record TDS yet, so those two columns stay blank (never 0,
- * which would read as "no TDS applies") for Accounts to fill in.
+ * TDS is blank until someone enters it (never 0, which would read as "no TDS applies").
  */
 export const CAMP_PAYOUT_EXPORT_COLUMNS = [
   { label: 'Camp ID', value: (row) => row.campId },
@@ -33,8 +32,8 @@ export const CAMP_PAYOUT_EXPORT_COLUMNS = [
   { label: 'Net Amount', value: (row) => money(row.totalPayout) },
   { label: 'Paid Amount', value: (row) => money(row.paidAmount) },
   { label: 'Balance Amount', value: (row) => money(row.balance) },
-  { label: 'TDS Rate %', value: () => '' },
-  { label: 'TDS Amount', value: () => '' },
+  { label: 'TDS Rate %', value: (row) => row.payoutTdsRate },
+  { label: 'TDS Amount', value: (row) => row.payoutTdsAmount },
   { label: 'Accounts Comment', value: (row) => row.paymentRemark },
 ];
 
