@@ -151,6 +151,85 @@ export function runPaymentLedgerSuite({ connect }) {
     assert.equal((await entriesFor(camp)).reduce((sum, r) => sum + r.amount, 0), 0);
   });
 
+  test('the status filter goes by the money paid, on the page, in a search, in a group and in the Excel', async () => {
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    // Sent to Finance: stored as under_review although nothing is paid
+    const sent = { financePaymentStatus: 'under_review' };
+    await makeCamp('NEW', worker._id, 1000, sent);
+    await makeCamp('BLANK', worker._id, 1000, { financePaymentStatus: '' });
+    await makeCamp('PART', worker._id, 1000, { ...sent, paidAmount: 400, transactionId: 'U-1' });
+    await makeCamp('FULL', worker._id, 1000, { financePaymentStatus: 'paid', paidAmount: 1000, transactionId: 'U-2' });
+    await makeCamp('OLD', worker._id, 1000, { financePaymentStatus: 'paid', paidAmount: 0 });
+    const raised = await makeCamp('RAISED', worker._id, 1000, sent);
+    await payCamp(raised, 800, 'U-3');
+    await payCamp(raised, 1000, 'U-4');
+    const stored = await CampOpsCamp.findOne({ _id: raised._id });
+    stored.campAmount = 1200;
+    await stored.save();
+
+    const expected = { not_paid: ['BLANK', 'NEW'], under_review: ['PART', 'RAISED'], paid: ['FULL', 'OLD'] };
+    for (const [status, ids] of Object.entries(expected)) {
+      for (const extra of ['&limit=50', '&limit=50&q=worker', '&limit=50&groupBy=hcw', '&limit=50&type=camp']) {
+        const { data, meta } = await call('GET', `/finance/payout-queue?status=${status}${extra}`);
+        assert.deepEqual(data.map((row) => row.campId).sort(), ids, status + extra);
+        assert.ok(data.every((row) => row.financePaymentStatus === status));
+        assert.deepEqual([meta.total, meta.totals.unpaidCount], [2, status === 'paid' ? 0 : 2]);
+      }
+      const file = await fetch(`${base}/finance/payout-queue/export?type=camp&status=${status}`, { headers: { authorization: `Bearer ${tokens.accounts}` } });
+      const sheet = XLSX.read(Buffer.from(await file.arrayBuffer()), { type: 'buffer' }).Sheets['Payout Queue'];
+      assert.deepEqual(XLSX.utils.sheet_to_json(sheet).map((row) => row['Camp ID']).sort(), ids);
+      assert.deepEqual((await call('GET', `/finance/camp-payouts?status=${status}`)).data.map((row) => row.campId).sort(), ids);
+    }
+
+    // The raised camp has 200 left: Finance pays it as a new payment, but cannot take back the first 1000
+    assert.equal((await payCamp(raised, 500, 'U-5')).status, 403);
+    assert.equal((await payCamp(raised, 1200, 'U-5')).status, 200);
+    assert.deepEqual((await entriesFor(raised)).map((r) => [r.amount, r.transactionId]), [[800, 'U-3'], [200, 'U-4'], [200, 'U-5']]);
+  });
+
+  test('TDS is saved with a camp payment, counts as paid, and shows in the Excel', async () => {
+    const admin = await token('admin', ['finance:read', 'finance:write']);
+    admin.systemRole = 'Admin';
+    await admin.save();
+    const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
+    const camp = await makeCamp('C-1', worker._id, 900);
+    const tds = async (doc = camp) => {
+      const row = await CampOpsCamp.findOne({ _id: doc._id });
+      return [row.paidAmount, row.payoutTdsRate ?? null, row.payoutTdsAmount ?? null];
+    };
+    const excel = async () => {
+      const res = await fetch(`${base}/finance/payout-queue/export?type=camp`, { headers: { authorization: `Bearer ${tokens.accounts}` } });
+      const sheet = XLSX.read(Buffer.from(await res.arrayBuffer()), { type: 'buffer' }).Sheets['Payout Queue'];
+      return XLSX.utils.sheet_to_json(sheet, { defval: '' }).map((row) => [row['TDS Rate %'], row['TDS Amount']]);
+    };
+
+    assert.equal((await payCamp(camp, 900, 'U-1', { tdsRate: 7 })).status, 400);
+    // Part payment, then the rest: the amount follows everything paid so far, the rate stays unless changed
+    await payCamp(camp, 400, 'U-1', { tdsRate: '10' });
+    assert.deepEqual(await tds(), [400, 10, 40]);
+    const full = await payCamp(camp, 900, 'U-2');
+    assert.deepEqual([full.data.financePaymentStatus, full.data.balance, full.data.payoutTdsAmount], ['paid', 0, 90]);
+    assert.deepEqual(await tds(), [900, 10, 90]);
+    assert.deepEqual(await excel(), [[10, 90]]);
+    assert.equal((await entriesFor(camp)).reduce((sum, r) => sum + r.amount, 0), 900);
+
+    // Finished: only an Admin changes it. 0% is an answer, blank is not entered
+    assert.equal((await payCamp(camp, 900, 'U-2', { tdsRate: '2' })).status, 403);
+    const edit = (body) => call('PATCH', `/finance/camp-payouts/${camp._id}`, { paidAmount: 900, transactionId: 'U-2', paymentDate: TODAY, ...body }, 'admin');
+    await edit({ tdsRate: '0' });
+    assert.deepEqual(await excel(), [[0, 0]]);
+    await edit({ tdsRate: '' });
+    assert.deepEqual(await excel(), [['', '']]);
+    await edit({ tdsRate: '1' });
+    await edit({ paidAmount: 0 });
+    assert.deepEqual(await tds(), [0, null, null]);
+
+    const [a, b] = [await makeCamp('C-2', worker._id, 1000), await makeCamp('C-3', worker._id, 333)];
+    const bulk = await call('POST', '/finance/camp-payouts/bulk', { ids: [a._id, b._id], paidAmount: 1333, transactionId: 'U-3', paymentDate: TODAY, tdsRate: '1' });
+    assert.equal(bulk.status, 200);
+    assert.deepEqual([await tds(a), await tds(b)], [[1000, 1, 10], [333, 1, 3.33]]);
+  });
+
   test('bulk payment writes one row per camp', async () => {
     const worker = await Contact.create({ name: 'Worker A', panNumber: PAN_A, isDeleted: false });
     const camps = [await makeCamp('C-1', worker._id, 1000), await makeCamp('C-2', worker._id, 500)];

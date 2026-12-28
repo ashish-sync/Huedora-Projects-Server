@@ -510,6 +510,21 @@ export function campPayoutAmounts(camp = {}) {
   return { totalPayout, balance: Math.round((totalPayout - num(camp.paidAmount)) * 100) / 100 };
 }
 
+/**
+ * Paid in Full, Partially Paid or Not Paid, from the money paid. The stored code cannot tell:
+ * a camp sent to Finance starts as 'under_review', and charges can change after it is paid.
+ */
+export function campPayoutStatus(camp = {}) {
+  // Older camps were marked paid without typing an amount
+  if (num(camp.paidAmount) <= 0 && normalizeFinancePaymentStatus(camp.financePaymentStatus) === 'paid') return 'paid';
+  return deriveFinanceSettlementStatus(camp.paidAmount, campPayoutAmounts(camp).totalPayout);
+}
+
+/** Marked paid by Finance, with nothing left to pay. */
+export function isCampPaymentComplete(camp = {}) {
+  return normalizeFinancePaymentStatus(camp.financePaymentStatus) === 'paid' && campPayoutStatus(camp) === 'paid';
+}
+
 export function computeLifecycleDerived(camp = {}, { pricing = null } = {}) {
   const startTime = localTrim(camp.startTime);
   const endTime = localTrim(camp.endTime);

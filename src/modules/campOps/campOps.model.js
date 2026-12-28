@@ -160,6 +160,9 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   totalPayout: 0,
   netContribution: 0,
   paidAmount: 0,
+  /** TDS % held back from the payout, and its amount on everything paid so far. null: not entered. 0: no TDS. */
+  payoutTdsRate: null,
+  payoutTdsAmount: null,
   balance: 0,
   transactionId: '',
   paymentRemark: '',

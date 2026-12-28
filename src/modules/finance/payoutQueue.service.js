@@ -269,7 +269,7 @@ async function loadPageRows(source, ids) {
   if (!ids.length) return new Map();
   const either = ids.flatMap((id) => (/^[0-9a-f]{24}$/i.test(id) ? [id, new ObjectId(id)] : [id]));
   const docs = await readFields(source.model, { $and: [source.filter, { _id: { $in: either } }] }, source.fields);
-  const rows = await source.toRows(docs);
+  const rows = (await source.toRows(docs)).filter(source.keep || Boolean);
   return new Map(rows.map((row) => [str(row._id), row]));
 }
 
@@ -280,6 +280,7 @@ async function loadPageRows(source, ids) {
  *
  * `sources`, one per payout type: `filter` on `model`; `fields` and `toRows(docs)` make the rows sent;
  * `summaryFields(groupBy)` and `toSummaries(docs, groupBy, named)` give the amounts, date and group name.
+ * `keep(row)`, when set, drops rows the database filter could not rule out, such as a camp's paid status.
  * `q` searches what the list shows, such as the agency paid for a worker, so names are looked up first:
  * it reads `searchFields` and asks for `named` summaries. `checkTotal` can refuse a download that is too long.
  */
@@ -290,10 +291,10 @@ export async function payoutQueuePage(sources, { page = 1, limit = 0, groupBy = 
   const readRows = async (source) => {
     if (searching) {
       const docs = await readFields(source.model, source.filter, source.searchFields);
-      return (await source.toSummaries(docs, groupBy, true)).filter((row, i) => matches(row, docs[i]));
+      return (await source.toSummaries(docs, groupBy, true)).filter((row, i) => matches(row, docs[i]) && (!source.keep || source.keep(row)));
     }
-    return limit
-      ? source.toSummaries(await readFields(source.model, source.filter, source.summaryFields(groupBy)), groupBy)
+    return limit || source.keep
+      ? (await source.toSummaries(await readFields(source.model, source.filter, source.summaryFields(groupBy)), groupBy)).filter(source.keep || Boolean)
       : source.toRows(await readFields(source.model, source.filter, source.fields));
   };
   const entries = (await Promise.all(sources.map(async (source) => {
@@ -314,7 +315,7 @@ export async function payoutQueuePage(sources, { page = 1, limit = 0, groupBy = 
   const current = Math.min(Math.max(1, page), pages || 1);
   const shown = limit ? entries.slice((current - 1) * limit, current * limit) : entries;
   let rows = shown.map((entry) => entry.row);
-  if (limit || searching) {
+  if (limit || searching || sources.some((source) => source.keep)) {
     const loaded = new Map(await Promise.all(sources.map(async (source) =>
       [source, await loadPageRows(source, shown.filter((entry) => entry.source === source).map((entry) => entry.id))])));
     // A record deleted, returned or paid between the two reads may no longer match, so it is left out
