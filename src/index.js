@@ -556,6 +556,9 @@ async function main() {
         if (typeof t.unref === 'function') t.unref();
       })
       .catch(() => {});
+    import('./modules/buzz/buzzQuarterlyCleanup.js')
+      .then(({ startBuzzQuarterlyCleanup }) => startBuzzQuarterlyCleanup())
+      .catch((err) => console.warn('[buzz] quarterly clean-up failed to start:', err?.message || err));
     import('./storage/media/coldStorageJob.js')
       .then(({ runFileColdStorageJob }) => {
         const run = () =>
