@@ -5,7 +5,7 @@ import { CampOpsCamp, CampOpsClientMaster } from '../campOps/campOps.model.js';
 import { ClientOneAccess, ClientOneMember } from '../clientOne/clientOne.model.js';
 import { Notification } from '../notifications/notification.model.js';
 import { searchCamps, selfieAnswerText } from './zen.whatsapp.js';
-import { readerSystem } from './zen.whatsapp.read.js';
+import { MAX_READS_PER_PERSON, READER_SYSTEM, clearReader } from './zen.whatsapp.read.js';
 import { User } from '../users/user.model.js';
 import { bothBackends, freshWorld, inboundText, metaPayload, stopBackends, userActor } from '../whatsapp/testing/harness.js';
 import { sendMessage } from '../whatsapp/engine/messagingEngine.js';
@@ -111,7 +111,7 @@ test('finds camps the way people type', () => {
     .map(([campId, doctorName, day]) => ({ campId, doctorName, campDate: `2027-01-${day}` }));
   const ids = (q) => searchCamps(camps, q, now)?.map((c) => c.campId.slice(-1)).join('') ?? null;
   for (const [q, want] of [
-    ['aaj ka camp', '1'], ['kal kaun aa raha hai', '24'], ['कल', '24'], ['tomorrow?', '2'], ['15 jan', '5'], ['15th January camp', '5'],
+    ['aaj ka camp', '1'], ['kal kaun aa raha hai', '2'], ['kal kaisa raha tha', '4'], ['kal', '24'], ['parso kaun aayegi', '3'], ['friday', '5'], ['last monday', '4'], ['this week', '12345'], ['next week', ''], ['कल', '24'], ['tomorrow?', '2'], ['15 jan', '5'], ['15th January camp', '5'],
     ['jan 15', '5'], ['15.01.2027', '5'], ['15/1', '5'], ['14 jan rao', '3'], ['dr rao', '13'], ['Mehta sir ka camp', '2'], ['dr om', '5'],
     ['0102', '2'], ['a0103', '3'], ['Dr Verma', ''], ['15-01-2026', ''], ['dr rao 15 jan', ''], ['camp status', null], ['at 10.30', null], ['bolo', null],
   ]) assert.equal(ids(q), want, q);
@@ -384,6 +384,7 @@ test('a camp with no coordinator falls back to WhatsApp managers, and button rep
 /** A stand-in AI: returns the given form and remembers what it was sent. */
 function withReader(form) {
   const real = globalThis.fetch;
+  clearReader();
   const saved = { key: env.geminiApiKey, provider: env.zenProvider, on: env.zenAiEnabled };
   const sent = [];
   let next = form;
@@ -404,19 +405,45 @@ function withReader(form) {
   };
 }
 
-test('AI reads what the rules cannot, and the fixed reply shows only camps they may see', async () => {
+test('a city narrows the list, and only to camps they may see', () => {
+  const camps = [['1', 'Rao', 'Pune', 13], ['2', 'Mehta', 'Nagpur', 13], ['3', 'Nagpure', 'Pune', 14]].map(([campId, doctorName, city, day]) => ({ campId: `A-010${campId}`, doctorName, city, campDate: `2027-01-${day}` }));
+  const ids = (q) => searchCamps(camps, q, new Date(START))?.map((c) => c.campId.slice(-1)).join('') ?? null;
+  for (const [q, want] of [['kal pune wale camp mein kaun aa raha hai', '1'], ['tomorrow nagpur who is visiting', '2'], ['pune', '13'], ['mumbai', null], ['dr rao pune', '1'], ['dr rao nagpur', '']]) assert.equal(ids(q), want, q);
+});
+
+test('AI only sorts the message; the rules pick the camp and the reply is fixed', async () => {
   await world();
-  const ai = withReader({ wants: 'camps', city: 'Pune', startDate: '2027-01-13', endDate: '2027-01-13' });
+  const ai = withReader({ wants: 'camps' });
   try {
-    assert.match(await say(TERRITORY, 'next day pune mein aayegi koi?'), /^\*Dr\. Mehta\*[\s\S]*Not assigned yet/);
-    ai.form({ wants: 'camps', doctor: 'Kulkarni' });
-    assert.match(await say(TERRITORY, 'please tell about kulkarni sir visit'), /could not find that camp/, 'another city');
-    ai.form({ wants: 'camps' });
-    assert.match(await say(TERRITORY, 'did she come there, my number is 9876543210'), /BMD-0102/, 'the camp just viewed');
-    assert.equal(ai.sent.length, 3);
+    await say(TERRITORY, 'dr mehta');
+    assert.match(await say(TERRITORY, 'did she manage it okay, my number is 9876543210'), /BMD-0102/, 'the camp just viewed');
+    ai.form({ wants: 'coordinator' });
+    assert.match(await say(TERRITORY, 'nobody picking up, kulkarni sir standing outside'), /I have told your Tylo coordinator/);
+    assert.equal(ai.sent.length, 2);
     assert.doesNotMatch(ai.sent.join(), /kulkarni|98765/i, 'names and numbers never leave');
-    assert.ok(readerSystem(new Date(START)).length < 700, 'the instruction stays short');
+    assert.ok(READER_SYSTEM.length < 260, 'the instruction stays short');
   } finally {
+    ai.stop();
+  }
+});
+
+test('AI use is limited: one try, no repeats, a few an hour each, and a daily total', async () => {
+  await world();
+  const ai = withReader('busy');
+  const daily = env.zenWhatsAppAiDailyLimit;
+  try {
+    await say(TERRITORY, 'do you sell glucose machines');
+    assert.equal(ai.sent.length, 1, 'a busy AI is not asked twice');
+    ai.form({ wants: 'unclear' });
+    for (const text of ['do you sell bandages', 'Do you sell  bandages', 'hmm']) await say(TERRITORY, text);
+    assert.equal(ai.sent.length, 2, 'the same message, or a single word, costs nothing');
+    for (const thing of ['gloves', 'masks', 'syringes', 'cotton', 'soap']) assert.match(await say(TERRITORY, `do you sell ${thing}`), /did not understand/);
+    assert.equal(ai.sent.length, MAX_READS_PER_PERSON);
+    env.zenWhatsAppAiDailyLimit = ai.sent.length;
+    await say(SPOC, 'do you sell needles');
+    assert.equal(ai.sent.length, MAX_READS_PER_PERSON, 'the day is used up for everyone');
+  } finally {
+    env.zenWhatsAppAiDailyLimit = daily;
     ai.stop();
   }
 });
@@ -425,10 +452,11 @@ test('nothing the free rules understand uses AI, and nor do Health Care Workers 
   await world();
   const ai = withReader({ wants: 'camps' });
   try {
-    for (const text of ['Hi', 'my camps', '1', 'dr iyer', 'BMD-0101', 'selfie aaya kya', 'send me the selfie of dr rao please', 'kal pune wale camp mein kaun aa raha hai', 'last month total', 'ok']) await say(TERRITORY, text);
+    for (const text of ['Hi', 'my camps', '1', 'dr iyer', 'BMD-0101', 'selfie aaya kya', 'send me the selfie of dr rao please', 'kal pune wale camp mein kaun aa raha hai', 'parso kaun aayegi', 'koi aa raha hai saturday ko', 'mujhe tasveer bhej dijiye', 'last month total', 'ok']) await say(TERRITORY, text);
     await say(STRANGER, 'what do you have for me tomorrow');
     await say('9876543210', 'bike kharab ho gayi');
     assert.match(await say(TERRITORY, 'Dr Mehta is on leave tomorrow so nobody should come'), /I have told your Tylo coordinator/);
+    assert.match(await say(SPOC, '11 baje kar do please'), /I have told your Tylo coordinator/);
     assert.equal(ai.sent.length, 0);
   } finally {
     ai.stop();

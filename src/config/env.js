@@ -147,6 +147,8 @@ export const env = {
   birthdayWhatsAppEnabled: String(process.env.BIRTHDAY_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
   /** Zen answers clients' field persons on WhatsApp about their own camps. Off until switched on. */
   zenWhatsAppAiEnabled: String(process.env.ZEN_WHATSAPP_AI_ENABLED || 'false').toLowerCase() === 'true',
+  /** Most AI requests for WhatsApp messages in 24 hours, for everyone together. */
+  zenWhatsAppAiDailyLimit: Math.max(0, Number(process.env.ZEN_WHATSAPP_AI_DAILY_LIMIT || 100) || 0),
   zenWhatsAppEnabled: String(process.env.ZEN_WHATSAPP_ENABLED || 'false').toLowerCase() === 'true',
   /** Safety cap on WeatherAPI calls per day (IST), across forecasts and sweeps. */
   weatherDailyCallLimit: Math.max(10, Number(process.env.WEATHER_DAILY_CALL_LIMIT || 2000) || 2000),

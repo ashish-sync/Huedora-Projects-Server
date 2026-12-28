@@ -35,7 +35,7 @@ export function campFiles(camp, kinds = ALL) {
   });
 }
 
-const SELFIE = /\b(?:gps\s+)?(?:selfies?|photos?|pics?|pictures?|images?)\b|सेल्फी|फोटो/;
+const SELFIE = /\b(?:gps\s+)?(?:selfies?|photos?|pics?|pictures?|images?|tasveer|tasvir)\b|सेल्फी|फोटो/;
 const SELFIE_ALL = new RegExp(SELFIE.source, 'g');
 const DOCTOR_FORM = /\bdf\b|\bdoctors?\s+(?:consent\s+)?forms?\b/g;
 const PATIENT_FORM = /\bpf\b|\bpatients?\s+(?:consent\s+)?forms?\b/g;

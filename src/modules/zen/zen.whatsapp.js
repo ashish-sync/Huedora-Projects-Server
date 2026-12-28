@@ -60,7 +60,16 @@ const HUMAN_WORDS = words('0 coordinator human agent call callback cancel resche
 /** Asks for the camp list without naming a camp. */
 const CAMP_WORDS = words('camp camps clinic clinics list schedule कैंप कैम्प');
 /** Short questions about the camp just viewed. */
-const FOLLOW_UPS = words('selfie gps photo hcw worker nurse technician status reached reach name naam time started start patients patient kaun kahan aaya aayi aaye pahucha pahuncha pahunch who where cancelled confirmed सेल्फी कौन कहाँ नाम');
+const FOLLOW_UPS = words('selfie gps photo hcw worker nurse technician status reached reach name naam time started start patients patient kaun kahan aaya aayi aaye pahucha pahuncha pahunch pahunchi pahuchi aayega aayegi aayenge aaega aaegi aarahi aaraha coming visiting arrived who where cancelled confirmed सेल्फी कौन कहाँ नाम');
+
+/** Hindi and English day names, Sunday first. Short forms ("sun", "sat") are ordinary words, so not here. */
+const WEEKDAYS = [['sunday', 'ravivar', 'itwar', 'रविवार'], ['monday', 'somvar', 'somwar', 'सोमवार'], ['tuesday', 'mangalvar', 'mangalwar', 'मंगलवार'], ['wednesday', 'budhvar', 'budhwar', 'बुधवार'],
+  ['thursday', 'guruvar', 'guruwar', 'गुरुवार'], ['friday', 'shukravar', 'shukrawar', 'शुक्रवार'], ['saturday', 'shanivar', 'shaniwar', 'शनिवार']];
+/** Tells whether "kal" and "parso" are ahead or behind. */
+const AHEAD = /\b(?:raha hai|rahi hai|rahe hain?|hoga|hogi|honge|aa+[ye]*g[aei]|aayenge|jayeg[ai]|will|karna)\b/;
+const BEHIND = /\b(?:tha|thi|hua|hui|hue|aaya|aayi|aaye|gaya|gayi|did|was)\b/;
+/** "11 baje kar do", "make it 4 pm": a new time is for the coordinator. */
+const NEW_TIME = /\b\d{1,2}(?: \d{2})? ?(?:baje|am|pm)\b.*\b(?:kar|karo|kardo|rakho|rakh|chalega)\b|\b(?:make|move|start) it\b.*\b\d/;
 
 const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
 
@@ -454,7 +463,17 @@ function askedDates(rawInput, now) {
   if (has('today', 'aaj', 'आज')) return [today];
   if (has('tomorrow')) return [addDays(today, 1)];
   if (has('yesterday')) return [addDays(today, -1)];
-  if (has('kal', 'कल')) return [addDays(today, -1), addDays(today, 1)];
+  const either = (days) => (AHEAD.test(input) ? [addDays(today, days)] : BEHIND.test(input) ? [addDays(today, -days)] : [addDays(today, -days), addDays(today, days)]);
+  if (has('kal', 'कल')) return either(1);
+  if (has('parso', 'parson', 'परसों')) return either(2);
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  const past = has('last', 'pichle', 'pichla', 'previous');
+  if (has('week', 'hafte', 'hafta')) {
+    const monday = addDays(today, -((weekday + 6) % 7) + (past ? -7 : has('next', 'agle', 'agla') ? 7 : 0));
+    return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  }
+  const named = WEEKDAYS.findIndex((names) => has(...names));
+  if (named >= 0) return [addDays(today, past ? -((weekday - named + 7) % 7 || 7) : (named - weekday + 7) % 7)];
 
   const month = `(${MONTHS.join('|')})[a-z]*`;
   let m = /(?:^|\s)(\d{1,2})[-/.](\d{1,2})(?:[-/.](\d{4}|\d{2}))?(?=[\s,?!.]|$)/.exec(input);
@@ -476,7 +495,7 @@ function askedDates(rawInput, now) {
   return [`${[thisYear, thisYear - 1, thisYear + 1].sort((a, b) => distance(a) - distance(b))[0]}-${monthDay}`];
 }
 
-/** Camps matching a camp ID, a date and/or a doctor's name; null when the text names none of these. */
+/** Camps matching a camp ID, a date, a city and/or a doctor's name; null when the text names none of these. */
 export function searchCamps(camps, rawInput, now) {
   const input = wordsOf(rawInput);
   const compact = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -493,20 +512,15 @@ export function searchCamps(camps, rawInput, now) {
   const saysDoctor = input.includes('dr') || input.includes('doctor');
   const asked = new Set(input.filter((w) => w.length >= (saysDoctor ? 2 : 3)));
   const score = (c) => wordsOf(formatDoctorName(c.doctorName)).filter((w) => asked.has(w)).length;
-  const pool = dates.length ? camps.filter((c) => dates.includes(campDay(c))) : camps;
+  // A city they have camps in, unless a doctor is called that
+  const cityOf = (c) => wordsOf(c.city).filter((w) => w.length >= 4 && input.includes(w));
+  const isDoctor = new Set(camps.flatMap((c) => wordsOf(formatDoctorName(c.doctorName))));
+  const cities = new Set(camps.flatMap(cityOf).filter((w) => !isDoctor.has(w)));
+  const pool = camps.filter((c) => (!dates.length || dates.includes(campDay(c))) && (!cities.size || cityOf(c).some((w) => cities.has(w))));
   const best = Math.max(0, ...pool.map(score));
   if (best) return pool.filter((c) => score(c) === best);
-  if (dates.length) return saysDoctor ? [] : pool;
+  if (dates.length || cities.size) return saysDoctor ? [] : pool;
   return saysDoctor ? [] : null;
-}
-
-/** Camps matching what the AI read from the message; null when it names no camp, place or day. */
-export function campsRead(camps, { doctor, city, startDate, endDate }, now) {
-  if (!doctor && !city && !startDate) return null;
-  const place = plain(city);
-  const pool = camps.filter((c) => (!startDate || (campDay(c) >= startDate && campDay(c) <= endDate))
-    && (!place || [c.city, c.campAddress].some((v) => plain(v).includes(place))));
-  return doctor ? searchCamps(pool, `dr ${doctor.replace(/^\s*(?:dr|doctor)\b\.?/i, '')}`, now) || [] : pool;
 }
 
 // ── the conversation ────────────────────────────────────────────────────────
@@ -522,7 +536,7 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   const word = plain(input);
   const list = wordsOf(input);
   const greeting = isGreeting(input);
-  const wantsPerson = list.some((w) => HUMAN_WORDS.has(w));
+  const wantsPerson = list.some((w) => HUMAN_WORDS.has(w)) || NEW_TIME.test(word);
   const state = conversation.zen || {};
   const active = state.at && now.getTime() - Date.parse(state.at) < SESSION_MS ? state : {};
   const waiting = state.handedOffAt && now.getTime() - Date.parse(state.handedOffAt) < HUMAN_MS;
@@ -603,20 +617,16 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   if (choice === TAP.coming) return showDays('*Coming Camps*', `You have no camps in the next ${LIST_DAYS.ahead} days.`, 1, LIST_DAYS.ahead);
 
   // AI costs credits, so it reads only what these free rules cannot.
-  const known = wantsPerson || (/^\d{1,2}$/.test(word) || searchCamps(all, input, now)?.length > 0 || askedFiles(word) || wantsSummary(list) || list.some((w) => FOLLOW_UPS.has(w) || CAMP_WORDS.has(w)));
-  const read = pressed || choice || known || !isReaderOn() ? null : await readMessage({ input, camps: all, now });
-  const readCamps = read && campsRead(all, read, now);
-  /** The camps a message names: as read by AI, or by the rules when that finds none. */
-  const campsNamed = (words) => (readCamps?.length ? readCamps : (!readCamps && read ? null : searchCamps(all, words, now) || readCamps));
+  const known = wantsPerson || (/^\d{1,2}$/.test(word) || searchCamps(all, input, now) !== null || askedFiles(word) || wantsSummary(list) || list.some((w) => FOLLOW_UPS.has(w) || CAMP_WORDS.has(w)));
+  const read = pressed || choice || known || !isReaderOn() ? null : await readMessage({ input, who: phoneE164, camps: all, now });
 
   if (person.summaryFilters?.length && (tappedSummary || (read ? read.wants === 'summary' : !wantsPerson && wantsSummary(list)))) {
-    const month = read ? (read.startDate && read.startDate < `${istTodayIso(now).slice(0, 7)}-01` ? 'last month' : 'this month') : input;
-    return { reply: await summaryText(person, month, now), choices: BOTH, state: { ...active, at } };
+    return { reply: await summaryText(person, input, now), choices: BOTH, state: { ...active, at } };
   }
 
   if (wantsPerson || read?.wants === 'coordinator') {
     const about = choice.startsWith(`${TAP.person}:`) ? byId.get(choice.slice(TAP.person.length + 1)) : null;
-    const named = pressed ? null : campsNamed(input);
+    const named = pressed ? null : searchCamps(all, input, now);
     const camp = about || (named?.length === 1 ? named[0] : (quoted && byId.get(String(quoted._id))) || byId.get(active.campId));
     // Asked again about the same thing. A different camp is a new request.
     if (waiting && (!camp || String(camp._id) === state.askedCampId)) {
@@ -645,7 +655,7 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
   const asked = fromMenu ? { kinds: [], menu: true, rest: '' }
     : read ? read.wants === 'files' && { kinds: [], menu: true, rest: '' } : askedFiles(word);
   if (asked) {
-    const found = read ? campsNamed(input) : searchCamps(all, asked.rest, now);
+    const found = searchCamps(all, asked.rest, now);
     if (found && !found.length) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.`, choices: BOTH, state: { ...active, at } };
     const today = all.filter((c) => campDay(c) === istTodayIso(now));
     const about = found ? found.length === 1 && found[0]
@@ -664,16 +674,16 @@ async function respond({ input, choice, pressed, phoneE164, person, contact, con
 
   const myCamps = choice === TAP.menu;
   if (!myCamps) {
-    const found = campsNamed(input);
+    const found = searchCamps(all, input, now);
     if (found?.length === 1) return showCamp(found[0]);
     if (found?.length) return showList(['*Camps Found*'], found);
     if (found) return { reply: `I could not find that camp. Please check the doctor's name, camp ID or date.`, choices: BOTH, state: { ...active, at } };
     // "Has the selfie come?" means the camp just viewed, or else today's only camp.
-    if (read ? !readCamps : list.some((w) => FOLLOW_UPS.has(w))) {
+    if (read?.wants === 'camps' || list.some((w) => FOLLOW_UPS.has(w))) {
       const todays = all.filter((c) => campDay(c) === istTodayIso(now));
       const camp = (quoted && read && byId.get(String(quoted._id))) || byId.get(active.campId) || (todays.length === 1 && todays[0]);
       if (camp) return showCamp(camp);
-    } else if (!read && !list.some((w) => CAMP_WORDS.has(w))) {
+    } else if (!list.some((w) => CAMP_WORDS.has(w))) {
       return { reply: `Sorry, I did not understand that. Please choose an option, or ${HOW_TO_FIND}.`, choices: clientMenu(person), state: { ...active, at } };
     }
   }

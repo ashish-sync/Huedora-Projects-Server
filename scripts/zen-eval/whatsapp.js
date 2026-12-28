@@ -9,7 +9,6 @@ import path from 'path';
 import { env } from '../../src/config/env.js';
 import { clearPersistenceCache, configurePersistence, hydratePersistence } from '../../src/store/persistence.js';
 import { readMessage } from '../../src/modules/zen/zen.whatsapp.read.js';
-import { campsRead } from '../../src/modules/zen/zen.whatsapp.js';
 
 env.zenWhatsAppAiEnabled = true;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zen-wa-eval-'));
@@ -22,17 +21,15 @@ const camps = [
   ['BMD-0104', 'Sunita Kulkarni', '2027-01-11', 'Pune'], ['BMD-0105', 'Shetty', '2027-01-16', 'Mumbai'],
 ].map(([campId, doctorName, campDate, city]) => ({ campId, doctorName, campDate, city, clientName: 'Lotus Pharma', hcwName: 'Asha Patil' }));
 
-/** Messages the free rules cannot follow: what is wanted, the camps it should find (last digits; null = none named) */
+/** Messages the free rules cannot follow, and the kind each one is */
 const CASES = [
-  ['parso kaun aayegi nagpur mein', 'camps', ''],
-  ['tomorrow nagpur who is visiting', 'camps', '3'],
-  ['koi aa raha hai saturday ko mumbai', 'camps', '5'],
-  ['has she reached or not yet', 'camps', null],
-  ['mujhe tasveer bhej dijiye', 'files', undefined],
-  ['is baar kitne logon ki jaanch hui', 'summary', undefined],
-  ['nobody is picking up and people are standing outside', 'coordinator', undefined],
-  ['11 baje kar do please', 'coordinator', undefined],
-  ['do you also sell glucose machines', null, undefined],
+  ['did she manage it okay', 'camps'],
+  ['sab theek se ho gaya kya wahan', 'camps'],
+  ['is baar kitne logon ki jaanch hui', 'summary'],
+  ['nobody is picking up and people are standing outside', 'coordinator'],
+  ['bahut kharab service hai aap logon ki', 'coordinator'],
+  ['paper wala scan mujhe de sakte ho', 'files'],
+  ['do you also sell glucose machines', null],
 ];
 
 const sent = [];
@@ -44,14 +41,13 @@ const spy = async (url, init) => {
   return res;
 };
 let right = 0;
-for (const [message, wants, found] of CASES) {
+for (const [message, wants] of CASES) {
   const started = Date.now();
-  const read = await readMessage({ input: message, camps, now, fetchImpl: spy });
+  const read = await readMessage({ input: message, who: message, camps, now, fetchImpl: spy });
   const ms = Date.now() - started;
-  const got = read && campsRead(camps, read, now)?.map((c) => c.campId.slice(-1)).join('');
-  const ok = (read?.wants ?? null) === wants && (found === undefined || (got ?? null) === found);
+  const ok = (read?.wants ?? null) === wants;
   right += ok ? 1 : 0;
-  console.log(`${ok ? 'PASS' : 'MISS'} ${ms} ms  ${message}\n      ${JSON.stringify(read)}  camps: ${got ?? '-'}`);
+  console.log(`${ok ? 'PASS' : 'MISS'} ${ms} ms  ${message}\n      ${read?.wants ?? 'unclear, so the menu'}`);
   await new Promise((r) => setTimeout(r, Math.max(0, 5000 - ms)));
 }
 const leaks = sent.filter((body) => /Rao\b|Mehta|Iyer|Kulkarni|Shetty|Lotus|Asha/i.test(JSON.parse(body).contents[0].parts[0].text)).length;

@@ -255,6 +255,7 @@ function providerCall(provider, model, { messages, context, liveData, systemProm
 
 /**
  * One short JSON answer from the AI (used to plan which lookups a question needs).
+ * oneTry: do not ask a second model. maxTokens: longest reply allowed.
  * Resolves with { data, usage }; throws AppError on any problem so the caller can fall back.
  */
 export async function requestZenJson(options) {
@@ -263,14 +264,14 @@ export async function requestZenJson(options) {
     return await requestJsonOnce({ ...options, model });
   } catch (err) {
     // Busy or out of requests for the moment: try once more on another model
-    if (!err?.retryable || options.signal?.aborted) throw err;
+    if (options.oneTry || !err?.retryable || options.signal?.aborted) throw err;
     const next = model !== zenModel() ? zenModel() : zenFallbackModel(model);
     if (!next) throw err;
     return requestJsonOnce({ ...options, model: next });
   }
 }
 
-async function requestJsonOnce({ system, prompt, schema, signal, model, fetchImpl = globalThis.fetch }) {
+async function requestJsonOnce({ system, prompt, schema, signal, model, maxTokens, fetchImpl = globalThis.fetch }) {
   const provider = zenProvider();
   const gemini = provider === 'gemini';
   const timeout = AbortSignal.timeout(ZEN_PLAN_TIMEOUT_MS);
@@ -292,7 +293,7 @@ async function requestJsonOnce({ system, prompt, schema, signal, model, fetchImp
               contents: [{ role: 'user', parts: [{ text: prompt }] }],
               generationConfig: {
                 temperature: 0,
-                maxOutputTokens: ZEN_GEMINI_MAX_OUTPUT_TOKENS,
+                maxOutputTokens: maxTokens || ZEN_GEMINI_MAX_OUTPUT_TOKENS,
                 responseMimeType: 'application/json',
                 responseSchema: schema,
               },
@@ -300,7 +301,7 @@ async function requestJsonOnce({ system, prompt, schema, signal, model, fetchImp
           : {
               model,
               temperature: 0,
-              max_tokens: 1000,
+              max_tokens: maxTokens || 1000,
               response_format: { type: 'json_object' },
               messages: [
                 { role: 'system', content: `${system}\n\nReply with one JSON object matching this schema:\n${JSON.stringify(schema)}` },

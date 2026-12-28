@@ -35,7 +35,7 @@ Health Care Workers and field persons are recognised by their number on a camp f
 - **My camps** (typed or tapped): camps from yesterday to the next 7 days, numbered, with a **Choose a camp** list to tap
 - A greeting with a question in it ("Hello, status of Dr Mehta camp") is answered at once. A message Zen does not understand gets the menu
 - Tap a camp, or type its number: status, Health Care Worker and number, GPS selfie, in and out time, patients screened
-- A doctor's name, camp ID or date (15-01, 15 jan, today, aaj, kal): finds camps from 45 days back to 90 days ahead
+- A doctor's name, camp ID city or date (15-01, 15 jan, today, aaj, kal, parso, Saturday, this week): finds camps from 45 days back to 90 days ahead
 - "Selfie aaya kya", "HCW kaun hai": answers for the camp just viewed, or today's only camp
 - **Photos and forms** (or "in selfie", "out selfie", "DF Dr Mehta", "documents bhejo"): sends the file itself, see below
 - **This month** (or "summary", "total", "last month"): camps completed and cancelled, people screened and HCWs on time, compared with the same days of the month before, plus camps waiting for details from the client. Only for logins that have the Client One Dashboard, and only their own camps
@@ -47,12 +47,13 @@ Zen only reads. Every reply is fixed wording in English, never written by AI. It
 
 ## Understanding full sentences (AI, off by default)
 
-With `ZEN_WHATSAPP_AI_ENABLED=true` and Zen's AI key set, a client's typed message that the free word rules cannot understand, such as "parso kaun aayegi", is read by AI. The AI returns only a few words: what is wanted, and any doctor, city or dates. Zen then finds the camp among those the person may see and sends the usual fixed reply.
+With `ZEN_WHATSAPP_AI_ENABLED=true` and Zen's AI key set, a client's typed message that the free word rules cannot understand is sorted by AI into one word: camps, files, summary, coordinator or unclear. Zen does the rest by its rules and sends the usual fixed reply.
 
-- Free rules always come first, so most messages use no AI credits. The AI is never used to write a reply, nor for Health Care Workers,  greetings, taps, numbers, short messages the rules already understand, unknown or hidden numbers, or while a colleague is replying.
+- Free rules always come first, so most messages use no AI credits. The AI is never used to write a reply, nor for Health Care Workers, greetings, taps, numbers, short messages the rules already understand, unknown or hidden numbers, or while a colleague is replying.
 - Words such as "cancel", "reschedule", "leave", "late" or "call" go to the coordinator without AI.
 - Names of doctors, Health Care Workers and clients are replaced by stand-ins and phone numbers removed before the message leaves. No camp details are sent.
-- If the AI is busy, unsure or takes over 8 seconds, the rules answer as before.
+- Limits: 5 AI requests an hour per person and `ZEN_WHATSAPP_AI_DAILY_LIMIT` (100) a day for everyone, one try each, and the same message is not sent twice. After that the menu is shown.
+- If the AI is busy, unsure or takes over 5 seconds, the menu is shown as before.
 
 Code: `src/modules/zen/zen.whatsapp.read.js`. Try it with sample messages: `node scripts/zen-eval/whatsapp.js`.
 
