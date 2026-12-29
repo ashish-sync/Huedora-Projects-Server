@@ -26,7 +26,11 @@ const MAX_QUEUE_ATTEMPTS = 3;
 /** Most mail servers refuse emails over about 10 MB, and a file grows by a third when emailed. */
 export const MAX_ATTACHMENT_BYTES = 7 * 1024 * 1024;
 const ATTACHMENT_KEEP_MS = 30 * 24 * 60 * 60_000;
-const CLEARABLE_STATUSES = ['queued', 'sent', 'failed'];
+const CLEARABLE_STATUSES = ['queued', 'sent', 'failed', 'cancelled'];
+export const HOLD_DEFAULTS = Object.freeze({ mis: 15, direct: 2 });
+const MAX_HOLD_MINUTES = 60;
+/** Emails a person sends to a client by hand. A client MIS sets its own time; nothing else is held. */
+const HELD_RULES = ['document-one-direct', 'document-one-envelope', 'email-correction'];
 /** A claim older than this was left by a crashed sender, so the email can be deleted. */
 const STALE_CLAIM_MS = 15 * 60_000;
 /** When an email that will not be tried again is next due. */
@@ -43,6 +47,11 @@ function getSmtpPassword() {
   return String(process.env.SMTP_PASS || process.env.EMAIL_SMTP_PASSWORD || '')
     .trim()
     .replace(/^['"]|['"]$/g, '');
+}
+
+function holdMinutes(value, fallback) {
+  const minutes = Number(value ?? fallback);
+  return Number.isInteger(minutes) && minutes >= 0 && minutes <= MAX_HOLD_MINUTES ? minutes : fallback;
 }
 
 function normalizeEmail(value) {
@@ -140,6 +149,10 @@ export async function getEmailCenterSettings() {
     _id: SETTINGS_ID,
     enabled: row?.enabled === true,
     dailyQuota: Math.max(1, Number(row?.dailyQuota || 100) || 100),
+    hold: {
+      mis: holdMinutes(row?.hold?.mis, HOLD_DEFAULTS.mis),
+      direct: holdMinutes(row?.hold?.direct, HOLD_DEFAULTS.direct),
+    },
     digest: {
       daily: row?.digest?.daily !== false,
       weekly: row?.digest?.weekly !== false,
@@ -172,6 +185,10 @@ export async function updateEmailCenterSettings(input = {}, actor = {}, requestM
   const before = row ? JSON.parse(JSON.stringify(row)) : null;
   row.enabled = input.enabled === true || input.enabled === 'true';
   row.dailyQuota = Math.max(1, Number(input.dailyQuota || row.dailyQuota || 100) || 100);
+  row.hold = {
+    mis: holdMinutes(input.hold?.mis ?? row.hold?.mis, HOLD_DEFAULTS.mis),
+    direct: holdMinutes(input.hold?.direct ?? row.hold?.direct, HOLD_DEFAULTS.direct),
+  };
   row.digest = {
     daily: input.digest?.daily !== false,
     weekly: input.digest?.weekly !== false,
@@ -386,6 +403,9 @@ export async function queueEmail({
   dedupeKey = '',
   priority = 'important',
   scheduledFor = null,
+  /** When it may leave. Left out, a client email sent by hand waits the time set in Settings. */
+  heldUntil = undefined,
+  inReplyTo = '',
   expiresAt = null,
   meta = {},
   actor = null,
@@ -402,7 +422,7 @@ export async function queueEmail({
     // Cleared emails still count: deleting a sent or waiting email must not make it go out again.
     const duplicate = await EmailDelivery.findOne({
       dedupeKey,
-      status: { $in: ['queued', 'sending', 'sent'] },
+      status: { $in: ['queued', 'sending', 'sent', 'cancelled'] },
     });
     if (duplicate) {
       return { queued: false, duplicate: true, deliveryId: duplicate._id };
@@ -412,6 +432,12 @@ export async function queueEmail({
   let rendered = { subject, html, text };
   if (templateCode) {
     rendered = await renderEmailTemplate(templateCode, payload);
+  }
+
+  let held = heldUntil || null;
+  if (heldUntil === undefined && HELD_RULES.includes(triggerCode)) {
+    const { hold } = await getEmailCenterSettings();
+    if (hold.direct) held = new Date(Date.now() + hold.direct * 60_000).toISOString();
   }
 
   const storedAttachments = await storeAttachments(attachments);
@@ -433,15 +459,17 @@ export async function queueEmail({
     payload: payload && typeof payload === 'object' ? payload : {},
     attempts: 0,
     maxAttempts: MAX_QUEUE_ATTEMPTS,
-    nextAttemptAt: scheduledFor || new Date().toISOString(),
+    nextAttemptAt: held || scheduledFor || new Date().toISOString(),
     scheduledFor: scheduledFor || null,
+    heldUntil: held,
+    inReplyTo: String(inReplyTo || ''),
     expiresAt: expiresAt || null,
     meta: meta && typeof meta === 'object' ? meta : {},
     createdBy: actor?._id || actor?.id || null,
     updatedBy: actor?._id || actor?.id || null,
   });
   ensureEmailQueuePump();
-  return { queued: true, deliveryId: row._id };
+  return { queued: true, deliveryId: row._id, heldUntil: held };
 }
 
 export async function countEmailsSentToday(now = new Date()) {
@@ -454,7 +482,7 @@ export async function countEmailsSentToday(now = new Date()) {
 }
 
 export async function sendNow({
-  to, cc = [], bcc = [], subject, html, text, replyTo, fromName = '', attachments = [],
+  to, cc = [], bcc = [], subject, html, text, replyTo, fromName = '', attachments = [], inReplyTo = '',
 } = {}) {
   if (!isEmailTransportConfigured()) {
     throw new Error('SMTP is not fully configured');
@@ -470,6 +498,7 @@ export async function sendNow({
     ...(cc?.length ? { cc } : {}),
     ...(bcc?.length ? { bcc } : {}),
     ...(files.length ? { attachments: files } : {}),
+    ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
     subject,
     html: designed,
     text,
@@ -612,6 +641,7 @@ async function sendDelivery(row) {
     fromName: row.fromName,
     replyTo: row.replyTo,
     attachments: await loadAttachments(row.attachments),
+    inReplyTo: row.inReplyTo,
     subject: row.subject,
     html: row.html,
     text: row.text,
@@ -709,13 +739,15 @@ export function ensureEmailQueuePump() {
 }
 
 export async function getEmailCenterOverview() {
-  const [settings, templates, triggers, queued, failed, sent, sentToday, recentFailures, recentQueue] = await Promise.all([
+  const [settings, templates, triggers, queued, held, failed, sent, cancelled, sentToday, recentFailures, recentQueue] = await Promise.all([
     getEmailCenterSettings(),
     listEmailTemplates(),
     listEmailTriggers(),
     EmailDelivery.countDocuments({ status: 'queued', isDeleted: false }),
+    EmailDelivery.countDocuments({ status: 'queued', isDeleted: false, heldUntil: { $gt: new Date().toISOString() } }),
     EmailDelivery.countDocuments({ status: 'failed', isDeleted: false }),
     EmailDelivery.countDocuments({ status: 'sent', isDeleted: false }),
+    EmailDelivery.countDocuments({ status: 'cancelled', isDeleted: false }),
     countEmailsSentToday(),
     EmailDelivery.find({ status: 'failed', isDeleted: false }).sort({ updatedAt: -1 }).limit(10),
     EmailDelivery.find({ isDeleted: false }).sort({ createdAt: -1 }).limit(20),
@@ -724,8 +756,10 @@ export async function getEmailCenterOverview() {
     settings,
     stats: {
       queued,
+      held,
       failed,
       sent,
+      cancelled,
       sentToday,
       transportConfigured: isEmailTransportConfigured(),
       pumpActive: Boolean(pumpTimer),
@@ -747,27 +781,17 @@ export async function listEmailDeliveries(query = {}) {
 }
 
 /**
- * Hides matching emails from Email Centre. An email that is being sent right now is never touched:
- * the check and the update are one database operation, so a sender cannot claim it in between.
+ * Changes matching emails, except one that is being sent right now: the check and the update are one
+ * database operation, so a sender cannot claim it in between. Returns how many changed.
  */
-async function softDeleteDeliveries(filter, { actorId, reason }) {
+async function updateUnclaimed(filter, fields) {
   const now = Date.now();
-  const nowIso = new Date(now).toISOString();
   const guarded = {
     ...filter,
     isDeleted: false,
     $or: [{ claimToken: null }, { claimedAt: { $lt: new Date(now - STALE_CLAIM_MS).toISOString() } }],
   };
-  const update = {
-    $set: {
-      isDeleted: true,
-      deletedAt: nowIso,
-      deletedBy: actorId,
-      deletionReason: reason,
-      updatedAt: nowIso,
-      updatedBy: actorId,
-    },
-  };
+  const update = { $set: { ...fields, updatedAt: new Date(now).toISOString() } };
   if (getPersistenceMode() === 'mongo') {
     const result = await getMongoDb()
       .collection(mongoCollectionName('email_deliveries'))
@@ -777,17 +801,44 @@ async function softDeleteDeliveries(filter, { actorId, reason }) {
   return (await EmailDelivery.updateMany(guarded, update)).modifiedCount;
 }
 
-/** Takes back emails that have not started sending yet. */
+/** Hides matching emails from Email Centre. */
+function softDeleteDeliveries(filter, { actorId, reason }) {
+  return updateUnclaimed(filter, {
+    isDeleted: true, deletedAt: new Date().toISOString(), deletedBy: actorId, deletionReason: reason, updatedBy: actorId,
+  });
+}
+
+/** Takes back emails that have not started sending yet. They stay in Activity as cancelled. Returns how many. */
 export async function cancelQueuedEmails(ids = [], { actor = null, reason = '' } = {}) {
   if (!ids.length) return 0;
-  return softDeleteDeliveries({ _id: { $in: ids }, status: 'queued' }, { actorId: actor?._id || actor?.id || null, reason });
+  const actorId = actor?._id || actor?.id || null;
+  return updateUnclaimed({ _id: { $in: ids }, status: 'queued' }, {
+    status: 'cancelled',
+    cancelledAt: new Date().toISOString(),
+    cancelledBy: actorId,
+    cancelReason: reason,
+    nextAttemptAt: NO_MORE_ATTEMPTS,
+    lastError: '',
+    updatedBy: actorId,
+  });
+}
+
+/** Lets emails on hold leave now. Returns how many. */
+export async function releaseHeldEmails(ids = [], { actor = null } = {}) {
+  if (!ids.length) return 0;
+  const nowIso = new Date().toISOString();
+  return updateUnclaimed({ _id: { $in: ids }, status: 'queued', heldUntil: { $gt: nowIso } }, {
+    heldUntil: null,
+    nextAttemptAt: nowIso,
+    updatedBy: actor?._id || actor?.id || null,
+  });
 }
 
 /** Clears every waiting, sent or failed email from Email Centre. */
 export async function clearEmailDeliveries({ status, reason = '', actor = null, requestMeta = {} } = {}) {
   const group = String(status || '').trim().toLowerCase();
   if (!CLEARABLE_STATUSES.includes(group)) {
-    throw new AppError('Choose waiting, sent or failed emails to clear', 400, 'INVALID_STATUS');
+    throw new AppError('Choose waiting, sent, failed or cancelled emails to clear', 400, 'INVALID_STATUS');
   }
   const actorId = actor?._id || actor?.id || null;
   const deleted = await softDeleteDeliveries({ status: group }, { actorId, reason });
@@ -966,6 +1017,7 @@ export async function composeDirectEmail({
     to: recipient,
     subject: cleanSubject,
     deliveryId: queued?.deliveryId || null,
+    heldUntil: queued?.heldUntil || null,
     queued: Boolean(queued?.queued),
     queue: queueResult
       ? {

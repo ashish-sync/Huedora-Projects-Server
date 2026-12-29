@@ -17,6 +17,8 @@ import { ClientMisRun, ClientMisSchedule } from './clientMis.model.js';
 import { createRun } from './clientMis.runs.js';
 import { latestSlot, nextSlot } from './clientMis.schedule.js';
 import { history, runClientMisTick, sendAgain, sendToClient, setStatus } from './clientMis.sender.js';
+import { cancelEmail, sendHeldNow } from '../emailCenter/emailRecall.js';
+import { correctMis, describeMisCorrection } from './clientMis.correction.js';
 import { createSchedule, deleteSchedule, getOptions, listSchedules, sendTest, updateSchedule } from './clientMis.service.js';
 
 /** Sunday, 10 January 2027: `india('09:30')` is 09:30 AM that day in India. */
@@ -124,8 +126,13 @@ for (const backend of Object.keys(backends)) {
   test(`[${backend}] sends once a day to each SPOC, with a BCC, only after its time`, async (t) => {
     const { tick, deliver, runs, mail, id, input, change } = await setup(t, backend);
     await change({ startsAfter: india('09:30', '2027-01-09').toISOString() });
-    await tick(india('08:59'));
-    assert.equal((await runs()).length, 0, 'nothing before 09:00');
+    await tick(india('08:44'));
+    assert.equal((await runs()).length, 0, 'nothing is made before 08:45');
+    await tick(india('08:45'));
+    const [early] = await runs();
+    assert.deepEqual(early.emails.map((email) => email.heldUntil), [india('09:00').toISOString(), india('09:00').toISOString()], 'made early, leaves on time');
+    while ((await processEmailQueue()).skipped) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(mail.sent.length, 0, 'nothing leaves while it is on hold');
 
     await Promise.all([tick(india('09:00')), tick(india('09:00'))]);
     await deliver();
@@ -161,7 +168,7 @@ for (const backend of Object.keys(backends)) {
     const { tick, deliver, runs, mail, id } = await setup(t, backend);
     await tick(india('09:00'));
     mail.error = 'Mailbox server is down';
-    await processEmailQueue();
+    await deliver();
     assert.match((await runs())[0].emails[0].error, /Trying again\. Mailbox server is down/);
     await tick(india('09:20'));
     await deliver();
@@ -211,6 +218,95 @@ for (const backend of Object.keys(backends)) {
     assert.equal(mail.sent.length, 0);
   });
 }
+
+const byAdmin = { actor: { _id: 'u1', email: 'admin@tylo.example' } };
+const emailTo = (address) => EmailDelivery.findOne({ to: [address], triggerCode: 'client-mis' });
+
+test('an MIS on hold can be stopped for one programme or all, or sent early', async (t) => {
+  const { tick, deliver, runs, mail } = await setup(t, 'mongo');
+  await User.create({ _id: 'u1', email: 'admin@tylo.example', isDeleted: false });
+  await tick(india('08:45'));
+  assert.equal((await Notification.find({ userId: 'u1' })).length, 1, 'whoever turned it on is told');
+  const bone = await EmailDelivery.findOne({ to: ['bone@acme.example'] });
+  await cancelEmail(bone, { reason: 'Wrong camps', ...byAdmin });
+  await sendHeldNow(await EmailDelivery.findOne({ to: ['heart@acme.example'] }), byAdmin);
+  await deliver();
+  assert.deepEqual(recipients(mail), ['heart@acme.example']);
+  await tick(india('09:01'));
+  const [run] = await runs();
+  assert.equal(run.status, 'partial');
+  assert.equal(run.emails[0].error, 'Cancelled before it was sent: Wrong camps');
+  await assert.rejects(cancelEmail(bone, { reason: 'Wrong camps', ...byAdmin }), /Too late/);
+
+  await tick(india('08:45', '2027-01-11'));
+  const next = (await EmailDelivery.find({ to: ['bone@acme.example'], status: 'queued' }))[0];
+  assert.equal((await cancelEmail(next, { reason: 'Wrong month', wholeMis: true, ...byAdmin })).cancelled, 2);
+  await deliver();
+  assert.equal(mail.sent.length, 1);
+});
+
+for (const backend of Object.keys(backends)) {
+  test(`[${backend}] a wrong MIS is replaced for the same dates, and people taken off it are told`, async (t) => {
+    const { tick, deliver, mail, runs, id } = await setup(t, backend);
+    await tick(india('09:00'));
+    await deliver();
+    await tick(india('09:01'));
+    mail.sent.length = 0;
+    const wrong = await emailTo('bone@acme.example');
+    const bone = await CampOpsClientMaster.findOne({ _id: 'p1' });
+    bone.spocEmail = 'new@acme.example';
+    await bone.save();
+
+    assert.deepEqual((await describeMisCorrection(wrong)).now, { key: (await runs())[0].emails[0].key, to: ['new@acme.example'], cc: [] });
+    const body = { mistake: 'content', reason: 'Wrong camp count' };
+    await assert.rejects(correctMis(req({ ...body, reason: 'x' }), wrong), /Give a reason/);
+    const result = await correctMis(req(body), wrong);
+    assert.equal(result.emails, 2);
+    assert.ok(result.heldUntil > new Date().toISOString(), 'a correction can be stopped too');
+    await deliver();
+    await tick(india('09:10'));
+    assert.deepEqual(recipients(mail), ['bone@acme.example', 'new@acme.example'], 'the other programme gets nothing');
+    const made = mail.sent.find((one) => String(one.to) === 'new@acme.example');
+    assert.equal(made.subject, 'Correction: Acme | Bone – BMD | Camp MIS | 01-01-2027 to 10-01-2027');
+    assert.match(made.html, /please ignore the MIS we sent on/);
+    assert.equal(made.inReplyTo, 'm');
+    assert.match(mail.sent.find((one) => String(one.to) === 'bone@acme.example').text, /had a mistake\. Please ignore it/);
+    assert.ok((await EmailDelivery.findOne({ _id: wrong._id })).correctedAt);
+    assert.equal((await runs())[0].kind, 'correction');
+    assert.equal(id.length > 0, true);
+  });
+}
+
+test('an MIS sent to the wrong person: they delete it, the right person gets it', async (t) => {
+  const { tick, deliver, mail } = await setup(t, 'mongo');
+  await tick(india('09:00'));
+  await deliver();
+  await tick(india('09:01'));
+  mail.sent.length = 0;
+  const wrong = await emailTo('bone@acme.example');
+  const body = { mistake: 'recipient', wrong: ['bone@acme.example'], resend: true, reason: 'Left the company' };
+  await assert.rejects(correctMis(req(body), wrong), /bone@acme\.example is still on this MIS/);
+  assert.equal(await EmailDelivery.countDocuments({ status: 'queued' }), 0, 'nothing was made');
+  await CampOpsClientMaster.updateOne({ _id: 'p1' }, { $set: { spocEmail: 'new@acme.example' } });
+  await correctMis(req(body), wrong);
+  await deliver();
+  assert.deepEqual(recipients(mail), ['bone@acme.example', 'new@acme.example']);
+  assert.match(mail.sent.find((one) => String(one.to) === 'bone@acme.example').text, /Please delete it and the attached file/);
+  assert.equal(mail.sent.find((one) => String(one.to) === 'new@acme.example').subject, 'Acme | Bone – BMD | Camp MIS | 01-01-2027 to 10-01-2027');
+});
+
+test('away from the live site a correction reaches only the admin', async (t) => {
+  const { tick, deliver, mail } = await setup(t, 'file', { live: false, settings: { programIds: ['p1'] } });
+  await tick(india('09:00'));
+  await deliver();
+  await tick(india('09:01'));
+  const [sent] = await EmailDelivery.find({ triggerCode: 'client-mis', status: 'sent' });
+  await CampOpsClientMaster.updateOne({ _id: 'p1' }, { $set: { spocEmail: 'new@acme.example' } });
+  await correctMis(req({ mistake: 'content', reason: 'Wrong count' }), sent);
+  await deliver();
+  assert.ok(mail.sent.length >= 3);
+  assert.ok(mail.sent.every((one) => String(one.to) === 'admin@tylo.example' && !one.cc && !one.bcc));
+});
 
 test('away from the live site nothing reaches a client', async (t) => {
   const { tick, deliver, mail, runs, id } = await setup(t, 'file', { live: false, settings: { extraTo: ['head@acme.example'], cc: ['boss@acme.example'] } });

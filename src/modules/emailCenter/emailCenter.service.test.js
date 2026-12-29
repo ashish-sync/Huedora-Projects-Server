@@ -349,7 +349,8 @@ test('composeDirectEmail queues contact mail through Email Centre', async () => 
   assert.equal(result.to, 'doctor@clinic.example');
   assert.equal(result.queued, true);
   assert.ok(result.deliveryId);
-  assert.equal(result.queue?.sent, 1);
+  assert.equal(result.queue?.sent, 0, 'it waits, so it can still be cancelled');
+  assert.ok(result.heldUntil > new Date().toISOString());
 
   const delivery = await EmailDelivery.findById(result.deliveryId);
   assert.equal(delivery.triggerCode, 'document-one-direct');

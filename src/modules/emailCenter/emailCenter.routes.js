@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { PERMISSIONS } from '../../config/constants.js';
-import { authenticate, requireAdmin, requirePermission } from '../../middleware/auth.js';
+import { authenticate, hasPermission, requireAdmin, requirePermission } from '../../middleware/auth.js';
 import { asyncHandler } from '../../utils/helpers.js';
 import { requireDeletionReason } from '../deletion/deletionRemark.js';
 import {
@@ -19,7 +19,9 @@ import {
   updateEmailTemplate,
   updateEmailTrigger,
 } from './emailCenter.service.js';
+import { cancelEmail, correctEmail, describeCorrection, findEmail, requireReason, sendHeldNow } from './emailRecall.js';
 import { withSamples } from './emailSamples.js';
+import { correctMis, describeMisCorrection, isMisEmail } from '../clientMis/clientMis.correction.js';
 
 const router = Router();
 const canManageEmailCenter = requirePermission(PERMISSIONS.ALL);
@@ -41,6 +43,24 @@ router.post(
       agreementId: req.body?.agreementId,
       source: req.body?.source,
       processNow: req.body?.processNow !== false,
+      actor: req.user,
+      requestMeta: requestMeta(req),
+    });
+    res.json({ data });
+  })
+);
+
+/** Admins can cancel any email; anyone else only one they sent, straight after sending it. */
+router.post(
+  '/deliveries/:id/cancel',
+  canComposeDirect,
+  asyncHandler(async (req, res) => {
+    const isAdmin = hasPermission(req, PERMISSIONS.ALL);
+    const row = await findEmail(req.params.id, { actor: req.user, ownOnly: !isAdmin });
+    const undo = req.body?.undo === true && String(row.createdBy) === String(req.user?._id);
+    const data = await cancelEmail(row, {
+      reason: undo ? 'Cancelled by the sender' : requireReason(req.body?.reason),
+      wholeMis: req.body?.wholeMis === true,
       actor: req.user,
       requestMeta: requestMeta(req),
     });
@@ -152,6 +172,40 @@ router.get(
   '/deliveries',
   asyncHandler(async (req, res) => {
     const data = await listEmailDeliveries(req.query || {});
+    res.json({ data });
+  })
+);
+
+router.post(
+  '/deliveries/:id/send-now',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const data = await sendHeldNow(await findEmail(req.params.id), {
+      wholeMis: req.body?.wholeMis === true,
+      actor: req.user,
+      requestMeta: requestMeta(req),
+    });
+    res.json({ data });
+  })
+);
+
+router.get(
+  '/deliveries/:id/correction',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const row = await findEmail(req.params.id);
+    res.json({ data: isMisEmail(row) ? await describeMisCorrection(row) : describeCorrection(row) });
+  })
+);
+
+router.post(
+  '/deliveries/:id/correct',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const row = await findEmail(req.params.id);
+    const data = isMisEmail(row)
+      ? await correctMis(req, row)
+      : await correctEmail(row, req.body || {}, { actor: req.user, requestMeta: requestMeta(req) });
     res.json({ data });
   })
 );

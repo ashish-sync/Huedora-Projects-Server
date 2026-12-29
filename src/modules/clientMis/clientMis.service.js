@@ -35,7 +35,7 @@ import {
   programmeName,
   programmesLabel,
 } from './clientMis.report.js';
-import { cancelWaiting, isLiveSite, runsOf } from './clientMis.runs.js';
+import { cancelWaiting, countWaiting, isLiveSite, runsOf } from './clientMis.runs.js';
 
 const MAX_RECIPIENTS = 20;
 /** Gets a blind copy of every MIS a client receives, so there is a record of what went out. Never of a test. */
@@ -196,6 +196,11 @@ function planEmails(schedule, programmes) {
   };
 }
 
+/** Who each email of the MIS goes to now, by its key. */
+export function recipientsNow({ settings, programmes }) {
+  return planEmails(settings, programmes).emails.map(({ key, to, cc }) => ({ key, to, cc }));
+}
+
 function describe(row, programmes, client) {
   const schedule = plain(row);
   const { emails, covered, withoutSpoc } = planEmails(schedule, programmes);
@@ -240,12 +245,12 @@ export async function listSchedules() {
 export async function getOptions() {
   const [clients, programmes] = await Promise.all([CampOpsClient.find({ isDeleted: false }), loadProgrammes()]);
   const identity = getSystemEmailIdentity();
-  const { enabled, dailyQuota } = await getEmailCenterSettings();
+  const { enabled, dailyQuota, hold } = await getEmailCenterSettings();
   return {
     /** Elsewhere than on the live site, every MIS goes to the admin and never to a client. */
     live: isLiveSite(),
     alertTo: ALERT_TO,
-    sending: { enabled, dailyQuota },
+    sending: { enabled, dailyQuota, hold },
     clients: clients
       .map((client) => ({
         _id: String(client._id),
@@ -330,7 +335,7 @@ export async function updateSchedule(req) {
     .filter((key) => row[key] == null || row[key].length === 0);
   await row.save({ clearKeys: emptied });
   await audit(req, 'UPDATE', row, { before, after: plain(row) });
-  return (await describeAll([row]))[0];
+  return { ...(await describeAll([row]))[0], stillWaiting: await countWaiting(row._id) };
 }
 
 export async function deleteSchedule(req) {

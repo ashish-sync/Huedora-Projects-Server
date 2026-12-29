@@ -60,11 +60,25 @@ function practiceNote({ to, cc }) {
   ].filter(Boolean).join(' ');
 }
 
+/** A scheduled MIS is made early and leaves on time; anything else waits from now. */
+function heldUntilFor(run, hold) {
+  const now = Date.now();
+  if (run.kind === 'scheduled' && hold.mis) {
+    const slot = Date.parse(run.slotAt);
+    return new Date(slot > now ? slot : now + hold.mis * MINUTE).toISOString();
+  }
+  return run.kind !== 'scheduled' && hold.direct ? inFuture(hold.direct * MINUTE) : null;
+}
+
+const after = (iso, ms) => new Date(Date.parse(iso || nowIso()) + ms).toISOString();
+
 /** Puts one email of a run in the queue and returns what the run remembers about it. */
-async function queueOne(run, settings, { key, to, cc, programmes, mis }) {
+async function queueOne(run, settings, { key, to, cc, programmes, mis }, heldUntil) {
   const entry = { key, to, cc, programmes: programmesLabel(programmes), campCount: mis.campCount, status: 'waiting', error: '' };
-  if (!mis.campCount && settings.whenEmpty === 'skip') return { ...entry, status: 'skipped' };
+  // A correction always goes out: the wrong one is already with the client.
+  if (!mis.campCount && settings.whenEmpty === 'skip' && !run.correctionOf) return { ...entry, status: 'skipped' };
   const practice = Boolean(run.practiceTo);
+  const subject = run.correctionNote ? `Correction: ${mis.subject}` : mis.subject;
   try {
     const { deliveryId, reason } = await queueEmail({
       triggerCode: 'client-mis',
@@ -73,13 +87,15 @@ async function queueOne(run, settings, { key, to, cc, programmes, mis }) {
       bcc: practice ? [] : [BCC],
       fromName: settings.fromName,
       replyTo: settings.replyTo,
-      subject: practice ? `[Practice] ${mis.subject}` : mis.subject,
+      subject: practice ? `[Practice] ${subject}` : subject,
       html: mis.html,
       text: mis.text,
       attachments: mis.attachments,
       dedupeKey: `client-mis:${run._id}:${key}`,
-      expiresAt: inFuture(EMAIL_EXPIRES_MS),
-      meta: { source: 'client-mis', runId: run._id },
+      heldUntil,
+      inReplyTo: run.inReplyTo,
+      expiresAt: after(heldUntil, EMAIL_EXPIRES_MS),
+      meta: { source: 'client-mis', runId: run._id, ...(run.correctionOf ? { correctionOf: run.correctionOf } : {}) },
     });
     if (reason === 'rule_off') throw invalid('Client MIS emails are turned off in Email Centre > Notification rules');
     return { ...entry, deliveryId: String(deliveryId) };
@@ -99,8 +115,12 @@ async function prepare(run) {
     return;
   }
   const checked = await checkSettings(plain(schedule));
-  const all = await buildAll(checked, { now: new Date(run.slotAt), noteFor: run.practiceTo ? practiceNote : undefined });
-  const emails = all.emails.filter((email) => email.to.length && (!run.onlyKey || email.key === run.onlyKey));
+  const noteFor = (email) => [run.correctionNote, run.practiceTo ? practiceNote(email) : ''].filter(Boolean).join(' ');
+  const all = await buildAll(checked, { now: new Date(run.slotAt), noteFor });
+  const emails = all.emails
+    .filter((email) => email.to.length && (!run.onlyKey || email.key === run.onlyKey))
+    .map((email) => withoutPeople(email, run.skipPeople || []))
+    .filter((email) => email.to.length);
   if (!emails.length) {
     throw invalid(run.onlyKey
       ? 'This programme no longer has anyone to send to'
@@ -109,14 +129,43 @@ async function prepare(run) {
   Object.assign(run, {
     periodLabel: all.periodLabel, campCount: all.campCount, unsentCamps: all.unsentCamps, withoutSpoc: all.withoutSpoc,
   });
+  const heldUntil = heldUntilFor(run, (await getEmailCenterSettings()).hold);
   for (const email of emails) {
     if (run.emails.some((entry) => entry.key === email.key)) continue;
-    run.emails = [...run.emails, await queueOne(run, checked.settings, email)];
+    run.emails = [...run.emails, await queueOne(run, checked.settings, email, heldUntil)];
     await run.save();
   }
   Object.assign(run, { status: 'sending', error: '' });
   await run.save({ clearKeys: ['error'] });
-  if (run.kind === 'scheduled') await reportUnsentCamps(run, schedule);
+  if (run.kind !== 'scheduled') return;
+  await reportUnsentCamps(run, schedule);
+  if (heldUntil > nowIso()) {
+    await tellWaiting(run, schedule, heldUntil).catch((error) => console.error('[client-mis] waiting alert failed:', reasonOf(error)));
+  }
+}
+
+/** Leaves out people who already have the right email. */
+function withoutPeople(email, skip) {
+  const left = (list) => list.filter((one) => !skip.includes(one));
+  const [to, cc] = [left(email.to), left(email.cc)];
+  return to.length ? { ...email, to, cc } : { ...email, to: cc, cc: [] };
+}
+
+/** Tells whoever turned it on that there is time to check it. */
+async function tellWaiting(run, schedule, heldUntil) {
+  const person = await User.findOne({ email: schedule.activatedByEmail, isDeleted: false });
+  const waiting = run.emails.filter((email) => email.status === 'waiting').length;
+  if (!person || !waiting) return;
+  await notifyEvent({
+    type: 'CLIENT_MIS_WAITING',
+    title: `Client MIS ready to check: ${run.clientName}`,
+    body: `${waiting} ${waiting === 1 ? 'email leaves' : 'emails leave'} at ${formatDateTime(heldUntil)}. To check or stop it, open Email Centre > Activity.`,
+    entityType: 'email_delivery',
+    entityId: run.emails.find((email) => email.deliveryId)?.deliveryId || null,
+    recipients: [String(person._id)],
+    includeWatchers: false,
+    group: false,
+  });
 }
 
 /** Camps that reach nobody are worth one alert, not one a day: again only when the list of programmes changes. */
@@ -151,8 +200,9 @@ async function prepareWithRetry(run) {
   }
 }
 
-async function startIfDue(schedule, now) {
-  const slot = latestSlot(schedule, now);
+/** Starts early by the time it is held, so it still leaves at its own time. */
+async function startIfDue(schedule, now, holdMs) {
+  const slot = latestSlot(schedule, new Date(now.getTime() + holdMs));
   if (!slot || !schedule.startsAfter || slot.at.toISOString() <= schedule.startsAfter) return;
   // One run per schedule and day, however often this is checked and whatever the time is changed to.
   const _id = `${schedule._id}:${slot.date}`;
@@ -251,7 +301,8 @@ export async function runClientMisTick({ now = new Date() } = {}) {
   ticking = true;
   try {
     const active = await ClientMisSchedule.find({ status: 'active', isDeleted: false });
-    await forEachSafely(active, 'starting', (schedule) => startIfDue(schedule, now));
+    const holdMs = (await getEmailCenterSettings()).hold.mis * MINUTE;
+    await forEachSafely(active, 'starting', (schedule) => startIfDue(schedule, now, holdMs));
     const preparing = (await ClientMisRun.find({ status: 'preparing' })).filter((run) => run.nextTryAt <= nowIso());
     await forEachSafely(preparing, 'preparing', prepareWithRetry);
     await forEachSafely(await withOutcomes(await ClientMisRun.find({ status: 'sending' })), 'closing', closeIfDone);
@@ -305,12 +356,13 @@ export async function setStatus(req) {
   return (await describeAll([row]))[0];
 }
 
-async function startNow(req, row, { kind, idPart, onlyKey = '' }) {
+/** `fields` are extra values for the run, such as what it corrects. */
+export async function startNow(req, row, { kind, idPart, onlyKey = '', fields = {} }) {
   await checkReady(row);
   const by = actorEmail(req);
   const latest = await runsOf(row._id);
   if (latest.some((run) => ['preparing', 'sending'].includes(run.status))) {
-    throw new AppError('This MIS is being sent right now. Check Sending history in a minute.', 409, 'MIS_SENDING');
+    throw new AppError('Some emails of this MIS are still waiting or being sent. Open Sending history to send or cancel them first.', 409, 'MIS_SENDING');
   }
   const at = nowIso();
   const _id = `${row._id}:${idPart}:${at.slice(0, 16)}`;
@@ -325,6 +377,7 @@ async function startNow(req, row, { kind, idPart, onlyKey = '' }) {
     nextTryAt: inFuture(PREPARE_STUCK_MS),
     startedByEmail: by,
     practiceTo: isLiveSite() ? '' : by,
+    ...fields,
   });
   if (!started) throw new AppError('This was sent less than a minute ago', 409, 'MIS_SENDING');
   const run = await ClientMisRun.findOne({ _id });
@@ -334,12 +387,13 @@ async function startNow(req, row, { kind, idPart, onlyKey = '' }) {
     await fail(run, error, { alert: false });
     throw error instanceof AppError ? error : new AppError(`The MIS was not sent: ${reasonOf(error)}`, 502, 'MIS_SEND_FAILED');
   }
-  await audit(req, kind === 'retry' ? 'SEND_AGAIN' : 'SEND_NOW', row, {
+  await audit(req, { retry: 'SEND_AGAIN', correction: 'CORRECT' }[kind] || 'SEND_NOW', row, {
     after: { emails: run.emails.length, campCount: run.campCount, practice: Boolean(run.practiceTo) },
   });
   processEmailQueue({ limit: 10 }).catch((error) => console.error('[client-mis] queue failed:', reasonOf(error)));
   return {
     emails: run.emails.filter((email) => email.status === 'waiting').length,
+    heldUntil: heldUntilFor(run, (await getEmailCenterSettings()).hold),
     practiceTo: run.practiceTo,
     periodLabel: run.periodLabel,
   };

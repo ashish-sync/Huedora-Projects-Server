@@ -160,6 +160,7 @@ export async function emailAgreementDocument({
     to: email,
     subject,
     deliveryId: queued?.deliveryId || null,
+    heldUntil: queued?.heldUntil || null,
     queued: Boolean(queued?.queued),
     actionUrl: actionUrl || null,
     queue: queueResult

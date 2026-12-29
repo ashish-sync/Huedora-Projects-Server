@@ -5,6 +5,8 @@ export const EmailCenterSettings = defineCollection('email_center_settings', {
   ...softDelete,
   enabled: false,
   dailyQuota: 100,
+  /** Minutes a client email waits, so a mistake can be stopped. 0 sends at once. */
+  hold: { mis: 15, direct: 2 },
   digest: {
     daily: true,
     weekly: true,
@@ -67,6 +69,17 @@ export const EmailDelivery = defineCollection('email_deliveries', {
   maxAttempts: 3,
   nextAttemptAt: null,
   scheduledFor: null,
+  /** Until then the email can still be cancelled or sent early. */
+  heldUntil: null,
+  cancelledAt: null,
+  cancelledBy: null,
+  cancelReason: '',
+  /** Message id of the email this one corrects, so mail apps can show them together. */
+  inReplyTo: '',
+  /** Set on a sent email once its correction was made. */
+  correctedAt: null,
+  correctedBy: null,
+  correctionReason: '',
   /** For a dated email, such as a client MIS: never sent after this time. Blank keeps trying. */
   expiresAt: null,
   sentAt: null,
