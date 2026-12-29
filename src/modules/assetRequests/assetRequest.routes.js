@@ -41,6 +41,7 @@ import {
   LogisticsCategory,
   LogisticsExpenseCategory,
   LogisticsExpenseSubCategory,
+  LogisticsInOutEntry,
   LogisticsProduct,
   LogisticsUom,
   LogisticsWarehouse,
@@ -437,6 +438,16 @@ function endpointSnapshot(prefix, body, contact, fallback = {}) {
 
 function hasEndpoint(snapshot, prefix) {
   return Boolean(snapshot[`${prefix}ContactId`] || snapshot[`${prefix}Name`]);
+}
+
+/** The AWB entered on Issue goes to the request's PODs that are waiting for one. */
+async function sendAwbToPods(request) {
+  const entries = await LogisticsInOutEntry.find({ assetRequestId: request._id, isDeleted: false });
+  for (const entry of entries) {
+    if (!entry.podBookedAt || entry.awbNumber) continue;
+    entry.awbNumber = request.awbNumber;
+    await entry.save();
+  }
 }
 
 function logisticsFlow(kind) {
@@ -2682,6 +2693,7 @@ router.post(
     if (row.requestType === 'REIMBURSEMENT') {
       await recordSourcePayment({ sourceType: 'reimbursement', before: {}, after: row, actor: req.user });
     }
+    if (isLogistics(row.requestType) && row.awbNumber) await sendAwbToPods(row);
 
     if (asset) {
       if (row.requestType === 'REPAIR' || row.requestType === 'MAINTENANCE') {
