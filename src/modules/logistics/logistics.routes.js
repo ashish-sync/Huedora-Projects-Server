@@ -3125,21 +3125,29 @@ async function prepareRequestFulfillment(inputBody) {
   };
 }
 
-async function finalizeRequestFulfillment(context) {
-  if (!context) return null;
+/** `contexts`: one per product line of the same request. They are fulfilled together or not at all. */
+async function finalizeRequestFulfillment(contexts) {
+  if (!contexts.length) return null;
   const request = await AssetRequest.findOne({
-    _id: context.requestId,
+    _id: contexts[0].requestId,
     isDeleted: false,
   });
   if (!request || request.status !== 'APPROVED') {
     throw new AppError('Request is no longer approved', 409, 'INVALID_STATUS');
   }
+  const byLine = new Map(contexts.map((context) => [String(context.lineId), context]));
+  const lineIds = [...byLine.keys()];
+  const pending = (request.fulfillmentPendingLineIds || []).map(String);
+  if (!lineIds.every((lineId) => pending.includes(lineId))) {
+    throw new AppError('Request status changed', 409, 'INVALID_STATUS');
+  }
   const fulfilledLineIds = [
-    ...new Set([...(request.fulfilledLineIds || []), context.lineId]),
+    ...new Set([...(request.fulfilledLineIds || []), ...contexts.map((context) => context.lineId)]),
   ];
   const lines = Array.isArray(request.logisticsProducts)
     ? request.logisticsProducts.map((item, index) => {
-      if (requestLineId(item, index) !== context.lineId) return item;
+      const context = byLine.get(String(requestLineId(item, index)));
+      if (!context) return item;
       return {
         ...item,
         packageStatus: context.packageStatus || item.packageStatus || '',
@@ -3155,29 +3163,27 @@ async function finalizeRequestFulfillment(context) {
       _id: request._id,
       isDeleted: false,
       status: 'APPROVED',
-      fulfillmentPendingLineIds: { $in: [context.lineId] },
+      fulfillmentPendingLineIds: { $in: lineIds },
     },
     {
       $set: {
         fulfilledLineIds,
         logisticsProducts: lines,
-        fulfillmentPendingLineIds: (request.fulfillmentPendingLineIds || []).filter(
-          (lineId) => String(lineId) !== String(context.lineId)
-        ),
+        fulfillmentPendingLineIds: pending.filter((lineId) => !byLine.has(lineId)),
       },
     }
   );
   if (!updated) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
-  const allProductLinesFulfilled = context.allLineIds.every((lineId) =>
+  const allProductLinesFulfilled = contexts[0].allLineIds.every((lineId) =>
     fulfilledLineIds.includes(lineId)
   );
   return {
     assetRequestId: request._id,
-    assetRequestLineId: context.lineId,
-    packageStatus: context.packageStatus || '',
+    assetRequestLineId: contexts[0].lineId,
+    packageStatus: contexts[0].packageStatus || '',
     fulfilledLineIds,
     fulfilledCount: fulfilledLineIds.length,
-    totalLines: context.totalLines,
+    totalLines: contexts[0].totalLines,
     allProductLinesFulfilled,
     canCompleteRequest: allProductLinesFulfilled,
     requestStatus: updated.status,
@@ -3185,10 +3191,11 @@ async function finalizeRequestFulfillment(context) {
   };
 }
 
-async function reserveRequestFulfillment(context) {
-  if (!context) return false;
+async function reserveRequestFulfillment(contexts) {
+  if (!contexts.length) return false;
+  const lineIds = contexts.map((context) => context.lineId);
   const request = await AssetRequest.findOne({
-    _id: context.requestId,
+    _id: contexts[0].requestId,
     isDeleted: false,
     status: 'APPROVED',
   });
@@ -3199,12 +3206,12 @@ async function reserveRequestFulfillment(context) {
       _id: request._id,
       isDeleted: false,
       status: 'APPROVED',
-      fulfilledLineIds: { $nin: [context.lineId] },
-      fulfillmentPendingLineIds: { $nin: [context.lineId] },
+      fulfilledLineIds: { $nin: lineIds },
+      fulfillmentPendingLineIds: { $nin: lineIds },
     },
     {
       $set: {
-        fulfillmentPendingLineIds: [...pending, context.lineId],
+        fulfillmentPendingLineIds: [...pending, ...lineIds],
       },
     }
   );
@@ -3218,23 +3225,38 @@ async function reserveRequestFulfillment(context) {
   return true;
 }
 
-async function releaseRequestFulfillmentReservation(context) {
-  if (!context) return;
+async function releaseRequestFulfillmentReservation(contexts) {
+  if (!contexts.length) return;
   const request = await AssetRequest.findOne({
-    _id: context.requestId,
+    _id: contexts[0].requestId,
     isDeleted: false,
   });
   if (!request) return;
+  const lineIds = new Set(contexts.map((context) => String(context.lineId)));
   await AssetRequest.findOneAndUpdate(
     { _id: request._id },
     {
       $set: {
         fulfillmentPendingLineIds: (request.fulfillmentPendingLineIds || []).filter(
-          (lineId) => String(lineId) !== String(context.lineId)
+          (lineId) => !lineIds.has(String(lineId))
         ),
       },
     }
   );
+}
+
+/** Puts the stock back and drops a transaction that could not be finished. */
+async function rollBackInOutEntry(row, actor) {
+  try {
+    await reverseInventoryUpdate(row, actor);
+  } catch {
+    /* best-effort stock reverse before dropping the txn */
+  }
+  try {
+    await LogisticsInOutEntry.deleteOne({ _id: row._id });
+  } catch {
+    /* best-effort rollback */
+  }
 }
 
 /** Dynamic Inventory Transaction CRUD */
@@ -3322,8 +3344,8 @@ router.post(
       });
       let reserved = false;
       try {
-        reserved = await reserveRequestFulfillment(prepared.context);
-        const fulfillment = await finalizeRequestFulfillment(prepared.context);
+        reserved = await reserveRequestFulfillment([prepared.context]);
+        const fulfillment = await finalizeRequestFulfillment([prepared.context]);
         await writeAudit({
           actorId: req.user._id,
           actorEmail: req.user.email,
@@ -3343,7 +3365,7 @@ router.post(
           meta: { packageStatus, inventorySkipped: true },
         });
       } catch (error) {
-        if (reserved) await releaseRequestFulfillmentReservation(prepared.context);
+        if (reserved) await releaseRequestFulfillmentReservation([prepared.context]);
         throw error;
       }
     }
@@ -3379,13 +3401,14 @@ router.post(
       body.uniqueKey = await allocateInOutTxnKey();
     }
 
+    const contexts = prepared.context ? [prepared.context] : [];
     let reserved = false;
     let row = null;
     try {
-      reserved = await reserveRequestFulfillment(prepared.context);
+      reserved = await reserveRequestFulfillment(contexts);
       row = await LogisticsInOutEntry.create(body);
       await applyInventoryUpdate(row, req.user);
-      const fulfillment = await finalizeRequestFulfillment(prepared.context);
+      const fulfillment = await finalizeRequestFulfillment(contexts);
 
       await writeAudit({
         actorId: req.user._id,
@@ -3400,23 +3423,149 @@ router.post(
 
       res.status(201).json({ data: withSignedLogisticsFiles(row), fulfillment });
     } catch (error) {
-      if (reserved) await releaseRequestFulfillmentReservation(prepared.context);
-      if (row?._id) {
-        try {
-          await reverseInventoryUpdate(row, req.user);
-        } catch {
-          /* best-effort stock reverse before dropping the txn */
-        }
-        try {
-          await LogisticsInOutEntry.deleteOne({ _id: row._id });
-        } catch {
-          /* best-effort rollback */
-        }
-      }
+      if (reserved) await releaseRequestFulfillmentReservation(contexts);
+      if (row?._id) await rollBackInOutEntry(row, req.user);
       throw error;
     }
   })
 );
+
+/**
+ * One package for several products of a request. Each product keeps its own transaction (batch, expiry
+ * and stock differ), but they share the parcel, courier and AWB, so they are one POD.
+ * Body: the shared shipment fields, `items` (one per request line) and, for courier, `awbNumber`.
+ */
+router.post(
+  '/in-out/package',
+  canWrite,
+  asyncHandler(async (req, res) => {
+    const { items, podRemark, ...shared } = req.body || {};
+    if (!shared.assetRequestId || !Array.isArray(items) || !items.length) {
+      throw new AppError('Choose a request and at least one product', 400, 'VALIDATION_ERROR');
+    }
+    const lineIds = items.map((item) => trimStr(item?.assetRequestLineId));
+    if (new Set(lineIds).size !== lineIds.length) {
+      throw new AppError('The same product line cannot be packed twice', 400, 'VALIDATION_ERROR');
+    }
+    const isNoStock = (item) => resolvePackageStatus(item.packageStatus) === 'No stock';
+    const bookPod =
+      resolveDeliveryMode(shared.deliveryMode) === 'Courier' && !items.every(isNoStock);
+    if (bookPod && !trimStr(shared.awbNumber)) {
+      throw new AppError('AWB number is required to book POD', 400, 'VALIDATION_ERROR');
+    }
+
+    // Check every product before anything is saved.
+    const contexts = [];
+    const bodies = [];
+    for (const item of items) {
+      const noStock = isNoStock(item);
+      const prepared = await prepareRequestFulfillment({
+        ...shared,
+        ...item,
+        ...(noStock ? { entryType: 'Outward' } : {}),
+      });
+      if (prepared.context) contexts.push(prepared.context);
+      if (noStock) continue;
+      const body = normalizeInOutBody(await enrichBodyFromProduct(prepared.body), null, req.user);
+      body.uniqueKey = '';
+      bodies.push(body);
+    }
+
+    const created = [];
+    let reserved = false;
+    let fulfillment = null;
+    try {
+      reserved = await reserveRequestFulfillment(contexts);
+      for (const body of bodies) {
+        body.uniqueKey = await allocateInOutTxnKey();
+        const row = await LogisticsInOutEntry.create(body);
+        created.push(row);
+        await applyInventoryUpdate(row, req.user);
+        if (bookPod) {
+          bookPodOnRow(row, { ...shared, courierType: body.courierType, remark: podRemark }, req.user);
+          await row.save();
+        }
+      }
+      fulfillment = await finalizeRequestFulfillment(contexts);
+    } catch (error) {
+      for (const row of created.reverse()) await rollBackInOutEntry(row, req.user);
+      if (reserved) await releaseRequestFulfillmentReservation(contexts);
+      throw error;
+    }
+
+    for (const row of created) {
+      await writeAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'LogisticsInOutEntry.CREATE',
+        entityType: 'LogisticsInOutEntry',
+        entityId: row._id,
+        after: row.toObject ? row.toObject() : row,
+        requestId: req.requestId,
+        source: 'UI',
+      });
+    }
+    for (const context of contexts.filter((c) => c.packageStatus === 'No stock')) {
+      await writeAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'LogisticsPackage.NO_STOCK',
+        entityType: 'AssetRequest',
+        entityId: context.requestId,
+        after: { assetRequestLineId: context.lineId, packageStatus: context.packageStatus },
+        requestId: req.requestId,
+      });
+    }
+    res.status(201).json({ data: created.map(withSignedLogisticsFiles), fulfillment });
+  })
+);
+
+/** Courier details and "POD Booked" on one transaction; the caller saves it. */
+function bookPodOnRow(row, details, actor) {
+  row.dispatchStatus = OUTWARD_POD_BOOKED_STATUS;
+  row.deliveryMode = 'Courier';
+  row.awbNumber = trimStr(details.awbNumber ?? row.awbNumber);
+  row.deliveryMarkedBy = actor?.email || actor?.fullName || '';
+  if (!trimStr(row.podBookedAt)) row.podBookedAt = new Date().toISOString();
+  for (const key of ['serviceType', 'courierType', 'applicableWeight', 'packageWeight']) {
+    if (trimStr(details[key])) row[key] = trimStr(details[key]);
+  }
+  if (details.transporterId) row.transporterId = details.transporterId;
+  const note = trimStr(details.remark || details.deliveryRemark);
+  if (note) row.remark = row.remark ? `${row.remark} | POD Booked: ${note}` : `POD Booked: ${note}`;
+}
+
+/** Products of one request sent under one AWB are one package, so one POD. */
+function podPackageKey(row) {
+  const awb = trimStr(row.awbNumber).toLowerCase();
+  return row.assetRequestId && awb ? `${row.assetRequestId}|${awb}` : String(row._id);
+}
+
+/** One row for the package: known by its first transaction, with the parcel details of its latest one. */
+function mergePodPackage(rows) {
+  if (rows.length === 1) return rows[0];
+  const inOrder = [...rows].sort((a, b) => String(a.uniqueKey || '').localeCompare(String(b.uniqueKey || ''), 'en', { numeric: true }));
+  const latest = [...inOrder].sort((a, b) => String(b.podBookedAt || '').localeCompare(String(a.podBookedAt || '')))[0];
+  const open = inOrder.find((row) => !OUTWARD_TERMINAL_DISPATCH_STATUSES.includes(trimStr(row.dispatchStatus)));
+  const state = open || latest;
+  const names = inOrder.map((row) => row.contentType || [row.productType, row.productName || row.itemName].filter(Boolean).join(' — '));
+  return {
+    ...latest,
+    _id: inOrder[0]._id,
+    uniqueKey: inOrder[0].uniqueKey,
+    dispatchStatus: state.dispatchStatus,
+    deliveryOutcome: state.deliveryOutcome,
+    closedAt: state.closedAt,
+    contentType: [...new Set(names.filter(Boolean))].join(', '),
+    packageItems: inOrder.map((row) => ({
+      _id: row._id,
+      uniqueKey: row.uniqueKey,
+      productName: row.productName || row.itemName || '',
+      productType: row.productType || '',
+      qty: row.qty,
+    })),
+  };
+}
 
 function podBookingStamp(row) {
   return (
@@ -3456,12 +3605,15 @@ async function listPodBookings({ dateFrom, dateTo, q }) {
     entryType: { $in: ['Outward', 'Return'] },
   });
   const words = searchWords(q).map((word) => word.toLowerCase());
-  return rows
-    .map((row) => {
-      const obj = row.toObject ? row.toObject() : { ...row };
-      const stamp = podBookingStamp(obj);
-      return { ...obj, podBookedAt: obj.podBookedAt || stamp };
-    })
+  const packages = new Map();
+  for (const row of rows) {
+    const obj = row.toObject ? row.toObject() : { ...row };
+    const key = podPackageKey(obj);
+    if (!packages.has(key)) packages.set(key, []);
+    packages.get(key).push({ ...obj, podBookedAt: obj.podBookedAt || podBookingStamp(obj) });
+  }
+  return [...packages.values()]
+    .map(mergePodPackage)
     .filter((row) => {
       if (!trimStr(row.awbNumber) && trimStr(row.dispatchStatus) !== OUTWARD_POD_BOOKED_STATUS) {
         return false;
@@ -3477,6 +3629,7 @@ async function listPodBookings({ dateFrom, dateTo, q }) {
         row.awbNumber,
         row.productName,
         row.itemName,
+        ...(row.packageItems || []).flatMap((item) => [item.uniqueKey, item.productName]),
         row.recipientName,
         row.employeeName,
         row.name,
@@ -3563,8 +3716,8 @@ function mapPodServiceTypeForExcel(raw) {
 
 /** DTDC booking sheet: DOCUMENT only when Product Category is Document; else NON DOCUMENT. */
 function mapPodCourierTypeForExcel(row) {
-  const productType = resolveProductType(row?.productType) || trimStr(row?.productType);
-  return productType === 'Document' ? 'DOCUMENT' : 'NON DOCUMENT';
+  const types = (row?.packageItems || [row]).map((item) => resolveProductType(item?.productType) || trimStr(item?.productType));
+  return types.every((type) => type === 'Document') ? 'DOCUMENT' : 'NON DOCUMENT';
 }
 
 router.get(
@@ -3729,20 +3882,27 @@ router.patch(
   '/in-out/:id/delivery',
   canWrite,
   asyncHandler(async (req, res) => {
-    const row = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
-    if (!row) throw new AppError('Transaction not found', 404);
-    if (String(row.entryType || '') !== 'Outward' && String(row.entryType || '') !== 'Return') {
+    const found = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
+    if (!found) throw new AppError('Transaction not found', 404);
+    if (String(found.entryType || '') !== 'Outward' && String(found.entryType || '') !== 'Return') {
       throw new AppError('Delivery status applies only to goods issue / recall transactions', 400, 'VALIDATION_ERROR');
     }
 
-    const current = trimStr(row.dispatchStatus) || OUTWARD_OPEN_DISPATCH_STATUS;
-    if (OUTWARD_TERMINAL_DISPATCH_STATUSES.includes(current)) {
+    // The rest of the parcel arrives or comes back with it.
+    const parcel = found.assetRequestId && trimStr(found.awbNumber)
+      ? (await LogisticsInOutEntry.find({ assetRequestId: found.assetRequestId, isDeleted: false }))
+        .filter((other) => String(other._id) !== String(found._id) && podPackageKey(other) === podPackageKey(found))
+      : [];
+    const isClosed = (entry) => OUTWARD_TERMINAL_DISPATCH_STATUSES.includes(trimStr(entry.dispatchStatus));
+    const [row, ...others] = [found, ...parcel].filter((entry) => !isClosed(entry));
+    if (!row) {
       throw new AppError(
-        `Dispatch is already ${current}. Status cannot be changed again.`,
+        `Dispatch is already ${trimStr(found.dispatchStatus)}. Status cannot be changed again.`,
         409,
         'DISPATCH_ALREADY_CLOSED'
       );
     }
+    const current = trimStr(row.dispatchStatus) || OUTWARD_OPEN_DISPATCH_STATUS;
 
     const outcome = trimStr(req.body.outcome ?? req.body.deliveryOutcome ?? req.body.dispatchStatus);
     const now = new Date().toISOString();
@@ -3765,34 +3925,7 @@ router.patch(
       if (!awb) {
         throw new AppError('AWB number is required to book POD', 400, 'VALIDATION_ERROR');
       }
-      row.dispatchStatus = OUTWARD_POD_BOOKED_STATUS;
-      row.deliveryMode = 'Courier';
-      row.awbNumber = awb;
-      row.deliveryMarkedBy = markedBy;
-      if (!trimStr(row.podBookedAt)) {
-        row.podBookedAt = now;
-      }
-      if (req.body.serviceType != null && trimStr(req.body.serviceType)) {
-        row.serviceType = trimStr(req.body.serviceType);
-      }
-      if (req.body.courierType != null && trimStr(req.body.courierType)) {
-        row.courierType = trimStr(req.body.courierType);
-      }
-      if (req.body.transporterId) {
-        row.transporterId = req.body.transporterId || null;
-      }
-      if (req.body.applicableWeight != null && trimStr(req.body.applicableWeight)) {
-        row.applicableWeight = trimStr(req.body.applicableWeight);
-      }
-      if (req.body.packageWeight != null && trimStr(req.body.packageWeight)) {
-        row.packageWeight = trimStr(req.body.packageWeight);
-      }
-      if (req.body.remark || req.body.deliveryRemark) {
-        const note = trimStr(req.body.remark || req.body.deliveryRemark);
-        row.remark = row.remark
-          ? `${row.remark} | POD Booked: ${note}`
-          : `POD Booked: ${note}`;
-      }
+      bookPodOnRow(row, { ...req.body, awbNumber: awb }, req.user);
       await row.save();
       await writeAudit({
         actorId: req.user._id,
@@ -3814,34 +3947,36 @@ router.patch(
       );
     }
 
-    row.dispatchStatus = outcome;
-    row.deliveryOutcome = outcome;
-    row.closedAt = now;
-    row.deliveryMarkedBy = markedBy;
-    if (outcome === 'Delivered') {
-      row.deliveredAt = trimStr(req.body.deliveredAt) || now;
-    } else if (req.body.deliveredAt) {
-      row.deliveredAt = trimStr(req.body.deliveredAt);
-    }
-    if (req.body.remark || req.body.deliveryRemark) {
-      const note = trimStr(req.body.remark || req.body.deliveryRemark);
-      row.remark = row.remark ? `${row.remark} | ${outcome}: ${note}` : `${outcome}: ${note}`;
-    }
-    if (req.body.awbNumber != null && trimStr(req.body.awbNumber)) {
-      row.awbNumber = trimStr(req.body.awbNumber);
-    }
-    await row.save();
+    for (const entry of [row, ...others]) {
+      entry.dispatchStatus = outcome;
+      entry.deliveryOutcome = outcome;
+      entry.closedAt = now;
+      entry.deliveryMarkedBy = markedBy;
+      if (outcome === 'Delivered') {
+        entry.deliveredAt = trimStr(req.body.deliveredAt) || now;
+      } else if (req.body.deliveredAt) {
+        entry.deliveredAt = trimStr(req.body.deliveredAt);
+      }
+      if (req.body.remark || req.body.deliveryRemark) {
+        const note = trimStr(req.body.remark || req.body.deliveryRemark);
+        entry.remark = entry.remark ? `${entry.remark} | ${outcome}: ${note}` : `${outcome}: ${note}`;
+      }
+      if (req.body.awbNumber != null && trimStr(req.body.awbNumber)) {
+        entry.awbNumber = trimStr(req.body.awbNumber);
+      }
+      await entry.save();
 
-    await writeAudit({
-      actorId: req.user._id,
-      actorEmail: req.user.email,
-      action: 'LogisticsInOutEntry.DELIVERY',
-      entityType: 'LogisticsInOutEntry',
-      entityId: row._id,
-      after: row.toObject ? row.toObject() : row,
-      requestId: req.requestId,
-      source: 'UI',
-    });
+      await writeAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'LogisticsInOutEntry.DELIVERY',
+        entityType: 'LogisticsInOutEntry',
+        entityId: entry._id,
+        after: entry.toObject ? entry.toObject() : entry,
+        requestId: req.requestId,
+        source: 'UI',
+      });
+    }
 
     res.json({ data: row });
   })
