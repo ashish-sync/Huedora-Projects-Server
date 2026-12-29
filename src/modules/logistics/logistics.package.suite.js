@@ -10,6 +10,7 @@ import { AssetRequest } from '../assetRequests/assetRequest.model.js';
 import { User } from '../users/user.model.js';
 import { LogisticsInOutEntry, LogisticsProduct, LogisticsStockItem, LogisticsWarehouse } from './logistics.model.js';
 import logisticsRoutes from './logistics.routes.js';
+import assetRequestRoutes from '../assetRequests/assetRequest.routes.js';
 
 /** One package for several products of a request: one POD, one delivery, separate stock. */
 export function runPackageSuite({ connect, close }) {
@@ -35,6 +36,7 @@ export function runPackageSuite({ connect, close }) {
     const app = express();
     app.use(express.json());
     app.use('/logistics', logisticsRoutes);
+    app.use('/asset-requests', assetRequestRoutes);
     app.use(errorHandler);
     server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -140,10 +142,36 @@ export function runPackageSuite({ connect, close }) {
     assert.equal(list[0].applicableWeight, '4');
   });
 
-  test('courier needs an AWB, hand delivery does not', async () => {
+  test('no AWB while preparing: one POD waits for it, and Issue in Request One fills it in', async () => {
+    await stockIn('B5');
+    const req = await request({ requestNumber: 'G-WAIT', transportMode: 'Courier' });
+    const other = await request();
+    assert.equal((await pack(req, 'B5', [[0]])).status, 201);
+    assert.equal((await pack(req, 'B5', [[1], [2]])).status, 201);
+    assert.equal((await pack(other, 'B5', [[0]], { recipientName: 'Someone Else' })).status, 201);
+    const mine = async () => (await pods('')).filter((p) => String(p.assetRequestId) === String(req._id));
+    let list = await mine();
+    assert.equal(list.length, 1, 'both parts wait as one POD');
+    assert.deepEqual([list[0].awbNumber || '', list[0].dispatchStatus, list[0].packageItems.length], ['', 'POD Booked', 3]);
+
+    const issue = (body) => fetch(`${base.replace('/logistics', '')}/asset-requests/${req._id}/process`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.equal((await issue({ issueNote: 'Sent', transportMode: 'Courier' })).status, 400, 'Issue still needs the AWB');
+    const done = await issue({ issueNote: 'Sent', transportMode: 'Courier', awbNumber: 'AWB-5' });
+    assert.equal(done.status, 200, await done.clone().text());
+    list = await mine();
+    assert.deepEqual([list.length, list[0].awbNumber, list[0].packageItems.length], [1, 'AWB-5', 3]);
+    assert.equal((await pods('AWB-5')).length, 1, 'another request is not touched');
+
+    const [waiting] = await LogisticsInOutEntry.find({ assetRequestId: other._id });
+    assert.equal((await call('PATCH', `/in-out/${waiting._id}/delivery`, { outcome: 'Delivered' })).status, 200);
+    assert.ok((await pods('')).some((p) => String(p._id) === String(waiting._id)), 'a delivered POD stays listed without an AWB');
+  });
+
+  test('hand delivery books no POD, and a line cannot be packed twice', async () => {
     await stockIn('B4');
     const req = await request();
-    assert.equal((await pack(req, 'B4', [[0]])).status, 400);
     assert.equal((await pack(req, 'B4', [[0], [0]], { awbNumber: 'A' })).status, 400);
     const res = await pack(req, 'B4', [[0], [1], [2]], { deliveryMode: 'Hand Delivery' });
     assert.equal(res.status, 201, JSON.stringify(res.body));

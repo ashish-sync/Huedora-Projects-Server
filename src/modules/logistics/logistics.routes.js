@@ -3433,7 +3433,8 @@ router.post(
 /**
  * One package for several products of a request. Each product keeps its own transaction (batch, expiry
  * and stock differ), but they share the parcel, courier and AWB, so they are one POD.
- * Body: the shared shipment fields, `items` (one per request line) and, for courier, `awbNumber`.
+ * Body: the shared shipment fields and `items` (one per request line). The courier gives the AWB later:
+ * it is entered when the request is issued in Request One, and reaches the POD from there.
  */
 router.post(
   '/in-out/package',
@@ -3450,9 +3451,6 @@ router.post(
     const isNoStock = (item) => resolvePackageStatus(item.packageStatus) === 'No stock';
     const bookPod =
       resolveDeliveryMode(shared.deliveryMode) === 'Courier' && !items.every(isNoStock);
-    if (bookPod && !trimStr(shared.awbNumber)) {
-      throw new AppError('AWB number is required to book POD', 400, 'VALIDATION_ERROR');
-    }
 
     // Check every product before anything is saved.
     const contexts = [];
@@ -3535,10 +3533,10 @@ function bookPodOnRow(row, details, actor) {
   if (note) row.remark = row.remark ? `${row.remark} | POD Booked: ${note}` : `POD Booked: ${note}`;
 }
 
-/** Products of one request sent under one AWB are one package, so one POD. */
+/** Products of one request sent under one AWB, or still waiting for it, are one package, so one POD. */
 function podPackageKey(row) {
   const awb = trimStr(row.awbNumber).toLowerCase();
-  return row.assetRequestId && awb ? `${row.assetRequestId}|${awb}` : String(row._id);
+  return row.assetRequestId && (awb || trimStr(row.podBookedAt)) ? `${row.assetRequestId}|${awb}` : String(row._id);
 }
 
 /** One row for the package: known by its first transaction, with the parcel details of its latest one. */
@@ -3615,7 +3613,7 @@ async function listPodBookings({ dateFrom, dateTo, q }) {
   return [...packages.values()]
     .map(mergePodPackage)
     .filter((row) => {
-      if (!trimStr(row.awbNumber) && trimStr(row.dispatchStatus) !== OUTWARD_POD_BOOKED_STATUS) {
+      if (!trimStr(row.awbNumber) && !trimStr(row.podBookedAt) && trimStr(row.dispatchStatus) !== OUTWARD_POD_BOOKED_STATUS) {
         return false;
       }
       const stamp = podBookingStamp(row);
@@ -3889,7 +3887,7 @@ router.patch(
     }
 
     // The rest of the parcel arrives or comes back with it.
-    const parcel = found.assetRequestId && trimStr(found.awbNumber)
+    const parcel = found.assetRequestId
       ? (await LogisticsInOutEntry.find({ assetRequestId: found.assetRequestId, isDeleted: false }))
         .filter((other) => String(other._id) !== String(found._id) && podPackageKey(other) === podPackageKey(found))
       : [];
