@@ -8,6 +8,7 @@ import { isDateFieldToken } from '../modules/templates/docxPlaceholders.js';
 const DUP_LOCK_ID = 'recompute_camp_duplicate_keys:v3';
 const TPL_LOCK_ID = 'refresh_doc_template_date_placeholders:v1';
 const CAMP_LOGIC_LOCK_ID = 'backfill_camp_business_logic:v1';
+const OVERTIME_LOCK_ID = 'correct_rounded_overtime:v1';
 
 function campCreatedMs(camp) {
   const t = Date.parse(camp?.createdAt || camp?.updatedAt || 0);
@@ -294,5 +295,55 @@ export async function maybeBackfillExistingCampBusinessLogicOnBoot() {
     dryRunEnv: 'BACKFILL_CAMP_BUSINESS_LOGIC_ON_BOOT_DRY_RUN',
     runner: backfillExistingCampBusinessLogic,
     logPrefix: 'camps-business-logic',
+  });
+}
+
+/**
+ * Overtime used to be charged on hours rounded to 2 decimals (2 h 13 min × 400 = 888,
+ * not 886.67). Corrects the amounts already saved, and nothing else on the camp.
+ * Left alone: amounts typed by hand, and camps whose payment is confirmed or paid.
+ * The corrected camps are kept on the job's record, with the amount before and after.
+ */
+export async function correctRoundedOvertime({ dryRun = false } = {}) {
+  const { CampOpsCamp } = await import('../modules/campOps/campOps.model.js');
+  const { computeLifecycleDerived } = await import('../modules/campOps/campOps.lifecycle.js');
+  const { isPaymentSettled, resolveClientMasterPricingForCamp } = await import(
+    '../modules/campOps/campOps.clientMasterPricing.js'
+  );
+
+  const camps = await CampOpsCamp.find({ isDeleted: false });
+  const pricingCache = new Map();
+  const corrected = [];
+  for (const camp of camps) {
+    if (!(Number(camp.overtimeRevenue) > 0) || isPaymentSettled(camp)) continue;
+    const key = [camp.clientId, camp.campaignType, camp.campaignName, camp.clientName].join('|');
+    if (!pricingCache.has(key)) {
+      pricingCache.set(key, await resolveClientMasterPricingForCamp(camp.clientId, {
+        campaignType: camp.campaignType,
+        campaignName: camp.campaignName,
+        clientName: camp.clientName,
+      }));
+    }
+    const derived = computeLifecycleDerived(camp, { pricing: pricingCache.get(key) });
+    const before = Number(camp.overtimeRevenue);
+    if (derived.overtimeRevenue === before) continue;
+    corrected.push({ campId: camp.campId, before, after: derived.overtimeRevenue });
+    if (dryRun) continue;
+    for (const field of ['extraHours', 'overtimeRevenue', 'totalRevenue', 'netContribution']) {
+      camp[field] = derived[field];
+    }
+    await camp.save();
+  }
+  return { dryRun: Boolean(dryRun), scanned: camps.length, updated: corrected.length, corrected };
+}
+
+export async function maybeCorrectRoundedOvertimeOnBoot() {
+  return runLockedJob({
+    lockId: OVERTIME_LOCK_ID,
+    job: 'correct_rounded_overtime',
+    flagEnv: 'CORRECT_ROUNDED_OVERTIME_ON_BOOT',
+    dryRunEnv: 'CORRECT_ROUNDED_OVERTIME_ON_BOOT_DRY_RUN',
+    runner: correctRoundedOvertime,
+    logPrefix: 'camps-overtime',
   });
 }

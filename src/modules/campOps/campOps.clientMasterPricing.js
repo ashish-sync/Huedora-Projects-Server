@@ -8,7 +8,7 @@
  *   Chargeable + Cancelled by Tylo/Client → cancelledCampUnit
  *
  * Overtime Revenue:
- *   max(0, Total Hours − Camp Duration) × OT Unit
+ *   (max(0, Total Hours − Camp Duration) in minutes ÷ 60) × OT Unit, rounded only at the end
  *
  * Travel Revenue:
  *   max(0, kmRoundTrip − minKms) × kmsUnit
@@ -69,43 +69,65 @@ export function formatHoursAsCampDuration(hours) {
 }
 
 /**
- * Extra Hours = Total Hours − Program Configuration Camp Duration.
+ * Overtime in whole minutes = Total Hours − Program Configuration Camp Duration.
+ * Hours are stored to 2 decimals (2 h 13 min = 2.22), which always leads back to
+ * the exact minute. Money is worked out from these minutes, never from those hours.
  * Never falls back to scheduled durationHours.
  */
-export function computeOvertimeHours(totalHours, {
-  campDuration = '',
-  durationHours: _durationHours = 0,
-  campDate: _campDate = null,
-} = {}) {
+export function computeOvertimeMinutes(totalHours, { campDuration = '' } = {}) {
+  const billedMinutes = Math.round(parseCampDurationToHours(campDuration) * 60);
+  const minutes = Math.round(num(totalHours, NaN) * 60);
+  if (!Number.isFinite(minutes) || billedMinutes <= 0) return 0;
+  return Math.max(0, minutes - billedMinutes);
+}
+
+/** Extra Hours to 2 decimals, for storing and showing only. */
+export function computeOvertimeHours(totalHours, options = {}) {
+  return Math.round((computeOvertimeMinutes(totalHours, options) / 60) * 100) / 100;
+}
+
+/** (minutes ÷ 60) × hourly rate, rounded once at the end. */
+export function overtimeCharge(minutes, hourlyRate) {
+  return roundMoney((minutes * num(hourlyRate)) / 60);
+}
+
+/** Overtime $ as it was worked out before: from hours already rounded to 2 decimals. */
+function roundedHoursCharge(totalHours, campDuration, otUnit) {
   const billedHours = parseCampDurationToHours(campDuration);
-  const hours = num(totalHours, NaN);
-  if (!Number.isFinite(hours) || billedHours <= 0) return 0;
-  return Math.max(0, Math.round((hours - billedHours) * 100) / 100);
+  if (billedHours <= 0) return 0;
+  return roundMoney(Math.max(0, Math.round((num(totalHours) - billedHours) * 100) / 100) * otUnit);
+}
+
+/** Payment confirmed or paid: the amounts on the camp are final. */
+export function isPaymentSettled(camp = {}) {
+  const key = (value) => trimStr(value).toLowerCase().replace(/\s+/g, '_');
+  return ['payment_confirmed', 'confirmed', 'validation_completed'].includes(key(camp.paymentSubmitStatus))
+    || ['paid', 'payment_completed', 'paid_in_full'].includes(key(camp.financePaymentStatus));
 }
 
 /**
- * True when overtime $ still matches the old Extra hours formula
- * (Total Hours − scheduled durationHours) × OT Unit. Those rows were stored
- * before Program Configuration camp duration drove Extra hours.
+ * True when the stored overtime $ is an old automatic amount, not one typed by hand:
+ * - (Total Hours − scheduled durationHours) × OT Unit, from before Program
+ *   Configuration camp duration drove Extra hours; or
+ * - the right hours, rounded to 2 decimals before multiplying. Camps whose payment
+ *   is confirmed or paid keep that amount.
  */
-export function looksLikeStaleScheduledOvertime(camp = {}, pricing = null) {
+export function looksLikeStaleOvertime(camp = {}, pricing = null) {
   const otUnit = num(pricing?.otUnit);
   if (!(otUnit > 0)) return false;
   const stored = num(camp.overtimeRevenue);
   if (!(stored > 0)) return false;
   const hours = num(camp.totalHours, NaN);
   if (!Number.isFinite(hours)) return false;
-  const staleHours = computeOvertimeHours(hours, {
-    campDuration: formatHoursAsCampDuration(camp.durationHours),
-    campDate: camp.campDate,
-  });
-  const billedHours = computeOvertimeHours(hours, {
-    campDuration: pricing.campDuration || camp.clientMasterCampDuration,
-    durationHours: camp.durationHours,
-    campDate: camp.campDate,
-  });
-  if (!(staleHours > 0) || staleHours === billedHours) return false;
-  return stored === roundMoney(staleHours * otUnit);
+  const campDuration = pricing.campDuration || camp.clientMasterCampDuration;
+  const scheduled = formatHoursAsCampDuration(camp.durationHours);
+  const minutes = computeOvertimeMinutes(hours, { campDuration });
+  if (stored === overtimeCharge(minutes, otUnit)) return false;
+  if (
+    computeOvertimeMinutes(hours, { campDuration: scheduled }) !== minutes
+    && stored === roundedHoursCharge(hours, scheduled, otUnit)
+  ) return true;
+  return !isPaymentSettled(camp) && stored === roundedHoursCharge(hours, campDuration, otUnit);
 }
 
 function normalizeExecutionStatus(executionStatus) {
@@ -268,12 +290,10 @@ export function computeCampRevenueFromPricing(camp = {}, pricing = null) {
     }
   }
 
-  const overtimeHours = computeOvertimeHours(camp.totalHours, {
+  const overtimeMinutes = computeOvertimeMinutes(camp.totalHours, {
     campDuration: pricing.campDuration || camp.clientMasterCampDuration,
-    durationHours: camp.durationHours,
-    campDate: camp.campDate,
   });
-  const overtimeRevenue = roundMoney(overtimeHours * num(pricing.otUnit));
+  const overtimeRevenue = overtimeCharge(overtimeMinutes, pricing.otUnit);
 
   const patientsScreened = num(
     camp.actualPatients != null && camp.actualPatients !== ''

@@ -12,7 +12,7 @@ import {
   computeOvertimeHours,
   isCampCancelledForRevenue,
   isCampChargeable,
-  looksLikeStaleScheduledOvertime,
+  looksLikeStaleOvertime,
   seedCampRevenueFromPricing,
 } from './campOps.clientMasterPricing.js';
 import { clearCampHcwAssignment } from './hcwAssignmentGap.js';
@@ -540,8 +540,6 @@ export function computeLifecycleDerived(camp = {}, { pricing = null } = {}) {
 
   const extraHours = computeOvertimeHours(totalHours, {
     campDuration: pricing?.campDuration || camp.clientMasterCampDuration,
-    durationHours: camp.durationHours,
-    campDate: camp.campDate,
   });
 
   const autoRevenue = pricing
@@ -553,7 +551,7 @@ export function computeLifecycleDerived(camp = {}, { pricing = null } = {}) {
   // is treated as stale auto data, not a manual override.
   const campRevenue = num(camp.campRevenue);
   const travelRevenue = num(camp.travelRevenue);
-  const overtimeRevenue = autoRevenue && looksLikeStaleScheduledOvertime(
+  const overtimeRevenue = autoRevenue && looksLikeStaleOvertime(
     { ...camp, totalHours },
     pricing,
   )

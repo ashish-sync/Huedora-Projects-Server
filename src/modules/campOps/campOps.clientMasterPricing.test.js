@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeCampRevenueFromPricing,
-  looksLikeStaleScheduledOvertime,
+  looksLikeStaleOvertime,
   resolveClientMasterPricingFromRecords,
   seedCampRevenueFromPricing,
 } from './campOps.clientMasterPricing.js';
@@ -209,7 +209,7 @@ test('stale overtime matches the old scheduled-slot Extra hours formula', () => 
     overtimeRevenue: 1200, // 3h × 400
     clientMasterCampDuration: '',
   };
-  assert.equal(looksLikeStaleScheduledOvertime(camp, pricing), true);
+  assert.equal(looksLikeStaleOvertime(camp, pricing), true);
   const derived = computeLifecycleDerived({
     ...camp,
     inTime: '09:00',
@@ -507,4 +507,33 @@ test('lifecyclePayloadFromBody preserves explicit total overrides and net contri
   assert.equal(next.totalPayout, 2500);
   assert.equal(next.totalRevenue, 4100);
   assert.equal(next.netContribution, 1600);
+});
+
+test('overtime is charged on exact minutes and rounded once', () => {
+  const charge = (inTime, outTime, extra = {}, rates = {}) => computeLifecycleDerived(
+    { inTime, outTime, durationHours: 4, chargeableStatus: 'Chargeable', executionStatus: 'Executed', ...extra },
+    { pricing: { ...pricing, ...rates } },
+  );
+  assert.equal(charge('09:00', '15:13').formulaOvertimeRevenue, 886.67); // 2 h 13 min × 400
+  assert.equal(charge('09:00', '13:20').formulaOvertimeRevenue, 133.33);
+  assert.equal(charge('09:00', '15:33', {}, { campDuration: '4:20' }).formulaOvertimeRevenue, 886.67);
+  assert.equal(charge('20:00', '02:13').formulaOvertimeRevenue, 886.67); // past midnight
+  for (let minutes = 0; minutes <= 480; minutes += 1) {
+    const end = 7 * 60 + 240 + minutes;
+    const out = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+    for (const otUnit of [150, 333, 400]) {
+      assert.equal(charge('07:00', out, {}, { otUnit }).formulaOvertimeRevenue, Math.round(((minutes * otUnit) / 60) * 100) / 100);
+    }
+  }
+});
+
+test('an amount saved with rounded hours is corrected, unless typed by hand or payment is confirmed', () => {
+  const saved = (extra) => computeLifecycleDerived(
+    { inTime: '09:00', outTime: '15:13', durationHours: 4, overtimeRevenue: 888, chargeableStatus: 'Chargeable', executionStatus: 'Executed', ...extra },
+    { pricing: pricing },
+  ).overtimeRevenue;
+  assert.equal(saved({}), 886.67);
+  assert.equal(saved({ overtimeRevenue: 900 }), 900);
+  assert.equal(saved({ paymentSubmitStatus: 'payment_confirmed' }), 888);
+  assert.equal(saved({ financePaymentStatus: 'paid' }), 888);
 });
