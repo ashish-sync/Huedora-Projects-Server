@@ -12,7 +12,9 @@ import {
   computeOvertimeHours,
   isCampCancelledForRevenue,
   isCampChargeable,
+  isPaymentSettled,
   looksLikeStaleOvertime,
+  overtimeAfterTimeChange,
   seedCampRevenueFromPricing,
 } from './campOps.clientMasterPricing.js';
 import { clearCampHcwAssignment } from './hcwAssignmentGap.js';
@@ -938,9 +940,12 @@ export function financePatchFromPaymentActionBody(body = {}, existing = null, { 
  * Apply current Camp One business rules to an existing or new camp document.
  * Idempotent. Does not rewrite campId. Does not overwrite non-zero manual
  * revenue/payout except stale Extra-hours overtime that still matches the
- * old scheduled-slot formula.
+ * old scheduled-slot formula, and overtime after the In or Out Time changed.
+ *
+ * `previous`: the camp as saved before this change. Without it, the hours stored on the camp are
+ * compared with its times, which finds times changed elsewhere (the HCW's form).
  */
-export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = null } = {}) {
+export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = null, previous = null } = {}) {
   if (!camp) return { camp, changed: false };
   const before = {
     extraHours: camp.extraHours,
@@ -964,6 +969,15 @@ export function applyCampBusinessLogic(camp, { pricing = null, payeeAmount = nul
   if (localTrim(camp.inTime)) {
     const clampedIn = resolveCapturedInTime(camp.inTime, camp.startTime, camp);
     if (clampedIn) camp.inTime = clampedIn;
+  }
+
+  const saved = previous || before;
+  const timesEdited = Boolean(previous) && (localTrim(previous.inTime) !== localTrim(camp.inTime) || localTrim(previous.outTime) !== localTrim(camp.outTime));
+  // An amount sent together with the new times was typed for them. A settled camp changes only when its times are edited.
+  if (num(camp.overtimeRevenue) === num(saved.overtimeRevenue) && (timesEdited || !isPaymentSettled(camp))) {
+    const { totalHours } = computeLifecycleDerived(camp, { pricing });
+    const next = overtimeAfterTimeChange(saved.totalHours, totalHours, pricing);
+    if (next != null) camp.overtimeRevenue = next;
   }
 
   const derived = computeLifecycleDerived(camp, { pricing });

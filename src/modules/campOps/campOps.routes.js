@@ -449,7 +449,7 @@ async function enrichCamp(camp) {
 }
 
 /** Extra hours, Client Master snapshot, empty revenue/payout seeds — same for new and existing camps. */
-async function applyCampBusinessLogicToDocument(camp, pricing) {
+async function applyCampBusinessLogicToDocument(camp, pricing, previous = null) {
   let payeeAmount = null;
   if (
     isCampExecutedForPayout(camp)
@@ -467,7 +467,7 @@ async function applyCampBusinessLogicToDocument(camp, pricing) {
       // Contact lookup is best-effort for Camp Payout defaults.
     }
   }
-  return applyCampBusinessLogic(camp, { pricing, payeeAmount });
+  return applyCampBusinessLogic(camp, { pricing, payeeAmount, previous });
 }
 
 /**
@@ -495,11 +495,12 @@ async function applyFinanceAmountsForPaymentAction(camp, body = {}) {
     campaignName: body?.campaignName ?? camp.campaignName,
     clientName: camp.clientName,
   });
+  const previous = camp.toObject ? camp.toObject() : { ...camp };
   const patch = financePatchFromPaymentActionBody(body, camp, { pricing });
   if (Object.keys(patch).length) {
     assignPreservingExisting(camp, patch);
   }
-  await applyCampBusinessLogicToDocument(camp, pricing);
+  await applyCampBusinessLogicToDocument(camp, pricing, previous);
 }
 
 /** Projection for list queries — exclude heavy blobs.
@@ -3199,7 +3200,7 @@ router.put(
       camp.lifecycleStage = 'financial';
     }
 
-    await applyCampBusinessLogicToDocument(camp, pricing);
+    await applyCampBusinessLogicToDocument(camp, pricing, before);
 
     // Need-basis device snapshot — no-op unless client/programme mapping is configured.
     try {
@@ -3296,7 +3297,7 @@ router.post(
     });
     const payload = lifecyclePayloadFromBody(req.body, camp, { pricing });
     assignPreservingExisting(camp, payload);
-    await applyCampBusinessLogicToDocument(camp, pricing);
+    await applyCampBusinessLogicToDocument(camp, pricing, before);
 
     const paymentSubmitStatus = normalizePaymentSubmitStatus(camp.paymentSubmitStatus);
     if (paymentSubmitStatus !== 'payment_confirmed') {

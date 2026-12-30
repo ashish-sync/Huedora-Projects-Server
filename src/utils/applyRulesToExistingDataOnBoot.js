@@ -9,6 +9,7 @@ const DUP_LOCK_ID = 'recompute_camp_duplicate_keys:v3';
 const TPL_LOCK_ID = 'refresh_doc_template_date_placeholders:v1';
 const CAMP_LOGIC_LOCK_ID = 'backfill_camp_business_logic:v1';
 const LOST_HCW_LOCK_ID = 'restore_lost_hcws:v1';
+const STUCK_OVERTIME_LOCK_ID = 'correct_stuck_overtime:v1';
 const OVERTIME_LOCK_ID = 'correct_rounded_overtime:v1';
 
 function campCreatedMs(camp) {
@@ -346,6 +347,19 @@ export async function maybeCorrectRoundedOvertimeOnBoot() {
     dryRunEnv: 'CORRECT_ROUNDED_OVERTIME_ON_BOOT_DRY_RUN',
     runner: correctRoundedOvertime,
     logPrefix: 'camps-overtime',
+  });
+}
+
+/** Overtime left on a camp's earlier times. */
+export async function maybeCorrectStuckOvertimeOnBoot() {
+  const { correctStuckOvertime } = await import('../modules/campOps/campStuckOvertime.js');
+  return runLockedJob({
+    lockId: STUCK_OVERTIME_LOCK_ID,
+    job: 'correct_stuck_overtime',
+    flagEnv: 'CORRECT_STUCK_OVERTIME_ON_BOOT',
+    dryRunEnv: 'CORRECT_STUCK_OVERTIME_ON_BOOT_DRY_RUN',
+    runner: correctStuckOvertime,
+    logPrefix: 'camps-overtime-times',
   });
 }
 

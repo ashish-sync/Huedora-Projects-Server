@@ -130,6 +130,27 @@ export function looksLikeStaleOvertime(camp = {}, pricing = null) {
   return !isPaymentSettled(camp) && stored === roundedHoursCharge(hours, campDuration, otUnit);
 }
 
+/**
+ * The overtime $ after the camp's hours changed, or null when it should stay: the hours are the
+ * same to the minute, there were none before, or the programme has no overtime rate or duration.
+ * The amount belongs to the times, so one typed for the old times is worked out again too.
+ */
+export function overtimeAfterTimeChange(previousHours, totalHours, pricing = null) {
+  const otUnit = num(pricing?.otUnit);
+  const minutes = (hours) => Math.round(num(hours) * 60);
+  if (!(otUnit > 0) || !(parseCampDurationToHours(pricing.campDuration) > 0)) return null;
+  if (!(minutes(previousHours) > 0) || !(minutes(totalHours) > 0) || minutes(previousHours) === minutes(totalHours)) return null;
+  return overtimeCharge(computeOvertimeMinutes(totalHours, pricing), otUnit);
+}
+
+/** The amount is exactly what these hours cost, by the calculation now or the one before it. */
+export function chargedForHours(amount, hours, pricing = {}) {
+  return [
+    overtimeCharge(computeOvertimeMinutes(hours, pricing), pricing.otUnit),
+    roundedHoursCharge(hours, pricing.campDuration, num(pricing.otUnit)),
+  ].includes(num(amount));
+}
+
 function normalizeExecutionStatus(executionStatus) {
   const value = trimStr(executionStatus);
   if (value === 'Rejected') return 'Refused';
