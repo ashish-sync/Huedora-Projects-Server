@@ -41,12 +41,19 @@ import {
   LogisticsCategory,
   LogisticsExpenseCategory,
   LogisticsExpenseSubCategory,
-  LogisticsInOutEntry,
   LogisticsProduct,
   LogisticsUom,
   LogisticsWarehouse,
 } from '../logistics/logistics.model.js';
 import { CampOpsCamp, CampOpsClient, CampOpsClientMaster } from '../campOps/campOps.model.js';
+import {
+  assertNothingOut,
+  assertReadyToIssue,
+  moveDeviceOnIssue,
+  packedEntries,
+  waitsForAwb,
+  withPackedRecalls,
+} from './goodsFulfilment.js';
 import {
   IN_OUT_PRODUCT_TYPES,
   IN_OUT_PRODUCT_TYPE_ALIASES,
@@ -442,9 +449,8 @@ function hasEndpoint(snapshot, prefix) {
 
 /** The AWB entered on Issue goes to the request's PODs that are waiting for one. */
 async function sendAwbToPods(request) {
-  const entries = await LogisticsInOutEntry.find({ assetRequestId: request._id, isDeleted: false });
-  for (const entry of entries) {
-    if (!entry.podBookedAt || entry.awbNumber) continue;
+  for (const entry of await packedEntries(request._id)) {
+    if (!waitsForAwb(entry)) continue;
     entry.awbNumber = request.awbNumber;
     await entry.save();
   }
@@ -1133,7 +1139,7 @@ router.get(
       ...(row.toObject?.() || row),
       viewerIsManager: team.has(String(row.requestorId?._id || row.requestorId)),
     }));
-    res.json(paginated(rows, total, page, limit));
+    res.json(paginated(await withPackedRecalls(rows), total, page, limit));
   })
 );
 
@@ -1597,7 +1603,8 @@ router.get(
     if (!(await canViewRequestAsync(req.user, req.permissions, row))) {
       throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
-    res.json({ data: row });
+    const [data] = await withPackedRecalls([row.toObject?.() || row]);
+    res.json({ data });
   })
 );
 
@@ -1868,6 +1875,21 @@ router.post(
             'VALIDATION_ERROR'
           );
         }
+      }
+    }
+
+    if (requestType === 'LOGISTICS') {
+      if (
+        logisticsFlow(details.logisticsKind) !== 'FRESH_DISPATCH' &&
+        logisticsEndpoints.fromContactId &&
+        String(logisticsEndpoints.fromContactId) === String(logisticsEndpoints.toContactId)
+      ) {
+        throw new AppError('Sender and Recipient must be different people', 400, 'VALIDATION_ERROR');
+      }
+      if (details.clientId) {
+        const client = await CampOpsClient.findOne({ _id: details.clientId, isDeleted: false });
+        if (!client) throw new AppError('Select a valid client', 400, 'VALIDATION_ERROR');
+        details.clientName = client.name || details.clientName;
       }
     }
 
@@ -2259,6 +2281,7 @@ router.post(
         'FULFILLMENT_IN_PROGRESS'
       );
     }
+    await assertNothingOut(current);
 
     const cancelledAt = new Date().toISOString();
     const cancellationReason =
@@ -2320,6 +2343,8 @@ async function softDeleteAssetRequest(req, res) {
     );
   }
 
+  await assertNothingOut(current);
+
   const before = current.toObject ? current.toObject() : { ...current };
 
   await revokePendingUploadInvites(current._id);
@@ -2367,24 +2392,9 @@ router.post(
       throw new AppError('Only APPROVED items can be completed', 400, 'INVALID_STATUS');
     }
 
-    if (isLogistics(row.requestType) && (row.logisticsProducts || []).length) {
-      const lineIds = requestProductLineIds(row);
-      const fulfilled = new Set(row.fulfilledLineIds || []);
-      const remainingLineIds = lineIds.filter((lineId) => !fulfilled.has(lineId));
-      if (remainingLineIds.length) {
-        throw new AppError(
-          'All goods issue product lines must be issued before completion',
-          409,
-          'FULFILLMENT_INCOMPLETE',
-          {
-            totalLines: lineIds.length,
-            fulfilledLineIds: [...fulfilled],
-            remainingLineIds,
-            allProductLinesFulfilled: false,
-          }
-        );
-      }
-    }
+    const packedLineIds = isLogistics(row.requestType) && (row.logisticsProducts || []).length
+      ? await assertReadyToIssue(row)
+      : null;
 
     const asset = row.assetId
       ? await Asset.findOne({ _id: row.assetId, isDeleted: false })
@@ -2445,6 +2455,7 @@ router.post(
           status: 'COMPLETED',
           completedAt,
           hiringProgress: 'FULFILLED',
+          ...(packedLineIds ? { fulfilledLineIds: packedLineIds } : {}),
           ...(row.requestType === 'REPAIR'
             ? { hiringUpdates: [...hiringUpdatesOf(row), repairedEntry(req.user, completedAt)] }
             : {}),
@@ -2459,72 +2470,7 @@ router.post(
         await endRequestRepair(row, req.user, { repaired: true });
       }
       if (isLogistics(row.requestType)) {
-        const before = {
-          contactId: contactIdOf(asset),
-          location: asset.location || null,
-          status: asset.status,
-          custody: asset.custody,
-        };
-        const flow = logisticsFlow(row.logisticsKind);
-        let patch;
-        if (flow === 'RECALL_PICKUP') {
-          patch = {
-            openMovementId: null,
-            contactId: null,
-            hcwId: null,
-            hcwBusinessId: null,
-            status: 'Warehouse',
-            custody: 'Tylo Office',
-            custodianName: '',
-            custodianContact: '',
-            custodianCity: '',
-            custodianState: '',
-            location: { type: 'Warehouse', name: 'Warehouse' },
-          };
-        } else {
-          const contact = row.toContactId
-            ? await Contact.findOne({ _id: row.toContactId, isDeleted: false })
-            : null;
-          patch = {
-            openMovementId: null,
-            contactId: row.toContactId || null,
-            hcwId: null,
-            hcwBusinessId: null,
-            status: 'Assigned',
-            custody: contact?.resourceType || row.toName || asset.custody,
-            custodianName: row.toName || contact?.name || '',
-            custodianContact:
-              row.toNumber || contact?.contact || contact?.mobile || '',
-            custodianCity: row.toCity || contact?.city || '',
-            custodianState: row.toState || contact?.state || '',
-            location: {
-              type: 'Field',
-              name: row.toName || contact?.name || '',
-              city: row.toCity || contact?.city || '',
-              state: row.toState || contact?.state || '',
-            },
-          };
-        }
-        const updatedAsset = await Asset.findOneAndUpdate(
-          { _id: asset._id },
-          { $set: patch }
-        );
-        await AssetEvent.create({
-          assetId: asset._id,
-          eventType: 'CUSTODY_CHANGE',
-          fromContactId: before.contactId,
-          toContactId: updatedAsset?.contactId || null,
-          fromLocation: before.location,
-          toLocation: updatedAsset?.location || null,
-          fromStatus: before.status,
-          toStatus: updatedAsset?.status || patch.status,
-          relatedEntityType: 'AssetRequest',
-          relatedEntityId: row._id,
-          actorId: req.user._id,
-          actorType: 'USER',
-          at: completedAt,
-          reason: `Completed ${row.requestNumber || row._id}`,
-        });
+        await moveDeviceOnIssue(row, asset, req.user, 'Completed');
       }
     }
 
@@ -2571,26 +2517,11 @@ router.post(
       throw new AppError('Only APPROVED items can be processed', 400, 'INVALID_STATUS');
     }
 
-    if (isLogistics(row.requestType) && (row.logisticsProducts || []).length) {
-      const lineIds = requestProductLineIds(row);
-      const fulfilled = new Set(row.fulfilledLineIds || []);
-      const remainingLineIds = lineIds.filter((lineId) => !fulfilled.has(lineId));
-      if (remainingLineIds.length) {
-        throw new AppError(
-          'All goods issue product lines must be issued before completion',
-          409,
-          'FULFILLMENT_INCOMPLETE',
-          {
-            totalLines: lineIds.length,
-            fulfilledLineIds: [...fulfilled],
-            remainingLineIds,
-            allProductLinesFulfilled: false,
-          }
-        );
-      }
-    }
 
     const outcome = buildProcessOutcome(row.requestType, req.body || {}, row);
+    const packedLineIds = isLogistics(row.requestType) && (row.logisticsProducts || []).length
+      ? await assertReadyToIssue(row, { awbNumber: outcome.patch.awbNumber })
+      : null;
 
     const asset = row.assetId
       ? await Asset.findOne({ _id: row.assetId, isDeleted: false })
@@ -2685,6 +2616,7 @@ router.post(
           completedAt,
           hiringProgress: 'FULFILLED',
           hiringUpdates: updates,
+          ...(packedLineIds ? { fulfilledLineIds: packedLineIds } : {}),
           ...outcome.patch,
         },
       }
@@ -2701,72 +2633,7 @@ router.post(
         await endRequestRepair(row, req.user, { repaired: true });
       }
       if (isLogistics(row.requestType)) {
-        const before = {
-          contactId: contactIdOf(asset),
-          location: asset.location || null,
-          status: asset.status,
-          custody: asset.custody,
-        };
-        const flow = logisticsFlow(row.logisticsKind);
-        let patch;
-        if (flow === 'RECALL_PICKUP') {
-          patch = {
-            openMovementId: null,
-            contactId: null,
-            hcwId: null,
-            hcwBusinessId: null,
-            status: 'Warehouse',
-            custody: 'Tylo Office',
-            custodianName: '',
-            custodianContact: '',
-            custodianCity: '',
-            custodianState: '',
-            location: { type: 'Warehouse', name: 'Warehouse' },
-          };
-        } else {
-          const contact = row.toContactId
-            ? await Contact.findOne({ _id: row.toContactId, isDeleted: false })
-            : null;
-          patch = {
-            openMovementId: null,
-            contactId: row.toContactId || null,
-            hcwId: null,
-            hcwBusinessId: null,
-            status: 'Assigned',
-            custody: contact?.resourceType || row.toName || asset.custody,
-            custodianName: row.toName || contact?.name || '',
-            custodianContact:
-              row.toNumber || contact?.contact || contact?.mobile || '',
-            custodianCity: row.toCity || contact?.city || '',
-            custodianState: row.toState || contact?.state || '',
-            location: {
-              type: 'Field',
-              name: row.toName || contact?.name || '',
-              city: row.toCity || contact?.city || '',
-              state: row.toState || contact?.state || '',
-            },
-          };
-        }
-        const updatedAsset = await Asset.findOneAndUpdate(
-          { _id: asset._id },
-          { $set: patch }
-        );
-        await AssetEvent.create({
-          assetId: asset._id,
-          eventType: 'CUSTODY_CHANGE',
-          fromContactId: before.contactId,
-          toContactId: updatedAsset?.contactId || null,
-          fromLocation: before.location,
-          toLocation: updatedAsset?.location || null,
-          fromStatus: before.status,
-          toStatus: updatedAsset?.status || patch.status,
-          relatedEntityType: 'AssetRequest',
-          relatedEntityId: row._id,
-          actorId: req.user._id,
-          actorType: 'USER',
-          at: completedAt,
-          reason: `${outcome.actionLabel} ${row.requestNumber || row._id}`,
-        });
+        await moveDeviceOnIssue(row, asset, req.user, outcome.actionLabel);
       }
     }
 

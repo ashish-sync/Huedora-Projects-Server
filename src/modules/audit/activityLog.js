@@ -189,6 +189,7 @@ const ACTION_TITLES = {
   'LogisticsInOutEntry.UPDATE': 'Updated a stock movement',
   'LogisticsInOutEntry.DISPATCH': 'Dispatched inventory',
   'LogisticsInOutEntry.REVERSE': 'Reversed a stock movement',
+  'LogisticsInOutEntry.RTO_RECEIVED': 'Received an RTO parcel back into stock',
   'REROUTER.CREATE': 'Created a URL redirect',
   'REROUTER.UPDATE': 'Updated a URL redirect',
   'REROUTER.ENABLE': 'Enabled a URL redirect',

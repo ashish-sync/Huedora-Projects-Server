@@ -364,6 +364,9 @@ export const LogisticsInOutEntry = defineCollection('logistics_in_out_entries', 
   deliveredAt: '',
   closedAt: '',
   deliveryMarkedBy: '',
+  /** RTO is the courier turning back; the stock returns when the parcel has reached Tylo. */
+  rtoReceivedAt: '',
+  rtoReceivedBy: '',
   /** When POD was booked (ISO) — drives PODs tab date filter */
   podBookedAt: '',
   /** Matches Request One Goods Issue kinds */

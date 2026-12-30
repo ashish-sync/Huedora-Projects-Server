@@ -22,6 +22,14 @@ import { escapeRegex } from '../../utils/escapeRegex.js';
 import { nextSequence } from '../../utils/counters.js';
 import { toSignedUploadUrl } from '../files/file.routes.js';
 import { AssetRequest } from '../assetRequests/assetRequest.model.js';
+import {
+  entryTypeForRequest,
+  lineIdOf as requestLineId,
+  moveDeviceAfterRto,
+  nothingPacked,
+  reopenRequestLines,
+  waitsForAwb,
+} from '../assetRequests/goodsFulfilment.js';
 import { idsEqual } from '../../utils/entityIds.js';
 import {
   LOCATION_LEVELS,
@@ -2986,15 +2994,10 @@ async function reapplyInventoryAfterEdit(row, before, actor) {
   }
 }
 
-function requestLineId(line, index) {
-  return line?.lineId || `legacy-line-${index + 1}`;
-}
-
 async function prepareRequestFulfillment(inputBody) {
   const assetRequestId = inputBody.assetRequestId || null;
-  if (!assetRequestId || resolveEntryType(inputBody.entryType) !== 'Outward') {
-    return { body: inputBody, context: null };
-  }
+  if (!assetRequestId) return { body: inputBody, context: null };
+  const packageStatus = resolvePackageStatus(inputBody.packageStatus);
 
   const request = await AssetRequest.findOne({
     _id: assetRequestId,
@@ -3008,6 +3011,14 @@ async function prepareRequestFulfillment(inputBody) {
       'Only APPROVED Logistics requests can be fulfilled',
       409,
       'INVALID_STATUS'
+    );
+  }
+  const entryType = entryTypeForRequest(request);
+  if (packageStatus !== 'No stock' && resolveEntryType(inputBody.entryType) !== entryType) {
+    throw new AppError(
+      `This request is for ${request.logisticsKind || 'Fresh Dispatch'}. Prepare it from the request.`,
+      400,
+      'VALIDATION_ERROR'
     );
   }
 
@@ -3040,7 +3051,10 @@ async function prepareRequestFulfillment(inputBody) {
     lineId = lineId || 'legacy-line-1';
   }
 
-  if ((request.fulfilledLineIds || []).includes(lineId)) {
+  // "No stock" moved nothing, so the product can be packed when stock arrives.
+  const reopen =
+    (request.fulfilledLineIds || []).includes(lineId) && trimStr(line?.packageStatus) === 'No stock';
+  if ((request.fulfilledLineIds || []).includes(lineId) && !reopen) {
     throw new AppError(
       'This request product line has already been prepared / dispatched',
       409,
@@ -3049,7 +3063,6 @@ async function prepareRequestFulfillment(inputBody) {
   }
   const duplicateFilter = {
     assetRequestId: request._id,
-    entryType: 'Outward',
     isDeleted: false,
   };
   if (lines.length) duplicateFilter.assetRequestLineId = lineId;
@@ -3062,7 +3075,6 @@ async function prepareRequestFulfillment(inputBody) {
     );
   }
 
-  const packageStatus = resolvePackageStatus(inputBody.packageStatus);
   if (!PACKAGE_STATUSES.includes(packageStatus)) {
     throw new AppError(
       `Package status must be one of: ${PACKAGE_STATUSES.join(', ')}`,
@@ -3095,6 +3107,10 @@ async function prepareRequestFulfillment(inputBody) {
       ...inputBody,
       assetRequestId: request._id,
       assetRequestLineId: lineId,
+      // The approved request is the approval for goods coming back close to expiry.
+      ...(entryType === 'Return'
+        ? { approvedBy: trimStr(inputBody.approvedBy) || `Request ${request.requestNumber || request._id}` }
+        : {}),
       packageStatus,
       packageNote: trimStr(inputBody.packageNote),
       dispatchStatus:
@@ -3114,6 +3130,7 @@ async function prepareRequestFulfillment(inputBody) {
     context: {
       requestId: request._id,
       lineId,
+      reopen,
       packageStatus,
       packageNote: trimStr(inputBody.packageNote),
       packedQty: qty,
@@ -3185,7 +3202,8 @@ async function finalizeRequestFulfillment(contexts) {
     fulfilledCount: fulfilledLineIds.length,
     totalLines: contexts[0].totalLines,
     allProductLinesFulfilled,
-    canCompleteRequest: allProductLinesFulfilled,
+    nothingPacked: nothingPacked(lines),
+    canCompleteRequest: allProductLinesFulfilled && !nothingPacked(lines),
     requestStatus: updated.status,
     completionRequired: allProductLinesFulfilled,
   };
@@ -3200,6 +3218,8 @@ async function reserveRequestFulfillment(contexts) {
     status: 'APPROVED',
   });
   if (!request) throw new AppError('Request is no longer approved', 409, 'INVALID_STATUS');
+  const reopen = contexts.filter((context) => context.reopen).map((context) => context.lineId);
+  if (reopen.length) await reopenRequestLines(request._id, reopen);
   const pending = request.fulfillmentPendingLineIds || [];
   const reserved = await AssetRequest.findOneAndUpdate(
     {
@@ -3554,6 +3574,7 @@ function mergePodPackage(rows) {
     dispatchStatus: state.dispatchStatus,
     deliveryOutcome: state.deliveryOutcome,
     closedAt: state.closedAt,
+    rtoReceivedAt: rows.every((row) => trimStr(row.rtoReceivedAt)) ? latest.rtoReceivedAt : '',
     contentType: [...new Set(names.filter(Boolean))].join(', '),
     packageItems: inOrder.map((row) => ({
       _id: row._id,
@@ -3831,7 +3852,10 @@ router.patch(
     }
 
     const filesMeta = attachmentsFromUpload(req, row);
-    const body = normalizeInOutBody({ ...req.body, ...filesMeta }, row, req.user);
+    // Delivered and RTO have their own action; an edit neither closes nor reopens a parcel.
+    const edits = { ...req.body };
+    for (const key of ['dispatchStatus', 'deliveryOutcome', 'deliveredAt', 'closedAt', 'deliveryMarkedBy', 'rtoReceivedAt']) delete edits[key];
+    const body = normalizeInOutBody({ ...edits, ...filesMeta }, row, req.user);
     const before = row.toObject ? row.toObject() : { ...row };
     const probe = { ...before };
     assignPreservingExisting(probe, body, { clearKeys: [] });
@@ -3876,9 +3900,93 @@ router.patch(
   })
 );
 
+/** Undoes the stock movement of these transactions, all of them or none. */
+async function undoStockMovements(entries, actor) {
+  const undone = [];
+  try {
+    for (const entry of entries) {
+      await reverseInventoryUpdate(entry, actor);
+      await entry.save({ clearKeys: ['inventoryAppliedAt'] });
+      undone.push(entry);
+    }
+  } catch (err) {
+    for (const entry of undone) {
+      if (!entry.inventoryReversedAt) continue;
+      entry.inventoryAppliedAt = '';
+      entry.inventoryReversedAt = '';
+      await entry.save({ clearKeys: INVENTORY_MARKER_KEYS });
+      await applyInventoryUpdate(entry, actor, { force: true });
+    }
+    throw err;
+  }
+}
+
+const parcelsInHand = new Set();
+
+/** Delivered, RTO and Received change stock, so a second click waits its turn: it is refused, not repeated. */
+const oneAtATime = asyncHandler(async (req, res, next) => {
+  const entry = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
+  if (!entry) throw new AppError('Transaction not found', 404);
+  const key = String(entry.assetRequestId || entry._id);
+  if (parcelsInHand.has(key)) {
+    throw new AppError('This parcel is being updated. Refresh and try again.', 409, 'PARCEL_BUSY');
+  }
+  parcelsInHand.add(key);
+  res.once('close', () => parcelsInHand.delete(key));
+  next();
+});
+
+/** The other products in the same parcel. */
+async function restOfParcel(found) {
+  if (!found.assetRequestId) return [];
+  const rows = await LogisticsInOutEntry.find({ assetRequestId: found.assetRequestId, isDeleted: false });
+  return rows.filter((other) => String(other._id) !== String(found._id) && podPackageKey(other) === podPackageKey(found));
+}
+
+/** An RTO parcel has reached Tylo: its products are in stock again. */
+router.patch(
+  '/in-out/:id/rto-received',
+  canWrite,
+  oneAtATime,
+  asyncHandler(async (req, res) => {
+    const found = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
+    if (trimStr(found.dispatchStatus) !== 'RTO') {
+      throw new AppError('Only a parcel marked RTO can be received back', 409, 'NOT_RTO');
+    }
+    if (resolveEntryType(found.entryType) !== 'Outward') {
+      throw new AppError('A recall goes back to the person it came from, not to Tylo', 409, 'RECALL_RTO');
+    }
+    const parcel = [found, ...(await restOfParcel(found))].filter(
+      (entry) => trimStr(entry.dispatchStatus) === 'RTO' && !trimStr(entry.rtoReceivedAt)
+    );
+    if (!parcel.length) throw new AppError('This parcel was already received', 409, 'ALREADY_RECEIVED');
+
+    await undoStockMovements(parcel, req.user);
+    const at = new Date().toISOString();
+    for (const entry of parcel) {
+      entry.rtoReceivedAt = at;
+      entry.rtoReceivedBy = req.user?.email || req.user?.fullName || '';
+      await entry.save();
+      await writeAudit({
+        actorId: req.user._id,
+        actorEmail: req.user.email,
+        action: 'LogisticsInOutEntry.RTO_RECEIVED',
+        entityType: 'LogisticsInOutEntry',
+        entityId: entry._id,
+        after: entry.toObject ? entry.toObject() : entry,
+        requestId: req.requestId,
+        source: 'UI',
+      });
+    }
+    const deviceMoved = await moveDeviceAfterRto(parcel, req.user);
+    res.json({ data: parcel.map(withSignedLogisticsFiles), meta: { deviceMoved } });
+  })
+);
+
 router.patch(
   '/in-out/:id/delivery',
   canWrite,
+  oneAtATime,
   asyncHandler(async (req, res) => {
     const found = await LogisticsInOutEntry.findOne({ _id: req.params.id, isDeleted: false });
     if (!found) throw new AppError('Transaction not found', 404);
@@ -3887,10 +3995,7 @@ router.patch(
     }
 
     // The rest of the parcel arrives or comes back with it.
-    const parcel = found.assetRequestId
-      ? (await LogisticsInOutEntry.find({ assetRequestId: found.assetRequestId, isDeleted: false }))
-        .filter((other) => String(other._id) !== String(found._id) && podPackageKey(other) === podPackageKey(found))
-      : [];
+    const parcel = await restOfParcel(found);
     const isClosed = (entry) => OUTWARD_TERMINAL_DISPATCH_STATUSES.includes(trimStr(entry.dispatchStatus));
     const [row, ...others] = [found, ...parcel].filter((entry) => !isClosed(entry));
     if (!row) {
@@ -3945,6 +4050,40 @@ router.patch(
       );
     }
 
+    if (waitsForAwb(row) && row.assetRequestId && !trimStr(req.body.awbNumber)) {
+      const request = await AssetRequest.findOne({ _id: row.assetRequestId, isDeleted: false });
+      if (request?.status === 'APPROVED') {
+        throw new AppError(
+          `This parcel has no AWB yet. Click Issue on ${request.requestNumber || 'the request'} in Request One first.`,
+          409,
+          'AWB_REQUIRED'
+        );
+      }
+    }
+    const deliveredAt = trimStr(req.body.deliveredAt);
+    if (deliveredAt) {
+      const at = new Date(deliveredAt).getTime();
+      // A date alone is read as UTC, which can be a few hours ahead of now in India.
+      if (!Number.isFinite(at) || at > Date.now() + 6 * 60 * 60 * 1000) {
+        throw new AppError('Delivery date must be a valid date, not in the future', 400, 'VALIDATION_ERROR');
+      }
+    }
+
+    // A recall that never reached Tylo was counted into stock when it was packed: take it out again.
+    const recallTurnedBack = outcome === 'RTO' && resolveEntryType(row.entryType) === 'Return';
+    if (recallTurnedBack) {
+      try {
+        await undoStockMovements([row, ...others], req.user);
+      } catch (err) {
+        if (err?.code !== 'INSUFFICIENT_STOCK') throw err;
+        throw new AppError(
+          'These recalled goods were counted into stock and some have already been issued. Correct the stock first, then mark RTO.',
+          409,
+          'INSUFFICIENT_STOCK'
+        );
+      }
+    }
+
     for (const entry of [row, ...others]) {
       entry.dispatchStatus = outcome;
       entry.deliveryOutcome = outcome;
@@ -3975,6 +4114,7 @@ router.patch(
         source: 'UI',
       });
     }
+    if (recallTurnedBack) await moveDeviceAfterRto([row, ...others], req.user);
 
     res.json({ data: row });
   })
@@ -3999,6 +4139,9 @@ const deleteInOutEntry = asyncHandler(async (req, res) => {
     action: 'LogisticsInOutEntry.DELETE',
     deletionReason,
   });
+  if (row.assetRequestId && row.assetRequestLineId) {
+    await reopenRequestLines(row.assetRequestId, [row.assetRequestLineId]);
+  }
   res.json({ data: { ok: true } });
 });
 
