@@ -4008,6 +4008,7 @@ router.get(
 /**
  * Fix old records — apply. Optional joinClientIds joins other copies of the same client
  * into this one (their records move here and the empty copy is archived): delete access needed.
+ * Optional mappings [{ key, programId }] connect groups of camps that match no programme.
  */
 router.post(
   '/clients/:id/fix-old-records',
@@ -4015,16 +4016,18 @@ router.post(
   asyncHandler(async (req, res) => {
     await assertClientIdAccess(req.user, req.params.id);
     const joinClientIds = Array.isArray(req.body?.joinClientIds) ? req.body.joinClientIds : [];
-    if (joinClientIds.length) {
-      const { userCanDeleteRecords } = await import('../../middleware/auth.js');
-      if (!userCanDeleteRecords(req.user, req.permissions)) {
-        throw new AppError('Only users who can archive records may join two copies of a client', 403, 'FORBIDDEN');
-      }
+    const mappings = Array.isArray(req.body?.mappings) ? req.body.mappings : [];
+    const { userCanDeleteRecords } = await import('../../middleware/auth.js');
+    const canMoveClients = userCanDeleteRecords(req.user, req.permissions);
+    if (joinClientIds.length && !canMoveClients) {
+      throw new AppError('Only users who can archive records may join two copies of a client', 403, 'FORBIDDEN');
     }
     const { repairClientRecords } = await import('./clientRepair.js');
     const summary = await repairClientRecords(req.params.id, {
       dryRun: false,
       joinClientIds,
+      mappings,
+      canMoveClients,
       req,
       actor: actor(req),
     });

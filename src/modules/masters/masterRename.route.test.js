@@ -17,6 +17,9 @@ import { Asset } from '../assets/asset.model.js';
 import { Agreement } from '../agreements/agreement.model.js';
 import { FinanceCommercialDocument, FinanceInvoice } from '../finance/finance.model.js';
 import { LogisticsInOutEntry, LogisticsProduct, LogisticsSupplier } from '../logistics/logistics.model.js';
+import { AuditLog } from '../audit/audit.model.js';
+import { buildCampDuplicateKey } from '../campOps/campDuplicate.js';
+import { looksSame } from '../campOps/campRemap.js';
 import campOpsRoutes from '../campOps/campOps.routes.js';
 import contactRoutes from '../contacts/contact.routes.js';
 import logisticsRoutes from '../logistics/logistics.routes.js';
@@ -207,6 +210,59 @@ test('Fix old records previews, then fixes name-only camps and joins a second co
 
   const after = (await call('GET', `/camp-ops/clients/${master.clientId}/fix-old-records`)).body.data;
   assert.equal(after.total, 0);
+});
+
+test('camps with misspelled or swapped names are connected to the corrected programme', async () => {
+  const master = await setUp('Zenith Co', 'ZTH', { programName: 'Cardio Care', camps: 1 });
+  await call('POST', '/camp-ops/client-masters', {
+    clientId: master.clientId, clientName: 'Zenith Co', clientCode: 'ZTH', programName: 'Nutrition', campName: 'ECG Screening', campType: 'HCW + Device',
+    campDuration: '4:00', healthcareWorker: ['Nurse'], requestTimeline: 'Minimum 18 working hours', executedCampUnit: 5000,
+  });
+  const camp = (campId, day, names) => CampOpsCamp.create({ campId, campDate: `2026-12-${day}`, startTime: '09:00', doctorName: 'Rao', isDeleted: false, clientInvoiceAmount: 5000, ...names });
+  const own = { clientId: master.clientId, clientName: 'Zenith Co' };
+  await camp('PRL-S1', 10, { ...own, campaignType: 'Cadrio Care', campaignName: 'ECG Screening' });
+  await camp('PRL-S2', 11, { ...own, campaignType: 'cadrio care', campaignName: 'ECG Screening' });
+  await camp('PRL-O1', 12, { clientName: 'Cardio Care', campaignType: 'ECG Screening', campaignName: 'Zentih Co' });
+  await camp('PRL-X1', 13, { ...own, campaignType: 'Wellness', campaignName: 'ECG Screening' });
+  await camp('ZZZ-1', 14, { clientName: 'Someone Else', campaignType: 'Cardio Care', campaignName: 'ECG Screening' });
+  // The same camp typed twice: connecting the second would make a duplicate.
+  await camp('PRL-D1', 15, { ...own, campaignType: 'Cardio Care', campaignName: 'ECG Screening', duplicateKey: buildCampDuplicateKey({ ...own, doctorName: 'Rao', campaignType: 'Cardio Care', campaignName: 'ECG Screening', campDate: '2026-12-15', startTime: '09:00' }) });
+  await camp('PRL-D2', 15, { ...own, campaignType: 'Cardio Caer', campaignName: 'ECG Screening' });
+
+  const route = `/camp-ops/clients/${master.clientId}/fix-old-records`;
+  const { groups, programs } = (await call('GET', route)).body.data.unmapped;
+  assert.equal(programs.length, 2);
+  const group = (campId) => groups.find((g) => g.campIds.includes(campId));
+  assert.deepEqual(group('PRL-S1').suggestion, { programId: String(master._id), reason: 'spelling' });
+  assert.equal(group('PRL-S1').count, 2);
+  assert.deepEqual(group('PRL-O1').suggestion, { programId: String(master._id), reason: 'order' });
+  assert.equal(group('PRL-X1').suggestion, null, 'an unknown division is left for a person');
+  assert.equal(group('ZZZ-1'), undefined, 'another company is never offered');
+  assert.equal(group('PRL-D1'), undefined);
+  assert.equal((await CampOpsCamp.findOne({ campId: 'PRL-S1' })).campaignType, 'Cadrio Care', 'preview changes nothing');
+
+  const stale = await call('POST', route, { mappings: [{ key: 'gone', programId: String(master._id) }] });
+  assert.equal(stale.status, 409);
+
+  const mappings = ['PRL-S1', 'PRL-O1', 'PRL-D2'].map((id) => ({ key: group(id).key, programId: String(master._id) }));
+  const done = (await call('POST', route, { mappings })).body.data;
+  assert.equal(done.remapped, 3);
+  assert.deepEqual(done.remapFailed.map((f) => f.campId), ['PRL-D2']);
+  for (const campId of ['PRL-S1', 'PRL-S2', 'PRL-O1']) {
+    const saved = await CampOpsCamp.findOne({ campId });
+    assert.deepEqual([saved.clientId, saved.clientName, saved.campaignType, saved.campaignName, saved.clientInvoiceAmount], [master.clientId, 'Zenith Co', 'Cardio Care', 'ECG Screening', 5000]);
+  }
+  assert.equal((await CampOpsCamp.findOne({ campId: 'PRL-X1' })).campaignType, 'Wellness');
+
+  // Corrected before renames reached camps: the old name is known only from the Activity Log.
+  await AuditLog.create({ action: 'camp_ops.client_master_update', entityId: String(master._id), before: { programName: 'Wellness', campName: 'ECG Screening' } });
+  const again = (await call('GET', route)).body.data.unmapped.groups.find((g) => g.campIds.includes('PRL-X1'));
+  assert.deepEqual(again.suggestion, { programId: String(master._id), reason: 'former' });
+});
+
+test('names count as the same only for real slips', () => {
+  for (const [a, b] of [['Parle Co', 'Parel Co'], ['Parle Co.', 'PARLE CO'], ['Care Cardio', 'Cardio Care']]) assert.ok(looksSame(a, b), `${a} = ${b}`);
+  for (const [a, b] of [['ECG', 'EEG'], ['Phase 1 Care', 'Phase 2 Care'], ['Sun Pharma', 'Zen Pharmacy']]) assert.ok(!looksSame(a, b), `${a} ≠ ${b}`);
 });
 
 test('contact rename asks first, then updates assigned camps and custodian copies', async () => {

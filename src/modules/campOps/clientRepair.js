@@ -8,6 +8,8 @@
  * 3. Camps whose division / method copy no longer matches their programme's spelling.
  * 4. Other copies of the same client (names equal ignoring capital letters / spaces), which
  *    can be joined into this one: their records move here and the empty copy is archived.
+ * 5. Camps that match no programme (misspelled, or names in the wrong fields): a person picks the
+ *    programme for each group (campRemap.js).
  *
  * Protected records (finance documents, payments, agreements, verifications, emails, audit)
  * are never moved or renamed.
@@ -22,6 +24,7 @@ import { normalizeCampName } from './campOps.constants.js';
 import { buildCampDuplicateKey } from './campDuplicate.js';
 import { buildClientMasterBusinessKeyFilter } from './clientMaster.businessKey.js';
 import { nameKey, runMasterRename } from '../masters/masterRename.js';
+import { applyCampRemap, describeUnmappedCamps, findUnmappedCamps, planCampRemap } from './campRemap.js';
 
 const trim = (value) => String(value ?? '').trim();
 const methodKey = (value) => nameKey(normalizeCampName(trim(value)) || value);
@@ -190,9 +193,9 @@ async function joinConflicts(moving, keep) {
 
 /**
  * Preview (dryRun) or apply the fix for one client.
- * @param {{ joinClientIds?: string[], dryRun?: boolean, req?, actor? }} options
+ * @param {{ joinClientIds?: string[], mappings?: { key, programId }[], canMoveClients?: boolean, dryRun?: boolean, req?, actor? }} options
  */
-export async function repairClientRecords(clientId, { joinClientIds = [], dryRun = true, req = null, actor = {} } = {}) {
+export async function repairClientRecords(clientId, { joinClientIds = [], mappings = [], canMoveClients = false, dryRun = true, req = null, actor = {} } = {}) {
   const client = await loadClientOrThrow(clientId);
   const copies = await findClientCopies(client);
   const copyIds = new Set(copies.map((c) => String(c._id)));
@@ -200,6 +203,10 @@ export async function repairClientRecords(clientId, { joinClientIds = [], dryRun
   if ((joinClientIds || []).length !== joining.length) {
     throw new AppError('Only another copy of this same client (same name ignoring capital letters and spaces) can be joined into it.', 400, 'VALIDATION_ERROR');
   }
+
+  // Camps matching no programme are read before anything below renames them.
+  const unmapped = await findUnmappedCamps(client, { user: req?.user || null });
+  const remapPlan = dryRun ? [] : planCampRemap(unmapped, mappings, { canMoveClients });
 
   // Joins first, so moved records are then aligned by the steps below.
   const joins = [];
@@ -254,6 +261,7 @@ export async function repairClientRecords(clientId, { joinClientIds = [], dryRun
     caseInsensitive: true,
   }, { dryRun });
   const divisions = await programDivisionFixes(client, { dryRun });
+  const remap = await applyCampRemap(client, remapPlan);
 
   const summary = {
     clientId: String(client._id),
@@ -261,11 +269,14 @@ export async function repairClientRecords(clientId, { joinClientIds = [], dryRun
     dryRun,
     nameFixes: { total: names.total, areas: names.areas },
     divisionFixes: { total: divisions.total },
+    unmapped: describeUnmappedCamps(unmapped),
+    remapped: remap.total,
+    remapFailed: remap.failed,
     copies: joins,
     joined: joins.filter((j) => j.joined).map((j) => j.name),
-    failed: [...names.failed, ...divisions.failed].length,
+    failed: [...names.failed, ...divisions.failed, ...remap.failed].length,
     skippedNames: [],
-    total: names.total + divisions.total + joins.filter((j) => j.joined).reduce((n, j) => n + j.total, 0),
+    total: names.total + divisions.total + remap.total + joins.filter((j) => j.joined).reduce((n, j) => n + j.total, 0),
   };
 
   if (!dryRun) {
@@ -280,6 +291,7 @@ export async function repairClientRecords(clientId, { joinClientIds = [], dryRun
         linkedRecordsUpdated: summary.total,
         nameFixes: names.counts,
         divisionFixes: divisions.total,
+        campsRemapped: remap.moved,
         joined: joins.filter((j) => j.joined).map((j) => ({ clientId: j.clientId, name: j.name, moved: j.total })),
         failed: summary.failed,
       },

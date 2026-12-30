@@ -67,7 +67,7 @@ function withCampDuplicateKey(doc, patch) {
 }
 
 /** Never let a correction make two live camps share one duplicate key. */
-async function campDuplicateConflicts(updates) {
+export async function campDuplicateConflicts(updates) {
   const changing = updates.filter((u) => u.set.duplicateKey && !u.doc.isDeleted);
   if (!changing.length) return [];
   const blocked = [];
