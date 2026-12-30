@@ -9,6 +9,7 @@ import {
 import { maybeRestoreLostHcwsOnBoot } from '../../utils/applyRulesToExistingDataOnBoot.js';
 import { writeAudit } from '../../utils/audit.js';
 import { restoreLostHcws } from './campHcwRestore.js';
+import { listCampRepairs } from './campRepairs.js';
 import { dueCampOneMessages } from './campOneMessages.js';
 import { addDays } from './campMessageLayout.js';
 import { istTodayIso } from './istTime.js';
@@ -89,4 +90,17 @@ test('existing camps get back the HCW they lost, once, and only when it is safe'
   assert.deepEqual(dueCampOneMessages(rows['C-7'], at), []);
 
   assert.equal(await maybeRestoreLostHcwsOnBoot(), null, 'never runs twice');
+
+  // The admin list: what was done, what was left and why, with the camp as it is now.
+  const { jobs, rows: listed } = await listCampRepairs({ systemRole: 'Super Admin' });
+  assert.equal(jobs.hcw.status, 'completed');
+  assert.equal(jobs.overtime.status, 'not_run');
+  const line = (campId) => listed.find((row) => row.campId === campId);
+  assert.equal(listed.length, 6);
+  assert.deepEqual([line('C-1').result, line('C-1').cause, line('C-1').hcwName], ['repaired', 'moved', 'Ravi Kumar']);
+  assert.deepEqual([line('C-2').result, line('C-2').reason, line('C-2').hcwName], ['left', 'clashes with camp C-1', '']);
+  assert.equal(line('C-7').cause, 'cancelled');
+  // An Admin sees only the camps of their own team's programmes.
+  await saveCollection('camp_ops_client_masters', [{ _id: id(70), clientId: id(71), programName: 'Cardio', campName: 'ECG', assignedUserEmails: ['asha@tylo.local'], isDeleted: false }], { allowDestructiveSync: true });
+  assert.deepEqual((await listCampRepairs({ _id: id(5), systemRole: 'Admin', email: 'other@tylo.local' })).rows, []);
 });

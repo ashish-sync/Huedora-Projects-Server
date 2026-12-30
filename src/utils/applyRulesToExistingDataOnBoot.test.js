@@ -181,4 +181,10 @@ test('saved camps charged on rounded hours are corrected once, by themselves', a
   assert.equal(rows.paid.overtimeRevenue, 888);
 
   assert.equal(await maybeCorrectRoundedOvertimeOnBoot(), null); // never runs twice
+
+  const { listCampRepairs } = await import('../modules/campOps/campRepairs.js');
+  const { rows: listed } = await listCampRepairs({ systemRole: 'Super Admin' });
+  assert.deepEqual(listed.map(({ campId, result, before, after }) => [campId, result, before, after]), [
+    ['confirmed', 'left', 888, 886.67], ['paid', 'left', 888, 886.67], ['open', 'repaired', 888, 886.67],
+  ]);
 });

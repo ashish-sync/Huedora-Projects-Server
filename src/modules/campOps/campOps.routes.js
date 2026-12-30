@@ -2092,6 +2092,17 @@ router.post(
   }),
 );
 
+/** What the one-time repairs changed and left, for the admin's own camps. */
+router.get(
+  '/camps/repairs',
+  requireCampAdmin,
+  asyncHandler(async (req, res) => {
+    const { listCampRepairs } = await import('./campRepairs.js');
+    res.set('Cache-Control', 'no-store');
+    res.json({ data: await listCampRepairs(req.user) });
+  }),
+);
+
 router.get(
   '/camps/recovery/inventory',
   requireCampRecover,
