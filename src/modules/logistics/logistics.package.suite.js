@@ -165,7 +165,9 @@ export function runPackageSuite({ connect, close }) {
     assert.equal((await pods('AWB-5')).length, 1, 'another request is not touched');
 
     const [waiting] = await LogisticsInOutEntry.find({ assetRequestId: other._id });
-    assert.equal((await call('PATCH', `/in-out/${waiting._id}/delivery`, { outcome: 'Delivered' })).status, 200);
+    assert.equal((await call('PATCH', `/in-out/${waiting._id}/delivery`, { outcome: 'Delivered' })).status, 409, 'Issue comes first');
+    await AssetRequest.findOneAndUpdate({ _id: other._id }, { $set: { status: 'COMPLETED' } });
+    assert.equal((await call('PATCH', `/in-out/${waiting._id}/delivery`, { outcome: 'Delivered' })).status, 200, 'an older one closed without AWB is not stuck');
     assert.ok((await pods('')).some((p) => String(p._id) === String(waiting._id)), 'a delivered POD stays listed without an AWB');
   });
 

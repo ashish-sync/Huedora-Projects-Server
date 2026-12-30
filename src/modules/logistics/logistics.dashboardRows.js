@@ -10,6 +10,7 @@ export const DASHBOARD_ROW_FIELDS = [
   'fromCity', 'warehouseCity', 'sourceCity', 'fromState', 'warehouseState', 'sourceState',
   'warehouseId', 'sourceWarehouseId',
   'trackingType', 'trackingKind', 'expiryApplicable', 'expiryDate', 'expDate',
+  'inventoryReversedAt',
 ];
 
 const PROJECTION = Object.fromEntries(DASHBOARD_ROW_FIELDS.map((field) => [field, 1]));
@@ -27,5 +28,6 @@ export async function loadDashboardRows() {
     count: false,
   });
   // Sorted here: sorting the whole collection in MongoDB can hit its sort memory limit.
-  return data.sort((a, b) => createdTime(b) - createdTime(a));
+  // A parcel that came back is in the warehouse again, not issued.
+  return data.filter((row) => !row.inventoryReversedAt).sort((a, b) => createdTime(b) - createdTime(a));
 }
