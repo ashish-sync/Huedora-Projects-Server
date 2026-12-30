@@ -366,6 +366,7 @@ import {
   resolveExecutionInviteExpiresAt,
   revokeExecutionInvites,
 } from './campExecute.service.js';
+import { reopenActivityForm } from './campFormReopen.js';
 import { staffConsentSummary, staffPatientList, staffStopYearlyConsent } from './campConsent.service.js';
 import { patientExport } from './campPatientExport.js';
 import { doctorConsentExport, doctorConsentList } from './campDoctorConsents.js';
@@ -2663,6 +2664,22 @@ router.post(
         executorFormStatus: camp.executorFormStatus || '',
       },
     });
+  }),
+);
+
+/** Unlock an Activity Form the HCW already submitted, with a reason. */
+router.post(
+  '/camps/:id/execution-form/reopen',
+  canRequest,
+  asyncHandler(async (req, res) => {
+    const camp = await loadCampForUser(req, req.params.id);
+    if (!canEditLifecycleStage(camp, 'execution', { isAdmin: isCampAdmin(req) })) {
+      throw new AppError('The Activity Form of this camp cannot be reopened', 400, 'VALIDATION_ERROR');
+    }
+    const before = camp.toObject();
+    const { sameLink } = await reopenActivityForm(camp, { reason: req.body?.reason, actor: actor(req) });
+    await audit(req, 'camp_ops.execution_form_reopen', 'camp_ops_camp', camp._id, before, camp.toObject());
+    res.json({ data: { camp: await enrichCamp(camp), sameLink } });
   }),
 );
 

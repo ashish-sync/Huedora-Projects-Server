@@ -115,6 +115,8 @@ export const CampOpsCamp = defineCollection('camp_ops_camps', {
   /** Secure-link executor form: draft | submitted (staff still Mark Complete separately). */
   executorFormStatus: '',
   executorSubmittedAt: null,
+  /** Each time staff unlocked a submitted form: [{ at, byId, byEmail, reason, submittedAt }]. See campFormReopen.js. */
+  executorFormReopens: [],
   executorGps: {
     latitude: null,
     longitude: null,

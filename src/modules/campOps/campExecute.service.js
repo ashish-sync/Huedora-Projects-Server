@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypt
 import { AppError } from '../../utils/helpers.js';
 import { env } from '../../config/env.js';
 import { formatWeekdayDate } from '../../utils/dateFormat.js';
+import { istTodayIso } from './istTime.js';
 import { primaryClientOrigin } from '../../config/corsOrigins.js';
 import { assignPreservingExisting } from '../../store/dataIntegrity.js';
 import {
@@ -141,6 +142,38 @@ function formatCampDateLabel(isoDate) {
   return formatWeekdayDate(raw) || raw;
 }
 
+const listOf = (value) => (Array.isArray(value) ? value : []);
+const lastReopen = (camp) => listOf(camp?.executorFormReopens).at(-1) || null;
+const selfiesReceived = (camp, type) => listOf(camp?.selfieReceipts).filter((entry) => entry.type === type);
+
+/** The camp's current HCW was assigned after this moment. */
+export function assignedAfter(camp, at) {
+  const open = listOf(camp?.hcwAssignmentHistory).find((entry) => !entry.endedAt);
+  return Boolean(open?.assignedAt && at && String(open.assignedAt) > String(at));
+}
+
+/** A link shared before another HCW took over a camp whose form was reopened: only the current HCW may fill it in. */
+const isEarlierWorkersLink = (invite, camp) => Boolean(lastReopen(camp)) && assignedAfter(camp, invite.createdAt);
+
+/** Staff completed or cancelled the camp while its reopened form was still open: nothing may change it any more. */
+const isClosedAfterReopen = (camp) => Boolean(lastReopen(camp))
+  && (camp.lifecycleStage === 'financial' || ['executed', 'cancelled', 'rejected'].includes(String(camp.status || '')));
+
+/**
+ * On a reopened form, a selfie taken again keeps the time of the first one. Otherwise a photo retaken hours later
+ * would make the HCW look late, or add overtime. A first photo sent before the camp date does not count.
+ */
+function keepsSelfieTime(camp, type) {
+  const time = type === 'out' ? camp?.outTime : camp?.inTime;
+  const reopen = lastReopen(camp);
+  if (!reopen || !String(time || '').trim()) return false;
+  return selfiesReceived(camp, type).some(({ receivedAt }) => receivedAt && String(receivedAt) <= String(reopen.at)
+    && istTodayIso(new Date(receivedAt)) >= String(camp.campDate || '').slice(0, 10));
+}
+
+/** On a reopened form staff may add the photo for an HCW who has left the clinic; then no location is asked. */
+const isStaffSelfie = (camp, type) => Boolean(lastReopen(camp)) && selfiesReceived(camp, type).at(-1)?.source === 'staff';
+
 function docsByType(docs = []) {
   const list = Array.isArray(docs) ? docs : [];
   const has = (type) => list.some((d) => normalizeExecutionDocType(d?.docType) === type);
@@ -157,12 +190,16 @@ export function publicExecutionContext(invite, camp, mappedConsumables = []) {
   const required = docsByType(docs);
   const locked = invite.status === 'SUBMITTED'
     || String(camp.executorFormStatus || '') === 'submitted';
+  const closed = !locked && isClosedAfterReopen(camp);
   return {
     invite: {
       status: invite.status,
       expiresAt: resolveExecutionInviteExpiresAt(camp)?.toISOString() || invite.expiresAt,
       submittedAt: invite.submittedAt || camp.executorSubmittedAt || null,
-      locked,
+      locked: locked || closed,
+      closed,
+      /** Shown to the HCW, so they know what to correct. */
+      reopenReason: locked || closed ? '' : lastReopen(camp)?.reason || '',
     },
     camp: {
       campId: camp.campId,
@@ -280,6 +317,11 @@ export async function resolveExecutionInvite(rawToken) {
     throw new AppError('This execution link is no longer active', 410, 'LINK_REVOKED');
   }
 
+  if (invite.status === 'PENDING' && isEarlierWorkersLink(invite, camp)) {
+    await revokeInvite(invite, 'replaced');
+    throw new AppError(LINK_REPLACED_MESSAGE, 410, 'LINK_REPLACED');
+  }
+
   return { invite, camp };
 }
 
@@ -305,6 +347,9 @@ export async function assertInviteEditable(invite, camp) {
   if (invite.status === 'SUBMITTED' || String(camp.executorFormStatus || '') === 'submitted') {
     throw new AppError('Execution form already submitted', 409, 'LINK_SUBMITTED');
   }
+  if (isClosedAfterReopen(camp)) {
+    throw new AppError('Your coordinator has already closed this camp, so the form cannot be changed.', 409, 'CAMP_CLOSED');
+  }
   if (invite.status !== 'PENDING') {
     throw new AppError('This execution link is no longer active', 410, 'LINK_REVOKED');
   }
@@ -318,25 +363,25 @@ export { resolveCapturedInTime } from './campOps.helpers.js';
 /** In Time on the Activity Form follows GPS selfie capture; floored at camp start. */
 export function applyGpsCaptureInTime(camp, inTime) {
   const clock = resolveCapturedInTime(inTime, camp?.startTime, camp);
-  if (!clock || !camp) return camp;
+  if (!clock || !camp || keepsSelfieTime(camp, 'in')) return camp;
   camp.inTime = clock;
   return camp;
 }
 
 export function applyGpsCaptureOutTime(camp, outTime) {
   const clock = normalizeTimeOfDay(outTime);
-  if (!clock || !camp) return camp;
+  if (!clock || !camp || keepsSelfieTime(camp, 'out')) return camp;
   camp.outTime = clock;
   return camp;
 }
 
 export function applyExecutorDraft(camp, body = {}) {
   const patch = {};
-  if (body.inTime !== undefined) {
+  if (body.inTime !== undefined && !keepsSelfieTime(camp, 'in')) {
     const resolved = resolveCapturedInTime(body.inTime, camp?.startTime, camp);
     patch.inTime = resolved || String(body.inTime || '').trim();
   }
-  if (body.outTime !== undefined) patch.outTime = String(body.outTime || '').trim();
+  if (body.outTime !== undefined && !keepsSelfieTime(camp, 'out')) patch.outTime = String(body.outTime || '').trim();
   if (body.patientsScreened !== undefined || body.actualPatients !== undefined || body.patientsCount !== undefined) {
     const raw = body.patientsScreened ?? body.actualPatients ?? body.patientsCount;
     const n = Number(raw);
@@ -395,9 +440,9 @@ export function executorSubmitBlockers(camp, mappedConsumables = []) {
     }
     return '';
   }
-  const inGpsBlocker = gpsLocationBlocker(camp.executorGps || {}, 'selfie');
+  const inGpsBlocker = isStaffSelfie(camp, 'in') ? '' : gpsLocationBlocker(camp.executorGps || {}, 'selfie');
   if (inGpsBlocker) blockers.push(inGpsBlocker);
-  if (types.gps_selfie_out) {
+  if (types.gps_selfie_out && !isStaffSelfie(camp, 'out')) {
     const outGpsBlocker = gpsLocationBlocker(camp.executorGpsOut || {}, 'out selfie');
     if (outGpsBlocker) blockers.push(outGpsBlocker);
   }
@@ -448,7 +493,9 @@ export async function createOrRefreshExecutionInvite(camp, actor = {}) {
     campRefId: camp._id,
     status: 'PENDING',
   });
-  if (existing) {
+  if (existing && isEarlierWorkersLink(existing, camp)) {
+    await revokeInvite(existing, 'replaced');
+  } else if (existing) {
     // Re-copy hands back the SAME live link so links already shared keep working.
     const existingToken = unsealExecutionToken(existing.tokenSealed);
     if (existingToken && hashExecutionToken(existingToken) === existing.tokenHash) {
