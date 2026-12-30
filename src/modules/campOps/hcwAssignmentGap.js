@@ -40,6 +40,17 @@ export function clearCampHcwAssignment(camp = {}) {
   camp.hcwGapOverrideAcknowledgedAt = null;
 }
 
+/**
+ * End the assignment on a cancelled camp but keep who it was, for payouts, reports and scores.
+ * The worker is free at once: a cancelled camp never counts as theirs (isActiveHcwAssignedCamp).
+ */
+export function endCampHcwAssignment(camp = {}) {
+  camp.assignmentDecision = 'refuse';
+  camp.hcwGapOverridePendingApproval = false;
+  camp.hcwGapOverrideAcknowledgedAt = null;
+  if (!trimStr(camp.hcwContactId) && !trimStr(camp.hcwName)) camp.assignmentStatus = 'Unassigned';
+}
+
 function scheduleBounds(camp = {}) {
   const schedule = resolveCampSchedule({
     startTime: camp.startTime,

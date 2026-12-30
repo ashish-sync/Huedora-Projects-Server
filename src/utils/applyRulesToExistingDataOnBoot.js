@@ -8,6 +8,7 @@ import { isDateFieldToken } from '../modules/templates/docxPlaceholders.js';
 const DUP_LOCK_ID = 'recompute_camp_duplicate_keys:v3';
 const TPL_LOCK_ID = 'refresh_doc_template_date_placeholders:v1';
 const CAMP_LOGIC_LOCK_ID = 'backfill_camp_business_logic:v1';
+const LOST_HCW_LOCK_ID = 'restore_lost_hcws:v1';
 const OVERTIME_LOCK_ID = 'correct_rounded_overtime:v1';
 
 function campCreatedMs(camp) {
@@ -345,5 +346,17 @@ export async function maybeCorrectRoundedOvertimeOnBoot() {
     dryRunEnv: 'CORRECT_ROUNDED_OVERTIME_ON_BOOT_DRY_RUN',
     runner: correctRoundedOvertime,
     logPrefix: 'camps-overtime',
+  });
+}
+
+export async function maybeRestoreLostHcwsOnBoot() {
+  const { restoreLostHcws } = await import('../modules/campOps/campHcwRestore.js');
+  return runLockedJob({
+    lockId: LOST_HCW_LOCK_ID,
+    job: 'restore_lost_hcws',
+    flagEnv: 'RESTORE_LOST_HCWS_ON_BOOT',
+    dryRunEnv: 'RESTORE_LOST_HCWS_ON_BOOT_DRY_RUN',
+    runner: restoreLostHcws,
+    logPrefix: 'camps-hcw',
   });
 }

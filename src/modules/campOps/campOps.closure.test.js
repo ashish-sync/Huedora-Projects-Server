@@ -56,8 +56,8 @@ test('execution cancel updates Chargeable Status from payload when provided', ()
   assert.equal(camp.assignmentRefusalReason, 'Cancelled by Tylo');
   assert.equal(camp.executionStatus, 'Cancelled by Tylo');
   assert.equal(camp.lifecycleStage, 'financial');
-  assert.equal(camp.hcwContactId, null);
-  assert.equal(camp.assignmentStatus, 'Unassigned');
+  assert.equal(camp.hcwContactId, 'c1');
+  assert.equal(camp.assignmentDecision, 'refuse');
   assert.equal(camp.cancelledAt, '2026-12-05T09:15:00.000Z');
   assert.equal(camp.cancellationSource, 'Email');
 });

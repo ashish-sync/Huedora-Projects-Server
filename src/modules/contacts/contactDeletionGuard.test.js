@@ -90,6 +90,8 @@ test('payout and upcoming-camp rules', () => {
   assert.equal(campHasUnpaidPayout({ executionStatus: 'Camp Completed', financePaymentStatus: 'paid' }), false);
   assert.equal(campHasUnpaidPayout({ executionStatus: 'Camp Scheduled', submittedToFinanceAt: '2026-01-01' }), true);
   assert.equal(campHasUnpaidPayout({ status: 'cancelled', executionStatus: 'Camp Completed' }), false);
+  assert.equal(campHasUnpaidPayout({ status: 'cancelled', paymentSubmitStatus: 'payment_not_checked' }), false);
+  assert.equal(campHasUnpaidPayout({ status: 'cancelled', paymentSubmitStatus: 'payment_not_checked', otherExpenses: 300 }), true);
   assert.equal(campHasUnpaidPayout({ status: 'rejected', submittedToFinanceAt: '2026-01-01' }), false);
   assert.equal(campIsUpcoming({ campDate: FUTURE }, '2026-12-18'), true);
   assert.equal(campIsUpcoming({ campDate: PAST }, '2026-12-18'), false);

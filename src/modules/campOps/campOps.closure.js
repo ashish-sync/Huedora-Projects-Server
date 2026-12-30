@@ -1,6 +1,6 @@
 import { applyRequestReviewTransition } from './campOps.requestReview.js';
 import { CHARGEABLE_STATUSES } from './campOps.lifecycle.js';
-import { clearCampHcwAssignment } from './hcwAssignmentGap.js';
+import { clearCampHcwAssignment, endCampHcwAssignment } from './hcwAssignmentGap.js';
 
 export { CHARGEABLE_STATUSES };
 
@@ -290,7 +290,8 @@ export function applyCampClosure(camp, {
   camp.closureReasonCode = resolved.subReason;
   camp.cancellationReason = remark;
   camp.assignmentRefusalReason = resolved.closureType;
-  clearCampHcwAssignment(camp);
+  if (resolved.closureType === 'Refused') clearCampHcwAssignment(camp);
+  else endCampHcwAssignment(camp);
   camp.remarks = remark;
 
   if (stage === 'execution' && CHARGEABLE_STATUSES.includes(nextChargeableStatus)) {

@@ -1,12 +1,10 @@
 /**
  * Who was assigned to a camp, by whom and when, and when each GPS selfie reached the server.
  *
- * Both lists only grow. The live HCW fields are still cleared when a camp is cancelled or
- * refused (so the worker is free for other camps); these lists keep what happened.
+ * Both lists only grow. A new date or time keeps the HCW. A cancelled camp keeps who was on it, with
+ * the assignment ended (assignmentDecision 'refuse'), so they are free; a refused one is cleared.
  */
-import { parseLocalDateInput, parseTimeToMinutes, trimStr } from './campOps.helpers.js';
-import { EXECUTION_STATUS, normalizeExecutionStatus } from './campOps.lifecycle.js';
-import { clearCampHcwAssignment, HCW_ASSIGNMENT_FIELDS } from './hcwAssignmentGap.js';
+import { trimStr } from './campOps.helpers.js';
 
 const ASSIGNED_STATUSES = ['Assigned', 'Reassigned'];
 
@@ -82,33 +80,6 @@ export function recordHcwAssignment(camp, { before = null, actor = null, endReas
 
   if (history.length) camp.hcwAssignmentHistory = history;
   return camp;
-}
-
-/** Fields to clear on save after releaseHcwOnReschedule (blanks are otherwise kept). */
-export const RESCHEDULE_CLEAR_KEYS = [...HCW_ASSIGNMENT_FIELDS, 'assignmentDecision'];
-
-/**
- * A camp moved to another date or start time gives up its HCW and goes back to Assignment, so
- * the worker is free for any camp. Returns true when it did.
- *
- * Left alone: camps that have started (a date correction is not a reschedule), and a different
- * worker chosen in the same save, who was picked for the new time.
- */
-export function releaseHcwOnReschedule(camp, before = {}) {
-  const day = (c) => parseLocalDateInput(c.campDate) || trimStr(c.campDate).slice(0, 10);
-  const moved = day(camp) !== day(before)
-    || parseTimeToMinutes(camp.startTime) !== parseTimeToMinutes(before.startTime);
-  if (!moved || trimStr(before.status) !== 'approved') return false;
-  const execution = normalizeExecutionStatus(before.executionStatus);
-  if ((execution && execution !== EXECUTION_STATUS.CAMP_SCHEDULED) || trimStr(before.inTime)) return false;
-  const previous = assignedHcw(before);
-  const current = assignedHcw(camp);
-  if (!previous || (current && !sameHcw(previous, current))) return false;
-  clearCampHcwAssignment(camp);
-  camp.assignmentDecision = '';
-  camp.lifecycleStage = 'assignment';
-  camp.executionStatus = EXECUTION_STATUS.CAMP_SCHEDULED;
-  return true;
 }
 
 /**

@@ -61,7 +61,10 @@ export function campHasUnpaidPayout(camp) {
   if (status === 'rejected') return false;
   const executed = EXECUTED_STATUSES.has(String(row.executionStatus || '').trim());
   const inFinance = Boolean(row.submittedToFinanceAt || row.paymentSubmitStatus);
-  if (status === 'cancelled') return inFinance;
+  // A cancelled camp keeps its HCW, and most have nothing to pay.
+  if (status === 'cancelled') {
+    return inFinance && ['campAmount', 'travelling', 'overtimeExpense', 'otherExpenses'].some((key) => Number(row[key]) > 0);
+  }
   return executed || inFinance;
 }
 

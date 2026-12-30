@@ -350,11 +350,13 @@ async function main() {
       maybeRefreshDocumentTemplateDatePlaceholdersOnBoot,
       maybeBackfillExistingCampBusinessLogicOnBoot,
       maybeCorrectRoundedOvertimeOnBoot,
+      maybeRestoreLostHcwsOnBoot,
     } = await import('./utils/applyRulesToExistingDataOnBoot.js');
     await maybeRecomputeCampDuplicateKeysOnBoot();
     await maybeRefreshDocumentTemplateDatePlaceholdersOnBoot();
     await maybeBackfillExistingCampBusinessLogicOnBoot();
     await maybeCorrectRoundedOvertimeOnBoot();
+    await maybeRestoreLostHcwsOnBoot();
   } catch (err) {
     console.error('[rules-boot] existing-data rules apply failed:', err.message);
   }
