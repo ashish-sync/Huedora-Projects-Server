@@ -28,6 +28,7 @@ import { DeviceMaster } from '../devices/device.model.js';
 import { LogisticsProduct } from '../logistics/logistics.model.js';
 import { productMasterAssetName, productPurchaseCost } from '../logistics/productMasterLabel.js';
 import { Contact } from '../contacts/contact.model.js';
+import { findPerson } from '../contacts/contactWorkers.js';
 import {
   Agreement,
   AgreementAsset,
@@ -910,7 +911,8 @@ router.patch(
       );
     let releasedCustodian = '';
     if (custodianReleased) {
-      const contact = previousContactId ? await Contact.findOne({ _id: previousContactId }) : null;
+      const contact = (await findPerson(previousContactId))
+        || (previousContactId ? await Contact.findOne({ _id: previousContactId }) : null);
       releasedCustodian = [
         asset.custodianName || contact?.name,
         previousLocation?.city || contact?.city,
@@ -1001,7 +1003,7 @@ router.patch(
       if (!req.body.contactId) {
         asset.contactId = null;
       } else {
-        const contact = await Contact.findOne({ _id: req.body.contactId, isDeleted: false });
+        const contact = await findPerson(req.body.contactId);
         if (!contact) throw new AppError('Contact not found in directory', 404);
         asset.contactId = contact._id;
         asset.hcwId = null;
@@ -1044,7 +1046,7 @@ router.patch(
         );
       }
       if (custodyChanged || contactChanged) {
-        const linked = await Contact.findOne({ _id: asset.contactId, isDeleted: false });
+        const linked = await findPerson(asset.contactId);
         if (!linked) {
           throw new AppError('Custodian contact not found in Contact Directory', 400, 'VALIDATION_ERROR');
         }

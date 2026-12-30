@@ -15,6 +15,10 @@ import { CampOpsCamp } from '../campOps/campOps.model.js';
 import { DeletionHistory } from '../deletion/deletionHistory.model.js';
 import { Contact } from './contact.model.js';
 import { GeoCity } from '../geo/geo.model.js';
+import { Asset } from '../assets/asset.model.js';
+import { moveDevice } from '../assetRequests/goodsFulfilment.js';
+import { contactDeletionCheck } from './contactDeletionGuard.js';
+import { findPerson } from './contactWorkers.js';
 import contactRoutes from './contact.routes.js';
 
 let tempDir = '';
@@ -420,4 +424,50 @@ test('Excel fills in date of birth, PIN and city; blank cells and old files chan
   const rows = XLSX.utils.sheet_to_json(Object.values(XLSX.read(file, { type: 'buffer' }).Sheets)[0]);
   const out = rows.find((r) => r['Employee Full Name'] === 'Ravi Sharma');
   assert.deepEqual([out['Employee Date of Birth'], String(out['Employee PIN Code']), out['Employee City'], out['Employee State']], ['15-08-1995', '411001', 'Pune', 'Maharashtra']);
+});
+
+test('people lists: everyone at once, with the address a form fills in and nothing private', async () => {
+  for (let i = 0; i < 230; i += 1) {
+    await Contact.create({ name: `Person ${String(i).padStart(3, '0')}`, contactCategory: 'Resource', resourceType: 'Freelancer', address: `House ${i}`, isDeleted: false });
+  }
+  Object.assign(kumar, { address: '12 Ring Road', pinCode: '110001' });
+  kumar.providerEmployees[0] = { ...kumar.providerEmployees[0], city: 'Pune', state: 'Maharashtra', dateOfBirth: '1995-08-15' };
+  await kumar.save();
+  const { status, body } = await call('GET', '/people', null, 'reader');
+  assert.equal(status, 200);
+  assert.equal(body.data.length, 230 + 1 + 1 + 40); // Resources, Asha, Kumar, Kumar's workers
+  const by = (name) => body.data.find((p) => p.name === name);
+  assert.equal(by('Person 229').address, 'House 229');
+  assert.equal(by('Kumar').address, '12 Ring Road');
+  const place = ({ address, pinCode, city, state }) => [address, pinCode, city, state];
+  assert.deepEqual(place(by('Ravi Sharma')), ['12 Ring Road', '110001', 'New Delhi', 'Delhi']);
+  assert.equal(by('Ravi Sharma').serviceProviderName, 'Kumar');
+  assert.deepEqual(place(by('Staff 0')), [undefined, undefined, 'Pune', 'Maharashtra'], 'never half of two addresses');
+  const sent = JSON.stringify(body.data);
+  for (const secret of ['123456789012', 'HDFC', '1995-08-15', 'campAmount', 'cert-']) assert.equal(sent.includes(secret), false, secret);
+});
+
+test('people lists: Movement One staff may read the short list but not the directory', async () => {
+  await makeUser('store', { grantedPermissions: ['logistics:write'] });
+  await makeUser('outsider', { grantedPermissions: [] });
+  assert.equal((await call('GET', '/people', null, 'store')).status, 200);
+  assert.equal((await call('GET', '/directory', null, 'store')).status, 403);
+  assert.equal((await call('GET', '/', null, 'store')).status, 403);
+  assert.equal((await call('GET', '/people', null, 'outsider')).status, 403);
+});
+
+test("a provider's worker can hold a device, shows by name, and keeps the provider from being deleted", async () => {
+  const id = `spe:${kumar._id}:ravi`;
+  assert.equal((await findPerson(id)).name, 'Ravi Sharma');
+  assert.equal((await findPerson(String(kumar._id))).name, 'Kumar');
+  assert.equal(await findPerson(`spe:${kumar._id}:gone`), null);
+  assert.equal(await findPerson(null), null);
+
+  const actor = await User.findOne({ email: 'admin@tylo.local' });
+  const device = await Asset.create({ name: 'BP Monitor', status: 'Warehouse', custody: 'Tylo Office', isDeleted: false });
+  await moveDevice({ _id: 'r1', toContactId: id, toName: 'Ravi Sharma' }, device, 'to', actor, 'Issued');
+  const held = await Asset.findOne({ _id: device._id }).populate('contactId', 'name city');
+  assert.deepEqual([held.contactId.name, held.contactId.city, held.custody], ['Ravi Sharma', 'New Delhi', 'Service Provider']);
+  const check = await contactDeletionCheck(await Contact.findOne({ _id: kumar._id }));
+  assert.deepEqual(check.blockers.map((b) => b.code), ['DEVICES_IN_CUSTODY']);
 });

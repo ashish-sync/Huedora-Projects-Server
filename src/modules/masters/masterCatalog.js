@@ -1,11 +1,13 @@
 /** Server-side master entity catalog for MASTER_ADD validation. */
 
 import { isValidEmail, isValidPhone } from '../../utils/identityNormalize.js';
+import { normalizeSupplyCategory } from '../contacts/contact.constants.js';
 
 export const MASTER_MODULES = ['inventory', 'movement', 'document', 'camp'];
 
 export const MASTER_ENTITY_IDS = [
   'products',
+  'vendors',
   'parties',
   'expense-categories',
   'contacts',
@@ -17,6 +19,7 @@ export const MASTER_ENTITY_IDS = [
 /** entityId → module */
 export const MASTER_ENTITY_MODULE = {
   products: 'inventory',
+  vendors: 'movement',
   parties: 'movement',
   'expense-categories': 'movement',
   contacts: 'document',
@@ -27,12 +30,13 @@ export const MASTER_ENTITY_MODULE = {
 
 export const MASTER_REQUIRED_FIELDS = {
   products: ['model', 'productType', 'brand'],
+  vendors: ['name', 'supplyCategory'],
   parties: ['name', 'partyType'],
   'expense-categories': ['name'],
   contacts: ['name'],
   templates: ['name', 'documentType', 'signingType'],
   signatures: ['name', 'roleLabel', 'typedName'],
-  'pin-codes': ['pinCode', 'stateName'],
+  'pin-codes': ['pinCode'],
 };
 
 export function moduleForEntity(entityId) {
@@ -59,7 +63,16 @@ export function validateMasterAddPayload(entityId, payload = {}) {
     }
     if (phone && !isValidPhone(phone)) return 'Mobile number must be exactly 10 digits';
   }
-  if (entityId === 'parties') {
+  if (entityId === 'pin-codes') {
+    if (!/^\d{6}$/.test(String(payload.pinCode).replace(/\D+/g, ''))) return 'PIN Code must be 6 digits';
+    // Adding the PIN looks both up by id, so a typed name alone could never be approved.
+    if (!String(payload.stateId || '').trim()) return 'Select a State from the list';
+    if (!String(payload.districtId || '').trim()) return 'Select a District from the list';
+  }
+  if (entityId === 'vendors' && !normalizeSupplyCategory(payload.supplyCategory)) {
+    return 'Choose or name a supply category';
+  }
+  if (entityId === 'parties' || entityId === 'vendors') {
     const email = String(payload.email || '').trim();
     const phone = String(payload.phone || '').trim();
     if (email && !isValidEmail(email)) {

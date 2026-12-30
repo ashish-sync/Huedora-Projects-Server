@@ -529,6 +529,36 @@ async function loadDocsByIds(name, ids = []) {
   return map;
 }
 
+/** A worker inside a Service Provider's record is saved as `spe:<providerId>:<workerId>` (see contactWorkers.js). */
+async function fillProviderWorkers(rows, field, select) {
+  const refs = rows
+    .map((row) => ({ row, id: row[field] }))
+    .filter(({ id }) => typeof id === 'string' && id.startsWith('spe:'))
+    .map(({ row, id }) => {
+      const [, providerId, ...rest] = id.split(':');
+      return { row, id, providerId, workerId: rest.join(':') };
+    });
+  if (!refs.length) return;
+  const providers = await loadDocsByIds('contacts', refs.map((ref) => ref.providerId));
+  for (const { row, id, providerId, workerId } of refs) {
+    const provider = providers.get(providerId);
+    const worker = (provider?.providerEmployees || []).find((emp) =>
+      (String(emp?.id || '').trim() || `${String(emp?.name || '').trim()}:${String(emp?.mobile || emp?.contact || '').trim()}`) === workerId);
+    if (!worker) continue;
+    const mobile = worker.mobile || worker.contact || '';
+    row[field] = project({
+      _id: id,
+      name: worker.name || '',
+      contact: mobile,
+      mobile,
+      profession: worker.profession || '',
+      contactCategory: 'Healthcare Worker',
+      city: worker.city || provider.city || '',
+      state: (worker.city ? worker.state : provider.state) || '',
+    }, select, { sanitize: true });
+  }
+}
+
 export function invalidateIdIndex(name) {
   if (name) idIndexByCollection.delete(name);
   else idIndexByCollection.clear();
@@ -677,6 +707,12 @@ export function defineCollection(name, defaults = {}) {
         }
         return;
       }
+      if (field === 'to.contactId') {
+        const holders = rows.filter((row) => row.to?.contactId).map((row) => ({ row, contactId: row.to.contactId }));
+        await model._populateMany(holders, 'contactId', select);
+        for (const { row, contactId } of holders) row.to = { ...row.to, contactId };
+        return;
+      }
       if (field === 'to.hcwId') {
         const allIds = rows.map((row) => row.to?.hcwId?._id || row.to?.hcwId).filter(Boolean);
         const byId = await loadDocsByIds('hcws', allIds);
@@ -721,6 +757,7 @@ export function defineCollection(name, defaults = {}) {
         const found = byId.get(String(val?._id || val));
         if (found) row[field] = project(found, select, { sanitize: true });
       }
+      if (col === 'contacts') await fillProviderWorkers(rows, field, select);
     },
     async _populateOne(row, field, select) {
       await model._populateMany([row], field, select);

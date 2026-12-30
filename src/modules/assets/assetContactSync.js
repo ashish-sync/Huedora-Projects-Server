@@ -1,4 +1,4 @@
-import { Contact } from '../contacts/contact.model.js';
+import { findPerson } from '../contacts/contactWorkers.js';
 import { Asset } from './asset.model.js';
 import { AgreementAsset } from '../agreements/agreement.model.js';
 import { agreementHasStoredDocument } from './assetAgreementDocument.js';
@@ -7,7 +7,7 @@ import { agreementStatusPatch } from './assetRepair.js';
 /** Link asset inventory custodian to the agreement's Contact Directory entry. */
 export async function syncAssetContactFromAgreement(asset, agreement) {
   if (!agreement?.contactId || !asset) return asset;
-  const contact = await Contact.findOne({ _id: agreement.contactId, isDeleted: false });
+  const contact = await findPerson(agreement.contactId);
   if (!contact) return asset;
   asset.contactId = contact._id;
   if (contact.city) {

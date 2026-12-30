@@ -114,6 +114,33 @@ export async function findWorkerRow(rowId) {
   return buildDirectoryRows([provider]).find((row) => row._id === String(rowId)) || null;
 }
 
+/** Anyone a form can pick: a contact of their own, or a worker inside a Service Provider's record. */
+export async function findPerson(id) {
+  const key = text(id?._id || id);
+  if (!key) return null;
+  return key.startsWith('spe:') ? findWorkerRow(key) : Contact.findOne({ _id: key, isDeleted: false });
+}
+
+const PICKER_FIELDS = [
+  '_id', 'rowType', 'name', 'contact', 'mobile', 'email', 'employeeId', 'contactCategory', 'resourceType', 'organization',
+  'supplyCategory', 'profession', 'address', 'pinCode', 'city', 'state', 'serviceProviderContactId', 'serviceProviderName',
+];
+
+/** Everyone in Contact Directory for the "choose a person" lists: only what those forms fill in. */
+export function buildPickerPeople(contacts = []) {
+  const addresses = new Map(contacts.map(plain).map((c) => [String(c._id), c]));
+  return sortDirectoryRows(buildDirectoryRows(contacts)).map((row) => {
+    const person = Object.fromEntries(PICKER_FIELDS.filter((key) => text(row[key])).map((key) => [key, row[key]]));
+    if (row.rowType === 'worker' && row.locationFromProvider) {
+      // The city is the provider's, so the rest of the address is too: never half of each.
+      const provider = addresses.get(row.serviceProviderContactId) || {};
+      person.address = text(provider.address);
+      person.pinCode = text(provider.pinCode);
+    }
+    return person;
+  });
+}
+
 const SEARCH_FIELDS = [
   'name', 'email', 'resourceType', 'contactCategory', 'organization', 'supplyCategory', 'profession',
   'panNumber', 'bankName', 'ifscCode', 'city', 'state', 'pinCode', 'address', 'serviceProviderName',

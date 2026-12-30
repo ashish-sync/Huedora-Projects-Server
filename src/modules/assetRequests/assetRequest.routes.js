@@ -37,6 +37,7 @@ import {
 } from '../assets/assetRepair.js';
 import { DeviceMaster } from '../devices/device.model.js';
 import { Contact } from '../contacts/contact.model.js';
+import { findPerson } from '../contacts/contactWorkers.js';
 import {
   LogisticsCategory,
   LogisticsExpenseCategory,
@@ -325,6 +326,8 @@ function assertBillAccess(req, row) {
   }
 }
 
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
 function assertOtherAttachmentAccess(req, row) {
   if (!['OTHER', 'MASTER_ADD'].includes(row.requestType)) {
     throw new AppError(
@@ -377,7 +380,7 @@ async function buildLinkedSnapshot(assetId) {
   const cid = contactIdOf(asset);
   let contact = null;
   if (cid) {
-    contact = await Contact.findOne({ _id: cid, isDeleted: false });
+    contact = await findPerson(cid);
   }
 
   return {
@@ -417,7 +420,7 @@ function trim(value) {
 
 async function resolveContact(contactId, label) {
   if (!contactId) return null;
-  const contact = await Contact.findOne({ _id: contactId, isDeleted: false });
+  const contact = await findPerson(contactId);
   if (!contact) {
     throw new AppError(`${label} contact not found`, 400, 'VALIDATION_ERROR');
   }
@@ -1422,11 +1425,15 @@ router.post(
   asyncHandler(async (req, res) => {
     if (!req.file) throw new AppError('Attachment is required', 400, 'VALIDATION_ERROR');
     const attachment = imageMetadata(req.file, 'OTHER_REQUEST_ATTACHMENT', req.user._id);
+    if (req.assetRequest.masterEntity === 'templates' && attachment.mimeType !== DOCX_MIME) {
+      removeAttachmentFile(attachment);
+      throw new AppError('A document template must be a Word (.docx) file', 400, 'VALIDATION_ERROR');
+    }
     const updated = await AssetRequest.findOneAndUpdate(
       {
         _id: req.assetRequest._id,
         isDeleted: false,
-        requestType: 'OTHER',
+        requestType: req.assetRequest.requestType,
         status: { $in: ['REQUESTED', 'APPROVED'] },
       },
       { $set: { requestAttachment: attachment } }
@@ -1533,7 +1540,7 @@ router.post(
     const contact = req.body.contactId
       ? await resolveContact(req.body.contactId, 'Custodian')
       : activeRow.contactId
-        ? await Contact.findOne({ _id: activeRow.contactId, isDeleted: false })
+        ? await findPerson(activeRow.contactId)
         : null;
     const pending = await AssetRequestUploadInvite.find({
       requestId: row._id,
@@ -1839,7 +1846,7 @@ router.post(
       const fromContact = req.body.fromContactId
         ? await resolveContact(req.body.fromContactId, 'From')
         : linked.contactId
-          ? await Contact.findOne({ _id: linked.contactId, isDeleted: false })
+          ? await findPerson(linked.contactId)
           : null;
       const toContact = await resolveContact(req.body.toContactId, 'To');
       const from = endpointSnapshot('from', req.body, fromContact, {
@@ -2043,7 +2050,7 @@ router.post(
           );
         }
         fileBuffer = fs.readFileSync(filePath);
-        fileName = row.requestAttachment?.name || path.basename(filePath);
+        fileName = row.requestAttachment?.originalName || path.basename(filePath);
       }
       const created = await createMasterFromPayload({
         entityId: row.masterEntity,

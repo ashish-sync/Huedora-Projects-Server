@@ -4,7 +4,7 @@ import { ASSET_TRANSITIONS } from '../../config/constants.js';
 import { AppError } from '../../utils/helpers.js';
 import { writeAudit } from '../../utils/audit.js';
 import { nextSequence } from '../../utils/counters.js';
-import { Contact } from '../contacts/contact.model.js';
+import { findPerson } from '../contacts/contactWorkers.js';
 import { notifyRmAssetChanged, notifyRmAssetCreated } from '../users/rmNotify.js';
 import { assertSerialNumberAvailable, normalizeSerialNumber } from './serialNumber.js';
 
@@ -39,7 +39,7 @@ export async function transitionAsset({
     if (!targetContact) {
       throw new AppError('Custodian (Contact Directory) required for this status', 400, 'VALIDATION_ERROR');
     }
-    const contact = await Contact.findOne({ _id: targetContact, isDeleted: false });
+    const contact = await findPerson(targetContact);
     if (!contact) throw new AppError('Active custodian contact required', 400, 'VALIDATION_ERROR');
     asset.contactId = contact._id;
     // Clear legacy HCW link when assigning via Contact

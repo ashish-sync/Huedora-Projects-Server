@@ -2,7 +2,7 @@
 import { AppError } from '../../utils/helpers.js';
 import { AssetEvent } from '../assets/assetEvent.model.js';
 import { Asset } from '../assets/asset.model.js';
-import { Contact } from '../contacts/contact.model.js';
+import { findPerson } from '../contacts/contactWorkers.js';
 import { LogisticsInOutEntry } from '../logistics/logistics.model.js';
 import { AssetRequest, normalizeLogisticsKind } from './assetRequest.model.js';
 
@@ -149,14 +149,14 @@ export async function moveDevice(request, asset, place, actor, reason) {
   } else {
     const of = (key) => request[`${place}${key}`];
     const contactId = idOf(of('ContactId')) || null;
-    const contact = contactId ? await Contact.findOne({ _id: contactId, isDeleted: false }) : null;
+    const contact = await findPerson(contactId);
     const name = of('Name') || contact?.name || '';
     const city = of('City') || contact?.city || '';
     const state = of('State') || contact?.state || '';
     patch = {
       contactId,
       status: 'Assigned',
-      custody: contact?.resourceType || of('Name') || asset.custody,
+      custody: contact?.resourceType || (contact?.rowType === 'worker' ? 'Service Provider' : '') || of('Name') || asset.custody,
       custodianName: name,
       custodianContact: of('Number') || contact?.contact || contact?.mobile || '',
       custodianCity: city,

@@ -66,6 +66,7 @@ import {
 import {
   addWorker,
   buildDirectoryRows,
+  buildPickerPeople,
   filterDirectoryRows,
   findWorkerRow,
   keepWorkerRecord,
@@ -87,7 +88,7 @@ const contactUploadRoot = uploadDir('contacts');
 const router = Router();
 router.use(authenticate);
 
-const canReadContacts = requirePermission(
+const CONTACT_READ_PERMISSIONS = [
   PERMISSIONS.MASTERS_PEOPLE_READ,
   PERMISSIONS.MASTERS_PEOPLE_WRITE,
   PERMISSIONS.AGREEMENTS_READ,
@@ -100,14 +101,18 @@ const canReadContacts = requirePermission(
   PERMISSIONS.FINANCE_WRITE,
   PERMISSIONS.ASSET_REQUESTS_READ,
   ...RAISE_REQUEST_PERMISSIONS,
-  PERMISSIONS.ASSET_REQUESTS_APPROVE
-);
+  PERMISSIONS.ASSET_REQUESTS_APPROVE,
+];
+const canReadContacts = requirePermission(...CONTACT_READ_PERMISSIONS);
+// Movement One entries pick a person too, but need only the short list, not the full directory.
+const canPickPeople = requirePermission(...CONTACT_READ_PERMISSIONS, PERMISSIONS.LOGISTICS_WRITE, PERMISSIONS.LOGISTICS_MASTER);
 // Super Admin-only safeguard views (deleted list, deletion check) are gated by
 // requireDeleteAccess on the route itself, not by the general read permission.
 const SUPER_ADMIN_READ_PATHS = [/^\/deleted\/?$/, /^\/[^/]+(\/workers\/[^/]+)?\/deletion-check\/?$/];
 router.use((req, res, next) => {
   if (req.method !== 'GET') return next();
   if (SUPER_ADMIN_READ_PATHS.some((re) => re.test(req.path))) return next();
+  if (/^\/people\/?$/.test(req.path)) return canPickPeople(req, res, next);
   return canReadContacts(req, res, next);
 });
 
@@ -541,6 +546,15 @@ router.get(
     const data = rows.slice(skip, skip + limit).map((row) => withSignedContactKyc(row));
     res.set('Cache-Control', 'private, no-store');
     res.json(paginated(data, rows.length, page, limit));
+  })
+);
+
+/** Every person at once, for the lists where a form picks someone. */
+router.get(
+  '/people',
+  asyncHandler(async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.json({ data: buildPickerPeople(await Contact.find({ isDeleted: false })) });
   })
 );
 

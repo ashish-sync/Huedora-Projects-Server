@@ -43,6 +43,9 @@ function group(code, label, rows, toItem) {
   };
 }
 
+/** This contact itself, or a worker inside its record. */
+const heldBy = (id) => [{ contactId: id }, { contactId: new RegExp(`^spe:${escapeRegex(id)}:`) }];
+
 /** Camps assigned to this contact directly, or to an employee embedded under it. */
 async function campsForContact(id) {
   return CampOpsCamp.find({
@@ -87,8 +90,8 @@ export async function contactDeletionCheck(contactOrId, { now = new Date() } = {
 
   const [camps, assets, agreements, linkedWorkers] = await Promise.all([
     campsForContact(id),
-    Asset.find({ isDeleted: false, contactId: id }),
-    Agreement.find({ isDeleted: false, contactId: id }),
+    Asset.find({ isDeleted: false, $or: heldBy(id) }),
+    Agreement.find({ isDeleted: false, $or: heldBy(id) }),
     Contact.find({ isDeleted: false, serviceProviderContactId: id }),
   ]);
 

@@ -7,7 +7,7 @@ import { importAppError } from '../../utils/importErrors.js';
 import { PERMISSIONS } from '../../config/constants.js';
 import { DeviceMaster } from './device.model.js';
 import { Asset } from '../assets/asset.model.js';
-import { Contact } from '../contacts/contact.model.js';
+import { findPerson } from '../contacts/contactWorkers.js';
 import { findContactForCustodian } from '../contacts/contactIdentity.js';
 import { LogisticsProduct } from '../logistics/logistics.model.js';
 import { productMasterAssetName, productPurchaseCost } from '../logistics/productMasterLabel.js';
@@ -209,7 +209,7 @@ function parseMasterFields(input) {
 async function applyContactToFields(fields, contactId) {
   const id = String(contactId || '').trim();
   if (!id) return fields;
-  const contact = await Contact.findOne({ _id: id, isDeleted: false });
+  const contact = await findPerson(id);
   if (!contact) {
     throw new AppError('Custodian contact not found in Contact Directory', 400, 'VALIDATION_ERROR');
   }
