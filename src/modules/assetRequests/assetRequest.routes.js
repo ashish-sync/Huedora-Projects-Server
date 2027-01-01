@@ -62,7 +62,6 @@ import {
 } from '../logistics/logistics.constants.js';
 import { nextRequestNumber } from './requestNumbering.js';
 import { notifyEvent, notifyUser } from '../notifications/notifyEvent.js';
-import { scopeApproversToSubjectManagers } from '../notifications/notificationRecipients.js';
 import { notifyRmInvolvement } from '../users/rmInvolve.js';
 import { hasDirectReports } from '../users/user.hierarchy.js';
 import { User } from '../users/user.model.js';
@@ -86,15 +85,12 @@ import {
   MASTER_ENTITY_IDS,
 } from '../masters/masterCatalog.js';
 import {
-  filterApproverUsers,
-  isAdminApprover,
-} from './requestApproval.js';
-import {
   ALL_TYPE_MANAGE_PERMISSIONS,
   applyActorListScope,
   canCancelRequest,
   canMutateRequestAttachments,
   canProcessRequest,
+  canProcessRequestType,
   canViewRequest,
   canViewRequestAsync,
   isRequestAdmin,
@@ -116,6 +112,7 @@ import { recordSourcePayment } from '../finance/paymentLedger.service.js';
 import { createTrainingTodoForScheduler } from './scheduleTrainingTodo.js';
 import { createEvent } from '../calendar/calendar.service.js';
 import { assertApprovalAuthority } from '../users/approvalAuthority.js';
+import { collectUserPermissions } from '../users/userAccess.js';
 import fs from 'fs';
 
 const router = Router();
@@ -248,11 +245,11 @@ async function applyRequestListQueryFilters(filter, query = {}) {
   if (dateFrom || dateTo) {
     filter.createdAt = {};
     if (dateFrom) {
-      const from = new Date(`${dateFrom}T00:00:00.000`);
+      const from = new Date(`${dateFrom}T00:00:00.000+05:30`);
       if (Number.isFinite(from.getTime())) filter.createdAt.$gte = from.toISOString();
     }
     if (dateTo) {
-      const to = new Date(`${dateTo}T23:59:59.999`);
+      const to = new Date(`${dateTo}T23:59:59.999+05:30`);
       if (Number.isFinite(to.getTime())) filter.createdAt.$lte = to.toISOString();
     }
     if (!filter.createdAt.$gte && !filter.createdAt.$lte) delete filter.createdAt;
@@ -780,12 +777,11 @@ function validateTypeDetails(requestType, details) {
     if (!details.trainingTopic) {
       throw new AppError('Training type is required', 400, 'VALIDATION_ERROR');
     }
-    const topic = details.trainingTopic.toLowerCase();
-    const nonDevice = topic === 'non device refresher' || topic === 'refresher non device';
-    if (nonDevice && !details.trainingName) {
-      throw new AppError('Training name is required', 400, 'VALIDATION_ERROR');
+    const asks = trainingAsks(details.trainingTopic);
+    if (asks === 'name' && !details.trainingName) {
+      throw new AppError('Training details are required', 400, 'VALIDATION_ERROR');
     }
-    if (!nonDevice && !details.trainingProductId && !details.trainingName) {
+    if (asks === 'device' && !details.trainingProductId && !details.trainingName) {
       throw new AppError(
         'Select an asset / device name from Product Master',
         400,
@@ -871,6 +867,10 @@ function validateTypeDetails(requestType, details) {
     if (!MASTER_ENTITY_IDS.includes(details.masterEntity)) {
       throw new AppError('Select a valid master to add', 400, 'VALIDATION_ERROR');
     }
+    // Retired from the form. Requests already waiting can still be approved.
+    if (details.masterEntity === 'parties') {
+      throw new AppError('Use Vendor Master to add a vendor', 400, 'VALIDATION_ERROR');
+    }
     const expectedModule = moduleForEntity(details.masterEntity);
     if (details.masterModule && details.masterModule !== expectedModule) {
       throw new AppError('Master module does not match the selected master', 400, 'VALIDATION_ERROR');
@@ -884,12 +884,30 @@ function validateTypeDetails(requestType, details) {
   }
 }
 
+async function activeUsersWithPermissions() {
+  const roles = await Role.find({ isDeleted: false });
+  const roleById = new Map(roles.map((r) => [String(r._id), r]));
+  const users = await User.find({ isDeleted: false, isActive: true });
+  return users.map((user) => ({
+    user,
+    permissions: collectUserPermissions({
+      roleIds: (user.roleIds || []).map((id) => roleById.get(String(id?._id || id))).filter(Boolean),
+      grantedPermissions: user.grantedPermissions,
+    }),
+  }));
+}
+
+/**
+ * Tell the people who can act on a new request: the direct manager, whatever their designation, or the
+ * admins when there is none. Hiring is assigned and master records are added by the people who handle
+ * them, so those go to the manager, the admins and, for Hiring, the recruiters.
+ */
 async function notifyApprovers({ request, actorId, reason }) {
-  const label = typeLabel(request.requestType);
+  const isHiring = request.requestType === 'HIRING';
   const subject = request.assetName || request.trainingTopic || request.payeeName || 'Request';
   const message = {
     type: 'ASSET_REQUEST_APPROVAL',
-    title: `${label} ${request.requestNumber} needs approval`,
+    title: `${typeLabel(request.requestType)} ${request.requestNumber} needs ${isHiring ? 'assignment' : 'approval'}`,
     body: reason || `${subject} · ${request.custodianName || '-'}`,
     entityType: 'AssetRequest',
     entityId: request._id,
@@ -897,7 +915,6 @@ async function notifyApprovers({ request, actorId, reason }) {
     module: 'assets',
   };
 
-  // The direct manager decides these, whatever their designation. Admins are told only when there is no manager.
   if (!['HIRING', 'MASTER_ADD'].includes(request.requestType)) {
     await notifyRmInvolvement({
       ...message,
@@ -908,33 +925,71 @@ async function notifyApprovers({ request, actorId, reason }) {
     return;
   }
 
-  // Hiring is assigned and master records are added by the people who handle them.
-  const roles = await Role.find({ isDeleted: false });
-  const roleById = new Map(roles.map((r) => [String(r._id), r]));
+  const people = await activeUsersWithPermissions();
+  const requestor = people.find(({ user }) => String(user._id) === String(request.requestorId))?.user;
+  const managerId = String(requestor?.reportingManagerId?._id || requestor?.reportingManagerId || '');
+  const recipients = people
+    .filter(({ user, permissions }) =>
+      String(user._id) !== String(actorId) &&
+      (String(user._id) === managerId ||
+        isRequestAdmin(user, permissions) ||
+        (isHiring && canProcessRequestType(user, permissions, 'HIRING'))))
+    .map(({ user }) => user._id);
+  await notifyEvent({ ...message, recipients, meta: { kind: 'approval' } });
+}
 
-  const users = await User.find({ isDeleted: false, isActive: true });
-  const withRoles = users.map((u) => {
-    const roleIds = (u.roleIds || []).map((id) => {
-      const rid = String(id?._id || id);
-      return roleById.get(rid) || { _id: rid, name: '', permissions: [] };
-    });
-    return { ...u, roleIds, roles: roleIds };
-  });
-
-  const allApprovers = filterApproverUsers(withRoles, request.requestType, {
-    excludeUserId: actorId,
-  });
-  const subjectId = request.requestorId || actorId;
-  const approvers = await scopeApproversToSubjectManagers(allApprovers, subjectId, {
-    isPlatformAdmin: (user) => isAdminApprover(user),
-  });
-
+/** Approved: tell the team that does the work, or the admins where nobody holds that team's access. */
+async function notifyProcessors(request, actor) {
+  const people = (await activeUsersWithPermissions())
+    .filter(({ user, permissions }) => canProcessRequestType(user, permissions, request.requestType));
+  const team = people.filter(({ user, permissions }) => !isRequestAdmin(user, permissions));
+  const recipients = (team.length ? team : people)
+    .map(({ user }) => user._id)
+    .filter((id) => String(id) !== String(actor._id));
+  if (!recipients.length) return;
   await notifyEvent({
-    ...message,
-    recipients: approvers.map((a) => a._id),
+    type: 'ASSET_REQUEST_APPROVAL',
+    title: `${typeLabel(request.requestType)} ${request.requestNumber} is ready to process`,
+    body: request.reason || request.assetName || 'Approved',
+    entityType: 'AssetRequest',
+    entityId: request._id,
+    recipients,
+    includeWatchers: false,
+    module: 'assets',
     meta: { kind: 'approval' },
   });
 }
+
+/** Tell the requester what someone else did to their request. */
+async function notifyRequestor(row, actor, { title, body }) {
+  if (!row.requestorId || isRequestOwner(actor, row)) return;
+  await notifyUser(row.requestorId?._id || row.requestorId, {
+    type: 'ASSET_REQUEST_APPROVAL',
+    title,
+    body,
+    entityType: 'AssetRequest',
+    entityId: row._id,
+    includeWatchers: true,
+    includeReportingManagers: 'chain',
+    module: 'assets',
+    meta: { kind: 'update' },
+  });
+}
+
+/** A Super Admin decides like an Admin, whichever permissions their roles hold. */
+function decisionPermissions(req) {
+  return isRequestAdmin(req.user, req.permissions) ? new Set([PERMISSIONS.ALL]) : req.permissions;
+}
+
+/** How a training type fills Training Details: a device, or a name. Names used before the current list still work. */
+function trainingAsks(topic) {
+  const key = String(topic || '').trim().toLowerCase();
+  if (['non device', 'client product', 'fte onboarding', 'non device refresher', 'refresher non device'].includes(key)) return 'name';
+  return 'device';
+}
+
+/** Master One requests being added right now, so two clicks cannot create the record twice. */
+const addingMasters = new Set();
 
 function isLogistics(type) {
   return type === 'LOGISTICS' || type === 'MOVEMENT';
@@ -993,6 +1048,19 @@ async function markCampHiringRequested(request) {
   }
   await camp.save();
   return camp;
+}
+
+/** Its hiring request is closed, so the camp no longer waits for it. */
+async function clearCampHiring(request) {
+  if (request.requestType !== 'HIRING' || !request.campRecordId) return;
+  await CampOpsCamp.updateOne(
+    {
+      _id: request.campRecordId,
+      hiringRequestId: request._id,
+      assignmentStatus: 'Hiring Requested',
+    },
+    { $set: { assignmentStatus: 'Unassigned' } }
+  );
 }
 
 async function revokePendingUploadInvites(requestId) {
@@ -1151,6 +1219,7 @@ router.get(
   canRead,
   asyncHandler(async (req, res) => {
     const exportFilter = { isDeleted: false };
+    applyArchiveListFilter(exportFilter, req.query);
     await applyActorListScope(exportFilter, req.user, req.permissions);
     await applyRequestListQueryFilters(exportFilter, req.query);
     const rows = await AssetRequest.find(exportFilter)
@@ -1249,7 +1318,9 @@ router.get(
           : r.payeeName || '',
         r.requestType === 'REIMBURSEMENT' && r.associateWithClient
           ? [r.clientCode, r.divisionTherapy || r.clientName].filter(Boolean).join(' · ')
-          : '',
+          : r.requestType === 'TRAINING'
+            ? [r.clientName || r.clientCode, r.divisionTherapy].filter(Boolean).join(' · ')
+            : '',
         r.reason || '',
         r.requestorId?.fullName || r.requestorId?.email || '',
         r.approverId?.fullName || r.approverId?.email || '',
@@ -1770,9 +1841,8 @@ router.post(
 
     const vendor = await preferredVendorSnapshot(req.body);
     if (requestType === 'TRAINING') {
-      const topic = String(details.trainingTopic || '').toLowerCase();
-      const nonDevice = topic === 'non device refresher' || topic === 'refresher non device';
-      if (!nonDevice && details.trainingProductId) {
+      const isDevice = trainingAsks(details.trainingTopic) === 'device';
+      if (isDevice && details.trainingProductId) {
         const product = await LogisticsProduct.findOne({
           _id: details.trainingProductId,
           isDeleted: false,
@@ -1793,7 +1863,7 @@ router.post(
           product.deviceNameSnapshot ||
           '';
         req.body.assetName = details.trainingName;
-      } else if (nonDevice) {
+      } else if (!isDevice) {
         details.trainingProductId = null;
       }
     }
@@ -1965,7 +2035,7 @@ router.post(
     await assertApprovalAuthority({
       actor: req.user,
       subjectUserId: row.requestorId,
-      permissions: req.permissions,
+      permissions: decisionPermissions(req),
       action: 'approve',
       includeManagersAbove: true,
     });
@@ -2037,7 +2107,14 @@ router.post(
     const approvedAt = new Date().toISOString();
 
     if (row.requestType === 'MASTER_ADD') {
-      assertMasterWritePermission(req.permissions || req.user?.permissions, row.masterEntity);
+      const permissions = decisionPermissions(req);
+      assertMasterWritePermission(permissions, row.masterEntity);
+      const processRemark = String(
+        req.body?.processRemark || req.body?.remark || ''
+      ).trim();
+      if (!processRemark) {
+        throw new AppError('Remark is required to add this master record', 400, 'VALIDATION_ERROR');
+      }
       let fileBuffer = null;
       let fileName = '';
       if (row.masterEntity === 'templates') {
@@ -2052,22 +2129,25 @@ router.post(
         fileBuffer = fs.readFileSync(filePath);
         fileName = row.requestAttachment?.originalName || path.basename(filePath);
       }
+      const requestKey = String(row._id);
+      if (addingMasters.has(requestKey)) {
+        throw new AppError('This record is already being added', 409, 'INVALID_STATUS');
+      }
+      addingMasters.add(requestKey);
+      res.once('close', () => addingMasters.delete(requestKey));
+      if (!(await AssetRequest.findOne({ _id: row._id, isDeleted: false, status: 'REQUESTED' }))) {
+        throw new AppError('Request status changed', 409, 'INVALID_STATUS');
+      }
       const created = await createMasterFromPayload({
         entityId: row.masterEntity,
         payload: row.masterPayload || {},
-        actor: { ...req.user, permissions: req.permissions },
+        actor: { ...req.user, permissions },
         requestId: req.requestId,
         fileBuffer,
         fileName,
         ownerUser: row.requestorId ? { _id: row.requestorId } : req.user,
       });
 
-      const processRemark = String(
-        req.body?.processRemark || req.body?.remark || ''
-      ).trim();
-      if (!processRemark) {
-        throw new AppError('Remark is required to add this master record', 400, 'VALIDATION_ERROR');
-      }
       const masterLogEntry = buildHiringUpdateEntry({
         kind: 'STATUS',
         message: `Master added · ${created.code} — ${processRemark}`,
@@ -2181,7 +2261,7 @@ router.post(
       await notifyUser(row.requestorId, {
         type: 'ASSET_REQUEST_APPROVAL',
         title: `Request ${row.requestNumber} approved`,
-        body: `${typeLabel(row.requestType)} · ${row.assetName || row.trainingTopic || ''}`.trim(),
+        body: [typeLabel(row.requestType), row.assetName || row.trainingTopic].filter(Boolean).join(' · '),
         entityType: 'AssetRequest',
         entityId: row._id,
         includeWatchers: true,
@@ -2190,6 +2270,7 @@ router.post(
         meta: { kind: 'update' },
       });
     }
+    await notifyProcessors(row, req.user);
 
     res.json({ data: row });
   })
@@ -2206,7 +2287,7 @@ router.post(
     await assertApprovalAuthority({
       actor: req.user,
       subjectUserId: row.requestorId,
-      permissions: req.permissions,
+      permissions: decisionPermissions(req),
       action: 'reject',
       includeManagersAbove: true,
     });
@@ -2233,6 +2314,7 @@ router.post(
     );
     if (!row) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
     await endRequestRepair(row, req.user);
+    await clearCampHiring(row);
     await revokePendingUploadInvites(row._id);
 
     await writeAudit({
@@ -2248,7 +2330,7 @@ router.post(
       await notifyUser(row.requestorId, {
         type: 'ASSET_REQUEST_APPROVAL',
         title: `Request ${row.requestNumber} rejected`,
-        body: row.rejectionReason || `${typeLabel(row.requestType)} · ${row.assetName || ''}`.trim(),
+        body: row.rejectionReason,
         entityType: 'AssetRequest',
         entityId: row._id,
         includeWatchers: true,
@@ -2295,7 +2377,7 @@ router.post(
       String(req.body.reason || req.body.cancellationReason || '').trim() || null;
     if (!cancellationReason) {
       throw new AppError(
-        'Remark is required when refusing a request',
+        'Remark is required when cancelling a request',
         400,
         'VALIDATION_ERROR'
       );
@@ -2322,6 +2404,7 @@ router.post(
       await releaseRequestAssetLock(current, { restoreServiceStatus: true });
     }
     await endRequestRepair(current, req.user);
+    await clearCampHiring(current);
     await revokePendingUploadInvites(current._id);
     await writeAudit({
       actorId: req.user._id,
@@ -2331,6 +2414,10 @@ router.post(
       entityId: row._id,
       after: { status: row.status, cancelledAt, cancellationReason },
       requestId: req.requestId,
+    });
+    await notifyRequestor(row, req.user, {
+      title: `Request ${row.requestNumber} cancelled`,
+      body: cancellationReason,
     });
     res.json({ data: row });
   })
@@ -2373,6 +2460,7 @@ async function softDeleteAssetRequest(req, res) {
   }
   if (['REQUESTED', 'APPROVED'].includes(before.status)) {
     await endRequestRepair(current, req.user);
+    await clearCampHiring(current);
   }
 
   res.json({ data: { ok: true, id: current._id } });
@@ -2492,6 +2580,10 @@ router.post(
       after: { status: row.status, completedAt },
       requestId: req.requestId,
     });
+    await notifyRequestor(row, req.user, {
+      title: `Request ${row.requestNumber} ${row.requestType === 'REPAIR' ? 'repaired' : 'completed'}`,
+      body: [typeLabel(row.requestType), row.assetName].filter(Boolean).join(' · '),
+    });
 
     res.json({ data: row });
   })
@@ -2605,6 +2697,10 @@ router.post(
         entityId: row._id,
         after: { status: row.status, ...outcome.patch },
         requestId: req.requestId,
+      });
+      await notifyRequestor(row, req.user, {
+        title: `Request ${row.requestNumber}: ${outcome.actionLabel}`,
+        body: outcome.logMessage.slice(0, 180),
       });
       res.json({ data: row });
       return;
@@ -2788,6 +2884,7 @@ router.post(
     );
     if (!row) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
 
+    await clearCampHiring(row);
     await revokePendingUploadInvites(row._id);
 
     await writeAudit({
@@ -2906,6 +3003,8 @@ router.post(
       throw new AppError('Only processors can post request updates', 403, 'FORBIDDEN');
     }
 
+    // Everything but Hiring still needs its manager's approval, so it cannot read as accepted yet
+    const awaitingApproval = current.requestType !== 'HIRING' && current.status === 'REQUESTED';
     let nextProgress = current.hiringProgress || 'OPEN';
     let entryProgress = null;
     let closeAsHcwExists = false;
@@ -2931,6 +3030,9 @@ router.post(
           'INVALID_TYPE'
         );
       }
+      if (progress === 'IN_PROGRESS' && awaitingApproval) {
+        throw new AppError('This request must be approved before it is accepted', 409, 'INVALID_STATUS');
+      }
       nextProgress = progress;
       entryProgress = progress;
       closeAsHcwExists = progress === 'HCW_EXISTS' && current.requestType === 'HIRING';
@@ -2938,7 +3040,7 @@ router.post(
       nextProgress = 'AWAITING_INFO';
       entryProgress = 'AWAITING_INFO';
     } else if (kind === 'REPLY' && current.hiringProgress === 'AWAITING_INFO') {
-      nextProgress = 'IN_PROGRESS';
+      nextProgress = awaitingApproval ? 'OPEN' : 'IN_PROGRESS';
     }
 
     const entry = buildHiringUpdateEntry({
@@ -2977,6 +3079,7 @@ router.post(
       }
     );
     if (!row) throw new AppError('Request status changed', 409, 'INVALID_STATUS');
+    if (closeAsHcwExists) await clearCampHiring(row);
 
     const typeLabelText = typeLabel(current.requestType);
     await writeAudit({

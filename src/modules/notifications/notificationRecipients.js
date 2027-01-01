@@ -4,7 +4,6 @@
  */
 
 import {
-  isInManagerChain,
   resolveManagerChainIds,
 } from '../users/user.hierarchy.js';
 
@@ -39,32 +38,3 @@ export async function expandWithReportingManagers(recipientIds = [], mode = 'cha
   return dedupeIds([...recipientIds, ...extras]);
 }
 
-/**
- * Keep only approvers who manage the subject (in reporting chain) or are platform admins.
- * Never fall back to every Approver in the tenant.
- */
-export async function scopeApproversToSubjectManagers(
-  approverUsers = [],
-  subjectUserId,
-  { isPlatformAdmin = (user) => false } = {}
-) {
-  const subjectId = String(subjectUserId || '').trim();
-  if (!subjectId || !approverUsers.length) return approverUsers;
-
-  const managerChain = await resolveManagerChainIds(subjectId);
-  const scoped = [];
-  for (const user of approverUsers) {
-    const uid = String(user?._id || user?.id || '');
-    if (!uid) continue;
-    if (isPlatformAdmin(user)) {
-      scoped.push(user);
-      continue;
-    }
-    if (managerChain.includes(uid) || (await isInManagerChain(uid, subjectId))) {
-      scoped.push(user);
-    }
-  }
-
-  if (scoped.length) return scoped;
-  return approverUsers.filter((user) => isPlatformAdmin(user));
-}

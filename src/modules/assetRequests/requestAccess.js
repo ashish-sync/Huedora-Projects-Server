@@ -3,6 +3,7 @@
  *
  * Visibility (any ONE is enough):
  *  - Super Admin / *
+ *  - Director or Business Head, who may decide on any request
  *  - Request creator (requestorId)
  *  - Any manager above the creator (Reporting Manager, their manager, and so on)
  *  - Department processors with asset-requests:<type>:manage for that type only
@@ -13,6 +14,7 @@
 
 import { PERMISSIONS } from '../../config/constants.js';
 import { User } from '../users/user.model.js';
+import { isApprovalExemptDesignation } from '../users/approvalAuthority.js';
 import { userIsSuperAdmin } from '../users/systemRole.js';
 import { isInManagerChain, listSubtreeUserIds } from '../users/user.hierarchy.js';
 import { isTeamLeaderUser } from '../users/userTeamScope.js';
@@ -79,6 +81,12 @@ export function isRequestAdmin(user, permissions) {
   return perms.has(PERMISSIONS.ALL) || perms.has('*') || userIsSuperAdmin(user);
 }
 
+/** Admins, plus Directors and Business Heads. Team Leaders stay with their team even as Admins. */
+function seesEveryRequest(user, permissions) {
+  if (isTeamLeaderUser(user)) return false;
+  return isRequestAdmin(user, permissions) || isApprovalExemptDesignation(user?.designation);
+}
+
 export function isRequestOwner(user, row) {
   const userId = actorUserId(user);
   if (!userId || !row) return false;
@@ -115,12 +123,12 @@ export function canProcessRequest(user, permissions, row) {
 }
 
 /**
- * View: Super Admin | creator | creator's RM | type processor.
+ * View: Super Admin | Director / Business Head | creator | creator's RM | type processor.
  * Team Leaders stay team-scoped even when systemRole is Admin.
  * Recruiter cannot see Finance; Accounts cannot see Hiring.
  */
 export function canViewRequest(user, permissions, row) {
-  if (!isTeamLeaderUser(user) && isRequestAdmin(user, permissions)) return true;
+  if (seesEveryRequest(user, permissions)) return true;
   if (isRequestOwner(user, row)) return true;
   if (isDirectManagerOfRequestor(user, row)) return true;
   // Team Leaders do not inherit org-wide Admin process rights via `*`.
@@ -145,10 +153,6 @@ export function canMutateRequestAttachments(user, permissions, row) {
   if (isRequestAdmin(user, permissions)) return true;
   if (isRequestOwner(user, row)) return true;
   return canProcessRequestType(user, permissions, row?.requestType);
-}
-
-export function cancelRequiresRemark(user, row) {
-  return isRequestOwner(user, row);
 }
 
 /** @returns {string[]|null} managed types, or null when actor sees all types */
@@ -184,11 +188,11 @@ export async function resolveDirectReportIds(managerId) {
 
 /**
  * List/export scope: own requests ∪ requests from everyone below them ∪ managed types.
- * null = unscoped (admin) — except Team Leaders stay scoped even with Admin systemRole.
+ * null = unscoped (admin, Director, Business Head) — except Team Leaders stay scoped even with Admin systemRole.
  */
 export async function listFilterForActor(user, permissions, { reportIds } = {}) {
+  if (seesEveryRequest(user, permissions)) return null;
   const teamLeader = isTeamLeaderUser(user);
-  if (!teamLeader && isRequestAdmin(user, permissions)) return null;
   const userId = actorUserId(user);
   if (!userId) return { requestorId: null };
 

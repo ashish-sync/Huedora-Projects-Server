@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   approvalRuleLabel,
   canApproveRequestType,
-  filterApproverUsers,
   requiredApproverKeysForType,
   userMatchesApproverKeys,
 } from './requestApproval.js';
@@ -56,19 +55,6 @@ describe('requestApproval matrix', () => {
     assert.equal(canApproveRequestType(ops, new Set(), 'TRAINING'), false);
   });
 
-  it('filters notify recipients by matrix', () => {
-    const users = [
-      { _id: '1', designation: 'Manager', isActive: true },
-      { _id: '2', designation: 'Ops Support Team', isActive: true },
-      { _id: '3', designation: 'Product Manager', isActive: true },
-    ];
-    const repair = filterApproverUsers(users, 'REPAIR');
-    assert.equal(repair.length, 2);
-    const goods = filterApproverUsers(users, 'LOGISTICS');
-    assert.equal(goods.length, 1);
-    assert.equal(String(goods[0]._id), '1');
-  });
-
   it('lets Admin approve every request type', () => {
     const adminByRole = { designation: 'Product Manager', roleIds: [{ name: 'Admin', permissions: ['*'] }] };
     const adminByDesignation = { designation: 'Admin', roleIds: [] };
@@ -77,17 +63,6 @@ describe('requestApproval matrix', () => {
     assert.equal(canApproveRequestType(adminByRole, new Set(), 'HIRING'), true);
     assert.equal(canApproveRequestType(adminByDesignation, new Set(), 'REPAIR'), true);
     assert.equal(canApproveRequestType(adminByDesignation, new Set(), 'REIMBURSEMENT'), true);
-  });
-
-  it('includes Admin in notify recipients for matrix types', () => {
-    const users = [
-      { _id: '1', designation: 'Manager', isActive: true },
-      { _id: '2', designation: 'Product Manager', roleIds: [{ name: 'Admin', permissions: ['*'] }], isActive: true },
-      { _id: '3', designation: 'Product Manager', isActive: true },
-    ];
-    const goods = filterApproverUsers(users, 'LOGISTICS');
-    assert.equal(goods.length, 2);
-    assert.deepEqual(goods.map((u) => String(u._id)).sort(), ['1', '2']);
   });
 
   it('labels approval rules clearly', () => {

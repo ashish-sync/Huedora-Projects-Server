@@ -41,6 +41,7 @@ import {
   normalizeSignaturePayload,
 } from '../signatures/signature.model.js';
 import { PERMISSIONS } from '../../config/constants.js';
+import { readPersonalDetails } from '../common/personalDetails.js';
 import { moduleForEntity, validateMasterAddPayload } from './masterCatalog.js';
 import { uploadDir } from '../../config/paths.js';
 import { buildStoredUploadFileName } from '../../storage/uploadKeys.js';
@@ -300,7 +301,7 @@ function normalizeProduct(b) {
 }
 
 async function createContact(payload, actor, requestId) {
-  const normalized = normalizeContactPayload(payload, { validate: true });
+  const normalized = { ...normalizeContactPayload(payload, { validate: true }), ...readPersonalDetails(payload) };
   if (normalized.email) {
     assertValidEmail(normalized.email, 'Email');
   }

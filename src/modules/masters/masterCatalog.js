@@ -2,6 +2,8 @@
 
 import { isValidEmail, isValidPhone } from '../../utils/identityNormalize.js';
 import { normalizeSupplyCategory } from '../contacts/contact.constants.js';
+import { normalizeContactPayload } from '../contacts/contact.model.js';
+import { readPersonalDetails } from '../common/personalDetails.js';
 
 export const MASTER_MODULES = ['inventory', 'movement', 'document', 'camp'];
 
@@ -32,7 +34,7 @@ export const MASTER_REQUIRED_FIELDS = {
   products: ['model', 'productType', 'brand'],
   vendors: ['name', 'supplyCategory'],
   parties: ['name', 'partyType'],
-  'expense-categories': ['name'],
+  'expense-categories': ['code', 'name'],
   contacts: ['name'],
   templates: ['name', 'documentType', 'signingType'],
   signatures: ['name', 'roleLabel', 'typedName'],
@@ -62,12 +64,22 @@ export function validateMasterAddPayload(entityId, payload = {}) {
       return 'Email must include @ and a valid domain suffix (e.g. .com, .in, .net)';
     }
     if (phone && !isValidPhone(phone)) return 'Mobile number must be exactly 10 digits';
+    // The checks the Contact Directory makes on saving, so a request cannot pass now and fail at approval.
+    try {
+      normalizeContactPayload(payload, { validate: true });
+      readPersonalDetails(payload);
+    } catch (err) {
+      return err.message;
+    }
   }
   if (entityId === 'pin-codes') {
     if (!/^\d{6}$/.test(String(payload.pinCode).replace(/\D+/g, ''))) return 'PIN Code must be 6 digits';
     // Adding the PIN looks both up by id, so a typed name alone could never be approved.
     if (!String(payload.stateId || '').trim()) return 'Select a State from the list';
     if (!String(payload.districtId || '').trim()) return 'Select a District from the list';
+  }
+  if (entityId === 'parties' && payload.partyType === 'Vendor' && !String(payload.supplyCategory || '').trim()) {
+    return 'Choose Vendor Master to add a vendor';
   }
   if (entityId === 'vendors' && !normalizeSupplyCategory(payload.supplyCategory)) {
     return 'Choose or name a supply category';

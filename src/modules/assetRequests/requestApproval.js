@@ -191,30 +191,3 @@ export function assertCanApproveRequestType(user, permissions, requestType, acti
     'FORBIDDEN',
   );
 }
-
-/** Filter users who should receive approval notifications for this request. */
-export function filterApproverUsers(users, requestType, { excludeUserId = null } = {}) {
-  const required = requiredApproverKeysForType(requestType);
-  return (users || []).filter((u) => {
-    if (excludeUserId && String(u._id) === String(excludeUserId)) return false;
-    if (!u || u.isDeleted || u.isActive === false) return false;
-    if (isAdminApprover(u, collectRolePermissions(u))) return true;
-    if (required.length) {
-      return userMatchesApproverKeys(u, required);
-    }
-    // Legacy types: anyone with Approver-ish role permissions
-    const roleIds = u.roleIds || [];
-    return roleIds.some((role) => {
-      const perms = role?.permissions || [];
-      const name = role?.name || '';
-      return (
-        perms.includes(PERMISSIONS.ASSET_REQUESTS_APPROVE) ||
-        perms.includes(PERMISSIONS.MOVEMENTS_APPROVE) ||
-        perms.includes(PERMISSIONS.ALL) ||
-        perms.includes('*') ||
-        name === 'Approver' ||
-        name === 'Admin'
-      );
-    });
-  });
-}

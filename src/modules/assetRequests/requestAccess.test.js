@@ -6,7 +6,6 @@ import {
   canCancelRequest,
   canProcessRequestType,
   canViewRequest,
-  cancelRequiresRemark,
   isDirectManagerOfRequestor,
   listFilterForActor,
   managePermissionForType,
@@ -81,7 +80,6 @@ describe('requestAccess type-scoped helpers', () => {
   it('lets creators cancel own requests with mandatory remark; RM cannot cancel', () => {
     const perms = new Set([PERMISSIONS.ASSET_REQUESTS_REQUEST]);
     assert.equal(canCancelRequest(rishu, perms, hiringByRishu), true);
-    assert.equal(cancelRequiresRemark(rishu, hiringByRishu), true);
     assert.equal(canCancelRequest(rishuRm, perms, hiringByRishu), false);
   });
 

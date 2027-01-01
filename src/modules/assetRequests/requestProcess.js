@@ -4,6 +4,7 @@
  */
 
 import { AppError } from '../../utils/helpers.js';
+import { parseToDate } from '../../utils/dateFormat.js';
 import { readPaymentDate } from '../finance/paymentDate.js';
 import { LOGISTICS_MODES, normalizeLogisticsMode } from './assetRequest.model.js';
 
@@ -73,8 +74,9 @@ export function buildProcessOutcome(requestType, body = {}, row = {}) {
     if (!scheduleVenue) {
       throw new AppError('Venue / trainer is required', 400, 'VALIDATION_ERROR');
     }
-    const when = new Date(scheduledAt);
-    if (!Number.isFinite(when.getTime())) {
+    // The form sends a time without a zone; it means Indian time wherever the server runs.
+    const when = parseToDate(scheduledAt);
+    if (!when) {
       throw new AppError('Schedule date/time is invalid', 400, 'VALIDATION_ERROR');
     }
     return {
